@@ -251,14 +251,10 @@ bool Save(const std::filesystem::path& file, std::span<const u8> bytes) {
     }
     return renamed;
 }
-std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const Key& global,
-                                        const Key& pipeline, u64 graphics_hash) {
+std::optional<std::vector<u8>> ReadBytes(const std::filesystem::path& file, size_t limit) {
     std::ifstream stream(file, std::ios::binary | std::ios::ate);
-    if (!stream) {
-        return std::nullopt;
-    }
-    const auto size = stream.tellg();
-    if (size <= 0 || size > std::streamoff(MaxFileSize)) {
+    const auto size = stream ? std::streamoff(stream.tellg()) : -1;
+    if (size <= 0 || size > std::streamoff(limit)) {
         return std::nullopt;
     }
     std::vector<u8> bytes(static_cast<size_t>(size));
@@ -266,7 +262,12 @@ std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const
     if (!stream.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) {
         return std::nullopt;
     }
-    return Decode(bytes, global, pipeline, graphics_hash);
+    return bytes;
+}
+std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const Key& global,
+                                        const Key& pipeline, u64 graphics_hash) {
+    const auto bytes = ReadBytes(file, MaxFileSize);
+    return bytes ? Decode(*bytes, global, pipeline, graphics_hash) : std::nullopt;
 }
 } // namespace PipelineBinaryCache
 
