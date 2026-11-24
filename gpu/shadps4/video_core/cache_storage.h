@@ -84,6 +84,8 @@ public:
     /// `listed`, when given, is set to whether the folder was listed (an open plain-file store
     /// whose folder could be read), so an empty result can be told from a failed listing.
     std::vector<std::string> ListBlobs(BlobType type, bool* listed = nullptr);
+    /// gow3: the file that holds a blob; empty for the zip archive.
+    [[nodiscard]] std::filesystem::path BlobPath(BlobType type, const std::string& name) const;
 
 private:
     /// gow3: whether a save of `type` queued now is written directly (ScopedDirectShaderWrites).
