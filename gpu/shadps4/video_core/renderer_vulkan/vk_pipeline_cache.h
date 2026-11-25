@@ -344,10 +344,10 @@ private:
     /// The shared part of StartOnDemand and PrecompileBootBeforeWarmUp, with the store open,
     /// concurrent reads and disk shaders wanted: index the store, or read the list and rebuild. The
     /// list and its code are read before anything is dropped. `compatible`: CheckCacheProfile's
-    /// result; the store's records are read only when true. `on_demand`: StartOnDemand. It checks
-    /// the driver's pipeline-binary key, and without a ready list still drops a store with another
-    /// marker; a warm-up start leaves that store and disk_shaders as they were. True when the saved
-    /// shader files were dropped.
+    /// result; the store's records are read only when true. `on_demand`: StartOnDemand. It starts
+    /// the cache preload before any rebuild, checks the driver's pipeline-binary key, and without a
+    /// ready list still drops a store with another marker; a warm-up start leaves that store and
+    /// disk_shaders as they were. True when the saved shader files were dropped.
     bool BeginDiskShaders(bool compatible, bool on_demand,
                           const std::function<void(u32 done, u32 total)>& progress);
     /// Drops the saved shader files (`why`, for the log), runs the start-up rebuild and builds the

@@ -1170,20 +1170,18 @@ void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress)
     const bool compatible = CheckCacheProfile();
     auto& db = Storage::DataBase::Instance();
     const bool disk_on = DiskShadersWanted();
-    bool shaders_dropped = false;
-    if (db.IsOpened() && db.ConcurrentReads() && !disk_on) {
-        // This session numbers permutations by first use again: the store is rebuilt at the
-        // next start with disk shaders on.
-        ForgetDiskShaders();
-    } else if (db.IsOpened() && db.ConcurrentReads()) {
+    if (db.IsOpened() && db.ConcurrentReads() && disk_on) {
         // gow3 (GOW3_PRECOMPILE_BOOT): a list that is not ready renews the store as without one.
-        shaders_dropped = BeginDiskShaders(compatible, true, progress);
+        // The cache preload starts in there, before a rebuild.
+        BeginDiskShaders(compatible, true, progress);
+    } else {
+        // This session numbers permutations by first use again (nothing for a closed store): the
+        // store is rebuilt at the next start with disk shaders on.
+        ForgetDiskShaders();
+        // gow3: without disk shaders the preload still serves the pipeline binaries.
+        CachePreload::Start(PipelineBinaryDirectory().parent_path(), true);
     }
     db.FinishPreload();
-    // gow3: the root must be the folder Storage::DataBase keeps its files in (user/cache/<serial>).
-    // After a drop the list starts empty: it would only open files queued for deletion, and on
-    // Windows an open file can make that delete fail.
-    CachePreload::Start(PipelineBinaryDirectory().parent_path(), !shaders_dropped);
     std::printf("Pipeline startup: on demand, no bulk warm-up (%zu saved programs)\n",
                 disk_permutations.size());
 }
@@ -1324,6 +1322,14 @@ bool PipelineCache::BeginDiskShaders(bool compatible, bool on_demand,
         return false;
     }
     const bool rebuild = !marker_equal || list_ready;
+    if (on_demand) {
+        // gow3: before the rebuild, so the files the first-start build writes or reads are listed
+        // for the next start (CachePreload::LoadOrder). After a drop the list starts empty: it
+        // would only open files queued for deletion, and on Windows an open file can make that
+        // delete fail. The root must be the folder Storage::DataBase keeps its files in
+        // (user/cache/<serial>).
+        CachePreload::Start(PipelineBinaryDirectory().parent_path(), !rebuild);
+    }
     if (rebuild) {
         const char* const why =
             marker.empty()                 ? "no marker"

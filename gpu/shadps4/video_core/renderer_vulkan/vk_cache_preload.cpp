@@ -36,8 +36,8 @@ std::pair<State*, std::string> Active(const std::filesystem::path& file) {
     return {state, std::move(entry)};
 }
 
-/// Reads the listed files into the store, rewrites the list without the oldest and missing
-/// entries and prints what it did.
+/// Reads the listed files into the store, rewrites the list without the entries LoadOrder leaves
+/// out and the missing ones, and prints what it did.
 void Preload(State& state, bool read_list) {
     const auto started = std::chrono::steady_clock::now();
     const auto list = state.root / ListName;
@@ -46,8 +46,8 @@ void Preload(State& state, bool read_list) {
                                : std::nullopt) {
         text.assign(bytes->begin(), bytes->end());
     }
-    // Newest first, so the byte cap leaves out the oldest files.
-    const auto entries = Recent(text, MaxFiles);
+    // By kind and newest first, so the caps leave out the oldest pipeline binaries first.
+    const auto entries = LoadOrder(Recent(text), MaxFiles);
     std::vector<std::string> kept;
     size_t loaded = 0, loaded_bytes = 0;
     for (const auto& entry : entries) {
@@ -58,7 +58,7 @@ void Preload(State& state, bool read_list) {
             continue; // gone: dropped from the list
         }
         kept.push_back(entry);
-        if (loaded_bytes + size > MaxBytes) {
+        if (!Fits(loaded_bytes, size)) {
             continue;
         }
         auto bytes = PipelineBinaryCache::ReadBytes(file, MaxBytes - loaded_bytes);
@@ -72,7 +72,8 @@ void Preload(State& state, bool read_list) {
             loaded_bytes += read;
         }
     }
-    // Rewritten oldest first, so the list stays at most MaxFiles entries plus one session's.
+    // Rewritten in reverse, so the list stays at most MaxFiles entries plus one session's, and
+    // within a kind the newest stay last.
     std::string trimmed;
     for (auto entry = kept.rbegin(); entry != kept.rend(); ++entry) {
         trimmed += *entry + '\n';

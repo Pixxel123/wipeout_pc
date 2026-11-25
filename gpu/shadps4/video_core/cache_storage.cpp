@@ -157,8 +157,9 @@ bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector
                 // gow3: only during the first-start build of a fresh store (no pipeline key, no
                 // marker file; RebuildDiskShaders). A file an exit cuts here is then named by no
                 // pipeline key and no start indexes it without a marker: the next start drops it
-                // before any read, or reads no shader file. A write error ends the game (an exit);
-                // a file not opened or written short is removed.
+                // before any read, or parses no shader file. With disk shaders off the cache
+                // preload can read its bytes, and nothing parses them. A write error ends the game
+                // (an exit); a file not opened or written short is removed.
                 using namespace Common::FS;
                 bool written = false;
                 {
