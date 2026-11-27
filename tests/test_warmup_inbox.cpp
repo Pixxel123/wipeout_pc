@@ -21,6 +21,11 @@ int main() {
     assert(!UseOnDemandPipelines(false, true, false, true));
     assert(!UseOnDemandPipelines(true, false, false, true));
     assert(!UseOnDemandPipelines(true, true, true, true));
+    // The start-up rebuild runs only when asked for, with a list, outside capture-only runs.
+    static_assert(RunsPrecompileBoot(true, true, false));
+    static_assert(!RunsPrecompileBoot(false, true, false));
+    static_assert(!RunsPrecompileBoot(true, false, false));
+    static_assert(!RunsPrecompileBoot(true, true, true));
     // The start-up rebuild runs unless the list needed code from the game files and fewer than
     // 9 in 10 of those programs were read (no game folder, an archive not read): then the start
     // goes on as without a list.
@@ -54,6 +59,14 @@ int main() {
     static_assert(DiskShaderStartOf(true, false, true, true) == IndexOnly);
     static_assert(DiskShaderStartOf(true, true, false, true) == Rebuild); // the driver changed
     static_assert(DiskShaderStartOf(true, true, true, true) == IndexOnly);
+    // A pending translation keeps the warm-up out of its program, except a stage already at its
+    // saved index when the session numbers as the store does.
+    static_assert(!WarmStageWaitsForTranslation(false, false, false));
+    static_assert(!WarmStageWaitsForTranslation(false, true, true));
+    static_assert(WarmStageWaitsForTranslation(true, false, false));
+    static_assert(WarmStageWaitsForTranslation(true, false, true));
+    static_assert(WarmStageWaitsForTranslation(true, true, false));
+    static_assert(!WarmStageWaitsForTranslation(true, true, true));
     assert(WarmupThreadCount(1) == 1 && WarmupThreadCount(2) == 1 && WarmupThreadCount(4) == 1);
     assert(WarmupThreadCount(6) == 4 && WarmupThreadCount(8) == 6 && WarmupThreadCount(32) == 6);
 

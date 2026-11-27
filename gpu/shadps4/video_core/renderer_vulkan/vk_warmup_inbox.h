@@ -19,6 +19,12 @@ inline bool UseOnDemandPipelines(bool binary_cache, bool supported, bool capture
     return background_warmup && binary_cache && supported && !capture_only;
 }
 
+/// gow3 (GOW3_PRECOMPILE_BOOT): whether the start-up rebuild from a precompile list runs before
+/// the warm-up when on-demand pipelines are off (pipeline binaries off or not supported).
+constexpr bool RunsPrecompileBoot(bool boot_requested, bool list_present, bool capture_only) {
+    return boot_requested && list_present && !capture_only;
+}
+
 /// gow3 (GOW3_PRECOMPILE_BOOT): whether the start-up rebuild runs once the list's code is read.
 /// Not when the list needed the code of `wanted` programs from the game files and fewer than 9
 /// in 10 were `read` (no game folder, an archive not found or not read): the start then goes on
@@ -48,6 +54,16 @@ constexpr DiskShaderStart DiskShaderStartOf(bool marker_equal, bool key_recorded
     }
     return key_recorded && !key_equal && list_ready ? DiskShaderStart::Rebuild
                                                     : DiskShaderStart::IndexOnly;
+}
+
+/// gow3: whether the background warm-up leaves a saved stage alone because the game is
+/// translating a permutation of its program (`pending`). With first-use numbering that
+/// translation takes the next index, which may be the stage's. With the store's numbering it
+/// takes an index the store does not hold, so a stage whose spec is already at its saved index
+/// is used as it is; nothing is inserted while the translation is pending.
+constexpr bool WarmStageWaitsForTranslation(bool pending, bool store_numbering,
+                                            bool at_saved_index) {
+    return pending && !(store_numbering && at_saved_index);
 }
 
 /// #149: set when the driver refuses a cached pipeline for lack of memory while preloading.
