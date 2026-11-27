@@ -1153,6 +1153,7 @@ void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress)
         ForgetDiskShaders();
     } else if (db.IsOpened() && db.ConcurrentReads()) {
         // gow3 (GOW3_PRECOMPILE_BOOT): a list that is not ready renews the store as without one.
+        // The driver's key is the one the pipeline binaries are checked against (Decode).
         BeginDiskShaders(compatible, true, BinaryKey(instance.GetPipelineBinaryGlobalKey()),
                          progress);
     }
@@ -1186,6 +1187,7 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
                 dropped,
                 marker.empty()                       ? "no marker"
                 : marker == std::vector<u8>{0}       ? "disk shaders were off"
+                : marker == DiskShaderMarker()       ? "the driver's pipeline binary key changed"
                                                      : "another translator");
     // gow3 (GOW3_PRECOMPILE_BOOT): the rebuild of the list the caller prepared
     // (PreparePrecompileList), then its pipeline pass.
@@ -1196,6 +1198,15 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
         // The pass's selections read programs from the store (DiskShadersActive).
         disk_shaders = true;
         BuildPrecompilePipelines(progress);
+    }
+    // gow3: the build counts as done only once its pipeline pass has ended: the driver's key
+    // (empty unless a prepared list is rebuilt on demand), then the marker, are saved after it,
+    // so a start that ends in the rebuild or the pass drops the files and builds again next
+    // time. Also when there was no list or the rebuild could not run (its crash marker not
+    // written), else every start would drop the store again. A later start with another key
+    // builds again (DiskShaderStartOf).
+    if (!driver_key.empty()) {
+        db.Save(Storage::BlobType::ShaderProfile, "driver_key", std::vector<u8>{driver_key});
     }
     db.Save(Storage::BlobType::ShaderProfile, "disk_shaders", DiskShaderMarker());
 }
@@ -1240,6 +1251,11 @@ bool PipelineCache::BeginDiskShaders(bool compatible, bool renew_store_without_b
     std::vector<u8> marker, recorded_key;
     if (compatible) {
         db.Load(Storage::BlobType::ShaderProfile, "disk_shaders", marker);
+        // A store from before the key has none (a Load would log the failed open).
+        if (!driver_key.empty() &&
+            std::ranges::contains(db.ListBlobs(Storage::BlobType::ShaderProfile), "driver_key")) {
+            db.Load(Storage::BlobType::ShaderProfile, "driver_key", recorded_key);
+        }
     }
     const bool marker_equal = marker == DiskShaderMarker();
     const bool key_recorded = !recorded_key.empty();
@@ -1260,6 +1276,11 @@ bool PipelineCache::BeginDiskShaders(bool compatible, bool renew_store_without_b
                            progress);
     } else {
         IndexDiskShaders();
+        // gow3: a store with no recorded key (made before the key, renewed without a ready list
+        // or by the warm-up path) records the driver's now, so a later driver update is seen.
+        if (!driver_key.empty() && !key_recorded) {
+            db.Save(Storage::BlobType::ShaderProfile, "driver_key", std::vector<u8>{driver_key});
+        }
     }
     disk_shaders = true;
     return rebuild;
