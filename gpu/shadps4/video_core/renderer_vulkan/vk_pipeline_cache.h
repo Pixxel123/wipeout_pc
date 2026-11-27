@@ -17,6 +17,7 @@
 #include "shader_recompiler/specialization.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+#include "video_core/renderer_vulkan/vk_precompile_record.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
 #include "video_core/renderer_vulkan/vk_async_compiler.h"
 
@@ -175,6 +176,10 @@ public:
 
     const ComputePipeline* GetComputePipeline();
 
+    /// gow3 diagnostic (GOW3_PRECOMPILE_RECORD): reports the recording every few seconds.
+    /// GPU command thread, between submissions.
+    void ReportPrecompile();
+
     using Result = std::tuple<const Shader::Info*, vk::ShaderModule,
                               std::optional<Shader::Gcn::FetchShaderData>, u64>;
     Result GetProgram(PipelineSelection& sel, Shader::HwStage stage, Shader::SwStage l_stage,
@@ -211,6 +216,8 @@ private:
     bool RefreshGraphicsKey(PipelineSelection& sel);
     bool RefreshGraphicsStages(PipelineSelection& sel);
     bool RefreshComputeKey();
+    friend struct PrecompileRecord;
+    void CapturePrecompile();
 
     void DumpShader(std::span<const u32> code, u64 hash, Shader::HwStage stage, size_t perm_idx,
                     std::string_view ext);
@@ -292,6 +299,8 @@ private:
     /// False when this pipeline key is already in the store (nothing to write).
     bool NewPipelineKey(const std::string& name);
     void ReportDiskShaders();
+
+    PrecompileRecordPtr precompile; ///< gow3: the recorder, null unless GOW3_PRECOMPILE_RECORD
 
     // Only if Config::collectShadersForDebug()
     tsl::robin_map<vk::ShaderModule,

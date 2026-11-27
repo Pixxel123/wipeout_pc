@@ -442,6 +442,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                  "first builds {})",
                  capture_count, count, fast_first_builds ? "on" : "off");
     }
+    precompile = MakePrecompileRecord();
 }
 
 PipelineCache::~PipelineCache() {
@@ -910,6 +911,9 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     if (const auto found = graphics_pipelines.find(sel.graphics_key);
         found != graphics_pipelines.end()) {
         return found->second.get();
+    }
+    if (precompile) {
+        CapturePrecompile();
     }
     // gow3: the policy decides only for a missing build; one a worker already has stays with it.
     const bool background =
