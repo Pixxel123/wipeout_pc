@@ -234,9 +234,9 @@ void PrintReadbackWait(const ReadbackScopeState* state, const ReadbackWaitNote& 
             !target     ? "n/a (no image is being built)"
             : !mask     ? "neither (the copy-back only shares a page with the image)"
             : upload && gpu_copy
-                ? (upload_first ? "both (an upload from guest memory, then a GPU copy of the old image)"
-                                : "both (a GPU copy of the old image, then an upload from guest memory)")
-            : gpu_copy  ? "a GPU copy of the old image"
+                ? (upload_first ? "both (an upload from guest memory, then a GPU copy)"
+                                : "both (a GPU copy, then an upload from guest memory)")
+            : gpu_copy  ? "a GPU copy"
             : upload    ? "an upload from guest memory"
                         : "neither";
         char levels[16] = "none";
@@ -384,7 +384,7 @@ void NoteReadbackTexelWrite(bool gpu_copy, const ImageInfo& info, u32 levels) {
                     ReadbackSourceLogName(it->source), std::countr_zero(mask),
                     31 - std::countl_zero(mask), static_cast<unsigned long long>(info.guest_address),
                     info.size.width, info.size.height, info.resources.levels,
-                    gpu_copy ? "a GPU copy of the old image" : "an upload from guest memory",
+                    gpu_copy ? "a GPU copy" : "an upload from guest memory",
                     path.c_str());
         if (const auto use = readback_uses.find(it->address); use != readback_uses.end()) {
             if (gpu_copy) {
@@ -1771,7 +1771,8 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
                     if (ReadbackLog()) {
                         NoteReadbackTexelWrite(true, merged_image.info, 1u << mip);
                     }
-                    FreeImage(cache_image_id);
+                    // Its texels are in the merged image now: its copy-back completes later.
+                    FreeImage(cache_image_id, true);
                     return {merged_image_id, -1, -1};
                 }
                 trace("left:no-merged");
@@ -1807,8 +1808,52 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     }
     // The image being built is `info` at the same address (in place, or a new image).
     ReadbackScope readback_scope{readback_path, &image, &info};
+    // gow3: each new level may be an image of its own that the GPU drew (WipEout's 3x2 and 4x2
+    // last levels of its 960x540 and 1024x512 chains). Its copy back to guest memory may still
+    // be pending, and the upload of the new levels waited for it (16-43 ms). When every new
+    // level is such an image with all the layers of the level, the levels are copied on the
+    // GPU, as left:copymip does, and the copy-back completes later. Otherwise all levels
+    // upload and wait, as before: the 6-layer 2x2 level of a 16- or 8-layer reflection cube
+    // leaves the other layers of that level to the upload.
+    const u32 new_levels = info.resources.levels > image.info.resources.levels
+                               ? (1u << info.resources.levels) - (1u << image.info.resources.levels)
+                               : 0;
+    boost::container::small_vector<std::pair<ImageId, u32>, 2> drawn_levels;
+    u32 drawn = 0;
+    if (new_levels && image.info.size == info.size && image.info.type == info.type &&
+        image.info.pixel_format == info.pixel_format &&
+        image.info.resources.layers == info.resources.layers) {
+        ForEachImageInRegion(info.guest_address, info.guest_size, [&](ImageId id, Image& level) {
+            const s32 mip = id != image_id ? level.info.MipOf(info) : -1;
+            if (mip < 0 || !(new_levels & ~drawn & (1u << mip)) || level.binding.is_target ||
+                False(level.flags & ImageFlagBits::GpuModified) ||
+                True(level.flags & ImageFlagBits::Dirty) ||
+                level.info.resources.layers != info.resources.layers ||
+                level.info.SliceOf(info, mip) != 0) {
+                return;
+            }
+            drawn |= 1u << mip;
+            drawn_levels.emplace_back(id, u32(mip));
+        });
+    }
+    const bool gpu_levels = new_levels && drawn == new_levels;
+    const auto copy_drawn_levels = [&](Image& dst) {
+        for (const auto& [level_id, mip] : drawn_levels) {
+            runtime.CopyMip(&slot_images[level_id], &dst, mip, 0);
+        }
+        if (ReadbackLog()) {
+            NoteReadbackTexelWrite(true, dst.info, drawn);
+            std::printf("Expand image: levels %d-%d of %#llx by a GPU copy of the images drawn "
+                        "there, no upload\n",
+                        std::countr_zero(drawn), 31 - std::countl_zero(drawn),
+                        static_cast<unsigned long long>(dst.info.guest_address));
+        }
+    };
     if (image.CanGrowMipLevels(info)) {
-        ResolveReadbacks(info.guest_address, info.guest_size, true, ReadbackSource::ImageRefresh);
+        if (!gpu_levels) {
+            ResolveReadbacks(info.guest_address, info.guest_size, true,
+                             ReadbackSource::ImageRefresh);
+        }
         RefreshImage(image);
         const u32 first_mip = image.info.resources.levels;
         const VAddr old_end = image.guest_end;
@@ -1824,9 +1869,13 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
         for (u64 page = first_page; page <= last_page; ++page) {
             page_table[page].push_back(image_id);
         }
-        image.flags |= ImageFlagBits::CpuDirty;
         TrackImage(image_id);
-        RefreshImage(image, first_mip);
+        if (gpu_levels) {
+            copy_drawn_levels(image);
+        } else {
+            image.flags |= ImageFlagBits::CpuDirty;
+            RefreshImage(image, first_mip);
+        }
         if (image.binding.is_bound || image.binding.is_target) {
             image.binding.needs_rebind = 1;
         }
@@ -1845,12 +1894,17 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     auto& src_image = slot_images[image_id];
     auto& new_image = slot_images[new_image_id];
 
-    RefreshImage(new_image);
+    if (!gpu_levels) {
+        RefreshImage(new_image);
+    }
     runtime.CopyImage(&src_image, &new_image);
     if (ReadbackLog()) {
         // Runtime::CopyImage copies the levels both images have.
         const u32 levels = std::min(src_image.info.resources.levels, new_image.info.resources.levels);
         NoteReadbackTexelWrite(true, new_image.info, levels >= 32 ? ~0u : (1u << levels) - 1);
+    }
+    if (gpu_levels) {
+        copy_drawn_levels(new_image);
     }
 
     if (src_image.binding.is_bound || src_image.binding.is_target) {
@@ -1862,7 +1916,7 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
                  new_image_id.index, src_image.info.resources.levels, info.resources.levels);
     }
 
-    FreeImage(image_id);
+    FreeImage(image_id, gpu_levels);
     TrackImage(new_image_id);
     return new_image_id;
 }
@@ -2965,9 +3019,11 @@ void TextureCache::TouchImageSlow(const Image& image) {
     lru_cache.Touch(image.lru_id, gc_tick);
 }
 
-void TextureCache::DeleteImage(ImageId image_id) {
+void TextureCache::DeleteImage(ImageId image_id, bool keep_readbacks) {
     Image& image = slot_images[image_id];
-    CancelReadbacks(image.info.guest_address, image.info.guest_size);
+    if (!keep_readbacks) {
+        CancelReadbacks(image.info.guest_address, image.info.guest_size);
+    }
     ASSERT_MSG(!image.IsTracked(), "Image was not untracked");
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered), "Image was not unregistered");
 

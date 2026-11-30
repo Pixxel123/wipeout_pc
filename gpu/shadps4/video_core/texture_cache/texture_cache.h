@@ -466,7 +466,7 @@ private:
     void MarkAsMaybeDirty(ImageId image_id, Image& image);
 
     /// Removes the image and any views/surface metas that reference it.
-    void DeleteImage(ImageId image_id);
+    void DeleteImage(ImageId image_id, bool keep_readbacks = false);
 
     /// Touch the image in the LRU cache.
     /// Marks the image used in this GC tick (LRU). Inline: most lookups are already marked.
@@ -477,7 +477,10 @@ private:
     }
     void TouchImageSlow(const Image& image);
 
-    void FreeImage(ImageId image_id) {
+    /// gow3: `keep_readbacks`: copy-backs pending over the image's pages are neither waited for
+    /// nor dropped; they complete later and keep their own page watch until then. Only where
+    /// the GPU already copied the image's texels on (ExpandImage, left:copymip).
+    void FreeImage(ImageId image_id, bool keep_readbacks = false) {
         const auto& image = slot_images[image_id];
         if (False(image.flags & ImageFlagBits::Registered)) {
             // gow3 (#107): freed already; a second free stopped the game ("Trying to unregister
@@ -487,11 +490,13 @@ private:
                         image.info.size.width, image.info.size.height);
             return;
         }
-        ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
-                         ReadbackSource::ImageFree);
+        if (!keep_readbacks) {
+            ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
+                             ReadbackSource::ImageFree);
+        }
         UntrackImage(image_id);
         UnregisterImage(image_id);
-        DeleteImage(image_id);
+        DeleteImage(image_id, keep_readbacks);
     }
 
     void GarbageCollectImages();
