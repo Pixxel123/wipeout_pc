@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <filesystem>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -93,6 +94,17 @@ std::map<VAddr, ReadbackUse> readback_uses;
 bool readback_uses_changed = false;
 std::chrono::steady_clock::time_point readback_uses_report{};
 std::atomic<bool> readback_uses_final{false};
+/// A wait whose operation wrote none of the copied range: the next texel write over that
+/// range decides it (a "Readback follow-up #N" line). Under readback_use_mutex, at most 256.
+struct ReadbackUndecided {
+    u64 number;
+    VAddr address;
+    u64 size;
+    double ms;
+    ReadbackSource source;
+};
+std::deque<ReadbackUndecided> readback_undecided;
+u64 readback_followups = 0, readback_undecided_dropped = 0;
 
 void NoteReadbackUseInfo(ReadbackUse& use, const ImageInfo& info) {
     use.size = info.guest_size;
@@ -124,6 +136,9 @@ void PrintReadbackUses() {
                     static_cast<unsigned long long>(use.upload_waits), use.upload_ms,
                     static_cast<unsigned long long>(use.reads));
     }
+    std::printf("Readback follow-ups open: %llu (dropped %llu)\n",
+                static_cast<unsigned long long>(readback_undecided.size()),
+                static_cast<unsigned long long>(readback_undecided_dropped));
     readback_uses_changed = false;
 }
 
@@ -134,6 +149,17 @@ void PrintReadbackUsesAtExit() {
     std::scoped_lock lock{readback_use_mutex};
     std::printf("Readback use at exit:\n");
     PrintReadbackUses();
+    u32 shown = 0;
+    for (const auto& open : readback_undecided) {
+        if (++shown > 32) {
+            break;
+        }
+        std::printf("Readback follow-up #%llu: copy-back of %#llx (waited %.2f ms, source %s): "
+                    "no texel write over its range until exit\n",
+                    static_cast<unsigned long long>(open.number),
+                    static_cast<unsigned long long>(open.address), open.ms,
+                    ReadbackSourceLogName(open.source));
+    }
     std::fflush(stdout);
 }
 
@@ -223,19 +249,41 @@ void PrintReadbackWait(const ReadbackScopeState* state, const ReadbackWaitNote& 
             std::snprintf(owner, sizeof(owner), "%ux%u %s (size %#llx, mips %u)", use->width,
                           use->height, vk::to_string(use->format).c_str(),
                           static_cast<unsigned long long>(copy.size), use->levels);
+            // The image being built holds the copied one: it is a mip level or slice of it.
+            if (target && !use->inside && target->guest_size > use->size &&
+                target->guest_address <= copy.address &&
+                copy.address + use->size <= target->guest_address + target->guest_size) {
+                use->inside = target->guest_address;
+                use->inside_width = target->size.width;
+                use->inside_height = target->size.height;
+                use->inside_levels = target->resources.levels;
+            }
+        }
+        // No texel write over the range in this operation: the next one decides it.
+        char followup[48] = "";
+        if (!upload && !gpu_copy) {
+            if (readback_undecided.size() >= 256) {
+                readback_undecided.pop_front();
+                ++readback_undecided_dropped;
+            }
+            const u64 number = ++readback_followups;
+            readback_undecided.push_back({number, copy.address, copy.size, wait.ms, wait.source});
+            std::snprintf(followup, sizeof(followup), " so far (follow-up #%llu)",
+                          static_cast<unsigned long long>(number));
         }
         if (i == 0) {
             std::printf("Readback wait: %.2f ms, source %s, pending copy-back of %#llx %s level "
                         "range %s of image %s, during %s; the new image's texels for that range "
-                        "then come from %s; image GPU-modified %s\n",
+                        "then come from %s%s; image GPU-modified %s\n",
                         wait.ms, ReadbackSourceLogName(wait.source),
                         static_cast<unsigned long long>(copy.address), owner, levels, image,
-                        wait.path.c_str(), from,
+                        wait.path.c_str(), from, followup,
                         !target ? "n/a" : state->target_gpu_modified ? "1" : "0");
         } else {
             std::printf("  also pending in that wait: copy-back of %#llx %s level range %s of "
-                        "image %s; texels from %s\n",
-                        static_cast<unsigned long long>(copy.address), owner, levels, image, from);
+                        "image %s; texels from %s%s\n",
+                        static_cast<unsigned long long>(copy.address), owner, levels, image, from,
+                        followup);
         }
         if (use) {
             ++use->waits;
@@ -271,10 +319,15 @@ public:
             }
         }
         state = tl_readback_scope;
-        if (state->depth < state->names.size()) {
-            state->names[state->depth] = name;
-        }
+        index = state->depth;
+        Rename(name);
         ++state->depth;
+    }
+    /// The branch taken (ResolveOverlap names it once decided).
+    void Rename(const char* name) {
+        if (state && index < state->names.size()) {
+            state->names[index] = name;
+        }
     }
     ~ReadbackScope() {
         if (!state) {
@@ -294,12 +347,56 @@ public:
 
 private:
     ReadbackScopeState* state = nullptr;
+    u32 index = 0;
     std::unique_ptr<ReadbackScopeState> owner;
 };
 
+std::string ReadbackScopePath(const ReadbackScopeState* state) {
+    std::string path;
+    for (u32 i = 0; state && i < std::min<u32>(state->depth, state->names.size()); ++i) {
+        path += i ? " > " : "";
+        path += state->names[i];
+    }
+    return path;
+}
+
+/// Texels of `levels` (bit mask) of an image were written, from a GPU copy or an upload from
+/// guest memory: recorded for the operation in progress, and it decides any open follow-up
+/// whose copied range it covers.
 void NoteReadbackTexelWrite(bool gpu_copy, const ImageInfo& info, u32 levels) {
-    if (ReadbackScopeState* state = tl_readback_scope) {
+    ReadbackScopeState* state = tl_readback_scope;
+    if (state) {
         state->writes.push_back({gpu_copy, info.guest_address, levels});
+    }
+    std::scoped_lock lock{readback_use_mutex};
+    for (auto it = readback_undecided.begin(); it != readback_undecided.end();) {
+        const u32 mask = ReadbackLevelMask(info, it->address, it->size) & levels;
+        if (!mask) {
+            ++it;
+            continue;
+        }
+        const std::string path = state ? ReadbackScopePath(state) : "no image operation";
+        std::printf("Readback follow-up #%llu: copy-back of %#llx (waited %.2f ms, source %s) "
+                    "level range %d-%d of image %#llx %ux%u mips %u: texels then come from %s, "
+                    "during %s\n",
+                    static_cast<unsigned long long>(it->number),
+                    static_cast<unsigned long long>(it->address), it->ms,
+                    ReadbackSourceLogName(it->source), std::countr_zero(mask),
+                    31 - std::countl_zero(mask), static_cast<unsigned long long>(info.guest_address),
+                    info.size.width, info.size.height, info.resources.levels,
+                    gpu_copy ? "a GPU copy of the old image" : "an upload from guest memory",
+                    path.c_str());
+        if (const auto use = readback_uses.find(it->address); use != readback_uses.end()) {
+            if (gpu_copy) {
+                ++use->second.gpu_copy_waits;
+                use->second.gpu_copy_ms += it->ms;
+            } else {
+                ++use->second.upload_waits;
+                use->second.upload_ms += it->ms;
+            }
+            readback_uses_changed = true;
+        }
+        it = readback_undecided.erase(it);
     }
 }
 
@@ -516,11 +613,7 @@ bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
             if (log) {
                 note.source = source;
                 if (log_scope) {
-                    for (u32 i = 0; i < std::min<u32>(log_scope->depth, log_scope->names.size());
-                         ++i) {
-                        note.path += i ? " > " : "";
-                        note.path += log_scope->names[i];
-                    }
+                    note.path = ReadbackScopePath(log_scope);
                     log_scope->waits.push_back(std::move(note));
                 } else {
                     note.path = std::string{"other: "} + ReadbackSourceLogName(source);
@@ -615,46 +708,45 @@ void TextureCache::ProcessDownloadImages() {
     }
     if (deferred_readbacks && ReadbackLog()) {
         // The readback log: which larger image holds each image about to be copied back (it is
-        // a mip level or slice of it). Takes `mutex` before readback_mutex, as ReportImageCreates.
+        // a mip level or slice of it). Takes `mutex` before readback_mutex, as ReportImageCreates,
+        // and before download_images_mutex, as DeleteImage (which drops freed images from it).
+        std::scoped_lock lock{mutex};
         boost::container::small_vector<ImageId, 64> ids;
         {
-            std::scoped_lock lock{download_images_mutex};
+            std::scoped_lock download_lock{download_images_mutex};
             ids.assign(download_images.begin(), download_images.end());
         }
-        if (!ids.empty()) {
-            std::scoped_lock lock{mutex};
-            for (const ImageId id : ids) {
-                const Image& image = slot_images[id];
-                const VAddr begin = image.info.guest_address;
-                const u64 size = image.info.guest_size;
-                {
-                    std::scoped_lock use_lock{readback_use_mutex};
-                    const auto it = readback_uses.find(begin);
-                    if (it != readback_uses.end() && it->second.inside) {
-                        continue;
-                    }
+        for (const ImageId id : ids) {
+            const Image& image = slot_images[id];
+            const VAddr begin = image.info.guest_address;
+            const u64 size = image.info.guest_size;
+            {
+                std::scoped_lock use_lock{readback_use_mutex};
+                const auto it = readback_uses.find(begin);
+                if (it != readback_uses.end() && it->second.inside) {
+                    continue;
                 }
-                const Image* outer = nullptr;
-                ForEachImageInRegion(begin, size, [&](ImageId other_id, Image& other) {
-                    if (other_id == id || other.info.guest_size <= size ||
-                        other.info.guest_address > begin ||
-                        other.info.guest_address + other.info.guest_size < begin + size) {
-                        return;
-                    }
-                    if (!outer || other.info.guest_size > outer->info.guest_size) {
-                        outer = &other;
-                    }
-                });
-                if (outer) {
-                    std::scoped_lock use_lock{readback_use_mutex};
-                    auto& use = readback_uses[begin];
-                    NoteReadbackUseInfo(use, image.info);
-                    use.inside = outer->info.guest_address;
-                    use.inside_width = outer->info.size.width;
-                    use.inside_height = outer->info.size.height;
-                    use.inside_levels = outer->info.resources.levels;
-                    readback_uses_changed = true;
+            }
+            const Image* outer = nullptr;
+            ForEachImageInRegion(begin, size, [&](ImageId other_id, Image& other) {
+                if (other_id == id || other.info.guest_size <= size ||
+                    other.info.guest_address > begin ||
+                    other.info.guest_address + other.info.guest_size < begin + size) {
+                    return;
                 }
+                if (!outer || other.info.guest_size > outer->info.guest_size) {
+                    outer = &other;
+                }
+            });
+            if (outer) {
+                std::scoped_lock use_lock{readback_use_mutex};
+                auto& use = readback_uses[begin];
+                NoteReadbackUseInfo(use, image.info);
+                use.inside = outer->info.guest_address;
+                use.inside_width = outer->info.size.width;
+                use.inside_height = outer->info.size.height;
+                use.inside_levels = outer->info.resources.levels;
+                readback_uses_changed = true;
             }
         }
     }
@@ -1382,7 +1474,13 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     const bool traced =
         trace_range && (IsTraced(image_info.guest_address, image_info.guest_size) ||
                         IsTraced(cache_image.info.guest_address, cache_image.info.guest_size));
+    // The readback log: the image the request resolves into (FindImage passes the merged
+    // image's info once there is one), and the branch taken (named by `trace`).
+    ReadbackScope readback_scope{"ResolveOverlap",
+                                 merged_image_id ? &slot_images[merged_image_id] : nullptr,
+                                 &image_info};
     const auto trace = [&](const char* branch) {
+        readback_scope.Rename(branch);
         if (traced) {
             LOG_INFO(Render_Vulkan, "tc-trace: resolve {} cache {} merged {}", branch,
                      cache_image_id.index, merged_image_id.index);
@@ -1661,8 +1759,6 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
                         GetImage(merged_image_id).binding.is_target = 1u;
                     }
 
-                    ReadbackScope readback_scope{
-                        "left:rebind", merged_image_id ? &slot_images[merged_image_id] : nullptr};
                     FreeImage(cache_image_id);
                     return {merged_image_id, -1, -1};
                 }
@@ -1671,7 +1767,6 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
                 if (merged_image_id) {
                     trace("left:copymip");
                     auto& merged_image = slot_images[merged_image_id];
-                    ReadbackScope readback_scope{"left:copymip", &merged_image};
                     runtime.CopyMip(&cache_image, &merged_image, mip, slice);
                     if (ReadbackLog()) {
                         NoteReadbackTexelWrite(true, merged_image.info, 1u << mip);
@@ -1951,6 +2046,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
             created.reason = "exact format";
         } else if (image_resolved.info.resources < info.resources) {
             // The image was clearly picked up wrong.
+            ReadbackScope readback_scope{"FindImage: fewer resources", nullptr, &info};
             FreeImage(image_id);
             image_id = {};
             LOG_WARNING(Render_Vulkan, "Image overlap resolve failed");
