@@ -105,6 +105,10 @@ struct ReadbackUndecided {
 };
 std::deque<ReadbackUndecided> readback_undecided;
 u64 readback_followups = 0, readback_undecided_dropped = 0;
+/// Multi-layer images that ExpandImage uploaded (no GPU copy), until their first texture bind
+/// prints the view's layer range. Under readback_use_mutex; the count is read without it.
+std::vector<VAddr> readback_layer_binds;
+std::atomic<u32> readback_layer_binds_open{0};
 
 void NoteReadbackUseInfo(ReadbackUse& use, const ImageInfo& info) {
     use.size = info.guest_size;
@@ -1837,6 +1841,12 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
         });
     }
     const bool gpu_levels = new_levels && drawn == new_levels;
+    if (ReadbackLog() && new_levels && !gpu_levels && info.resources.layers > 1) {
+        std::scoped_lock lock{readback_use_mutex};
+        std::erase(readback_layer_binds, info.guest_address);
+        readback_layer_binds.push_back(info.guest_address);
+        readback_layer_binds_open.store(u32(readback_layer_binds.size()), std::memory_order_relaxed);
+    }
     const auto copy_drawn_levels = [&](Image& dst) {
         for (const auto& [level_id, mip] : drawn_levels) {
             runtime.CopyMip(&slot_images[level_id], &dst, mip, 0);
@@ -2228,6 +2238,24 @@ ImageId TextureCache::FindImageFromRange(VAddr address, size_t size, bool ensure
 ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, ViewMemo* memo,
                                      bool refresh) {
     Image& image = slot_images[image_id];
+    if (ReadbackLog() && readback_layer_binds_open.load(std::memory_order_relaxed) != 0) {
+        // Which layers of an expanded multi-layer image (a reflection cube) a shader can read.
+        std::scoped_lock lock{readback_use_mutex};
+        if (std::erase(readback_layer_binds, image.info.guest_address) != 0) {
+            readback_layer_binds_open.store(u32(readback_layer_binds.size()),
+                                            std::memory_order_relaxed);
+            const auto& range = desc.view_info.range;
+            std::printf("Readback log: first bind after expansion of %#llx %ux%u %s levels %u "
+                        "layers %u: view layers %u-%u, levels %u-%u, view type %d\n",
+                        static_cast<unsigned long long>(image.info.guest_address),
+                        image.info.size.width, image.info.size.height,
+                        vk::to_string(image.info.pixel_format).c_str(),
+                        image.info.resources.levels, image.info.resources.layers,
+                        range.base.layer, range.base.layer + range.extent.layers - 1,
+                        range.base.level, range.base.level + range.extent.levels - 1,
+                        static_cast<int>(desc.view_info.type));
+        }
+    }
     if (desc.type == BindingType::Storage) {
         image.flags |= ImageFlagBits::GpuModified;
         if (readback_linear_images && (!image.info.props.is_tiled || image.info.size.width <= 8) &&
