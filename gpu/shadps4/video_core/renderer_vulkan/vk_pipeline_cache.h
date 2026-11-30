@@ -384,8 +384,12 @@ private:
                           const std::function<void(u32 done, u32 total)>& progress);
     /// Drops the saved shader files `marker` does not vouch for, runs the start-up rebuild and
     /// builds the rebuild's pipelines with disk_shaders on; then records `driver_key`
-    /// (ShaderProfile/driver_key) unless empty, and this build's marker (DiskShaderMarker).
+    /// (ShaderProfile/driver_key) unless empty, removes the pass count, and saves this build's
+    /// marker (DiskShaderMarker). `unfinished_passes`: ShaderProfile/pass_attempts (0 when
+    /// absent); at 2 or more the pass is skipped (SkipsPipelinePass), otherwise the count is
+    /// raised before it.
     void RebuildDiskShaders(const std::vector<u8>& marker, const std::vector<u8>& driver_key,
+                            u32 unfinished_passes,
                             const std::function<void(u32 done, u32 total)>& progress);
     bool LoadDiskProgram(u64 hash);
     /// Index for a new permutation: a slot the store left empty, else the next one.

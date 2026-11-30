@@ -36,6 +36,7 @@
 // Once the store has indexed what the rebuild wrote, the pipeline of each entry it built is
 // selected and handed to the compile workers (Pipeline, below), and the
 // start waits for them (BuildPrecompilePipelines); GOW3_PRECOMPILE_BOOT_PIPELINES=0 skips that.
+// A start after two unfinished passes in a row skips it too (ShaderProfile/pass_attempts).
 //
 // A list without the code of some of its programs gets it from the player's game files when an
 // index of the files that hold it lies beside the list (<list>.files, vk_precompile_files.h):
