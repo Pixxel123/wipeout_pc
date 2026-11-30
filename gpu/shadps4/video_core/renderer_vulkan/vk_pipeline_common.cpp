@@ -21,27 +21,26 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <unordered_map>
+#include <map>
+#include <utility>
 
 namespace Vulkan {
 
 namespace {
 
 /// gow3: GOW3_PROGRAM_DRAW_STATS=1 counts the draws of each vertex and pixel program pair and
-/// appends the counts since the last write to program-draws.tsv in the log folder every 500 ms:
+/// appends the counts since the last write to program-draws.tsv in the user dir's log folder
+/// (one file per start) every 500 ms:
 /// <ms_of_day, the clock of the GOW3_FRAME_LOG file> <vs hash> <ps hash> <draws>.
 void CountProgramDraw(u64 vs_hash, u64 ps_hash) {
     using Clock = std::chrono::steady_clock;
     static std::mutex mutex;
-    static std::unordered_map<std::string, u64> counts; // key: "<vs>\t<ps>"
+    static std::map<std::pair<u64, u64>, u64> counts;
     static FILE* file = nullptr;
     static Clock::time_point last_write = Clock::now();
 
-    char key[64];
-    std::snprintf(key, sizeof(key), "0x%016llx\t0x%016llx",
-                  static_cast<unsigned long long>(vs_hash), static_cast<unsigned long long>(ps_hash));
     std::scoped_lock lock{mutex};
-    ++counts[key];
+    ++counts[{vs_hash, ps_hash}];
     const auto now = Clock::now();
     if (now - last_write < std::chrono::milliseconds(500)) {
         return;
@@ -52,15 +51,21 @@ void CountProgramDraw(u64 vs_hash, u64 ps_hash) {
             (Common::FS::GetUserPath(Common::FS::PathType::LogDir) / "program-draws.tsv")
                 .string()
                 .c_str(),
-            "a");
+            "w");
         if (!file) {
+            static bool reported = false;
+            if (!std::exchange(reported, true)) {
+                std::fputs("program-draws.tsv: cannot open\n", stderr);
+            }
             counts.clear();
             return;
         }
     }
     const auto ms = Gow3FrameLog::MsOfDay(std::chrono::system_clock::now());
     for (const auto& [pair, draws] : counts) {
-        std::fprintf(file, "%u\t%s\t%llu\n", ms, pair.c_str(),
+        std::fprintf(file, "%u\t0x%016llx\t0x%016llx\t%llu\n", ms,
+                     static_cast<unsigned long long>(pair.first),
+                     static_cast<unsigned long long>(pair.second),
                      static_cast<unsigned long long>(draws));
     }
     std::fflush(file);
