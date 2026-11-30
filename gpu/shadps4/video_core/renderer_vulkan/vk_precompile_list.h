@@ -23,9 +23,6 @@
 // No translator output: the list outlives a shader store reset. The code is the game's: a
 // list that holds code stays on the player's machine. The port ships one without
 // (ShippedListPath), whose code is read from the game files (vk_precompile_files.h).
-// Version 3 had no fetch shader parse: its keys hold the fetch shader's code words among
-// their guest words. It is still read (a local recording), never written;
-// tools/deck/precompile-list-info.py --convert-v4 converts one.
 
 #pragma once
 
@@ -50,8 +47,6 @@ namespace Vulkan::Precompile {
 
 constexpr std::array<char, 8> ListMagic = {'G', 'O', 'W', '3', 'P', 'C', 'L', '\n'};
 constexpr u32 ListVersion = 4;
-/// The oldest version read: its keys hold the fetch shader's code words, not its parse.
-constexpr u32 ListVersionStubWords = 3;
 
 /// The build's layout, checked in the header (the recorder static_asserts them).
 constexpr u32 ListRegsWords = 0xD000;  ///< AmdGpu::Regs::NumRegs
@@ -147,7 +142,7 @@ struct RecordedKey {
     std::vector<RecordedStage> stages;
     std::vector<GuestWord> words;
     std::vector<GuestPointer> pointers;
-    /// The vertex stage's fetch shader, none without one or in a version 3 list.
+    /// The vertex stage's fetch shader, none without one.
     std::optional<FetchDescription> fetch;
     bool operator==(const RecordedKey&) const = default;
 };
@@ -428,9 +423,8 @@ inline bool DecodeFetch(Reader& in, FetchDescription& fetch) {
     return in.Ok();
 }
 
-/// Decodes a key body (after its kind) of a list of `version`; false when it ends early or has
-/// bytes left over.
-inline bool Decode(Reader& in, RecordedKey& key, u32 version) {
+/// Decodes a key body (after its kind); false when it ends early or has bytes left over.
+inline bool Decode(Reader& in, RecordedKey& key) {
     key.key_hash = in.Get<u64>();
     key.vertex_sgpr_offset = in.Get<u32>();
     key.instance_sgpr_offset = in.Get<u32>();
@@ -486,20 +480,17 @@ inline bool Decode(Reader& in, RecordedKey& key, u32 version) {
         pointer.offset = in.Get<u32>();
         pointer.target = in.Get<u64>();
     }
-    if (version > ListVersionStubWords) {
-        const u8 has_fetch = in.Get<u8>();
-        if (has_fetch > 1 || (has_fetch && !DecodeFetch(in, key.fetch.emplace()))) {
-            return false;
-        }
+    const u8 has_fetch = in.Get<u8>();
+    if (has_fetch > 1 || (has_fetch && !DecodeFetch(in, key.fetch.emplace()))) {
+        return false;
     }
     return in.Ok() && in.AtEnd();
 }
 
 /// Keeps a key entry; why it was dropped, or null.
-inline const char* AddKey(Reader& in, std::vector<RecordedKey>& keys, u32 max_keys,
-                          u32 version) {
+inline const char* AddKey(Reader& in, std::vector<RecordedKey>& keys, u32 max_keys) {
     RecordedKey key{};
-    const char* why = !Decode(in, key, version) ? "malformed" : Check(key);
+    const char* why = !Decode(in, key) ? "malformed" : Check(key);
     if (!why && keys.size() >= max_keys) {
         why = "past the entry cap";
     }
@@ -632,7 +623,7 @@ struct ParsedList {
     if (!in.Ok()) {
         return list;
     }
-    if (list.version != ListVersion && list.version != ListVersionStubWords) {
+    if (list.version != ListVersion) {
         list.status = ParsedList::Status::OtherVersion;
         return list;
     }
@@ -672,7 +663,7 @@ struct ParsedList {
         if (!why && kind == ListRecord::Code) {
             why = ListDetail::AddCode(entry, list.code);
         } else if (!why && kind == ListRecord::Key) {
-            why = ListDetail::AddKey(entry, list.keys, max_keys, list.version);
+            why = ListDetail::AddKey(entry, list.keys, max_keys);
         } else if (!why) {
             why = "malformed";
         }
@@ -718,9 +709,6 @@ struct ParsedList {
 struct ListAppend {
     bool keep = false;          ///< append to the file; otherwise it is written anew
     const char* why = nullptr;  ///< why an existing file is written anew
-    /// A version 3 list (fetch shader code): left as it is, since it may be the start-up
-    /// rebuild's list too, and the recording is off.
-    bool stub_words = false;
     size_t bytes = 0;           ///< kept: the header and every entry that could be framed
     std::set<u64> keys;         ///< kept keys, by EntryDigest
     size_t entries = 0;         ///< kept key entries: what the entry cap counts
@@ -750,10 +738,6 @@ struct ListAppend {
         return plan;
     case ParsedList::Status::Ok:
         break;
-    }
-    if (list.version != ListVersion) { // entries of this version would not frame in it
-        plan.stub_words = true;
-        return plan;
     }
     plan.keep = true;
     plan.bytes = list.framed_bytes;

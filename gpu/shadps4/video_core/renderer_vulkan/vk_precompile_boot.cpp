@@ -15,8 +15,7 @@
 // recorded program code. The list holds the vertex stage's fetch shader as its parse, not its
 // code (list version 4): the parse is handed to ParseFetchShader on this thread for the time of
 // the selection (ScopedFetchShaderOverride, Select and Pipeline), and the fetch shader pointer
-// leads to the dead page, so a read of the code faults and rejects the entry. A version 3 list
-// holds the code among the entry's words, and the parser reads it from the shadow copy.
+// leads to the dead page, so a read of the code faults and rejects the entry.
 // GetProgram hands each stage to BootProgram instead of program_cache:
 // a program not seen yet in this rebuild is translated as permutation 0; a later entry of the
 // same program that specialises differently is translated as the next permutation, numbered in
@@ -1025,8 +1024,8 @@ const RecordedStage* PrecompileBoot::StageOf(u64 hash) {
 
 /// Whether the fetch shader and its vertex buffer tables were read through user-data pointers
 /// the recording followed (false: the entry stops). Any other pair of user-data words still
-/// holds a guest address, which the committed guest pool serves without a fault. In a list
-/// that holds parses (version 4) the entry's parse must be the one of this fetch shader.
+/// holds a guest address, which the committed guest pool serves without a fault. The
+/// entry's parse must be the one of this fetch shader.
 bool PrecompileBoot::CheckFetch(const Shader::Info& info, const Shader::StageSpecialization& spec,
                                 u64 hash) {
     if (!info.has_fetch_shader) {
@@ -1036,8 +1035,7 @@ bool PrecompileBoot::CheckFetch(const Shader::Info& info, const Shader::StageSpe
     if (!stage) {
         return false;
     }
-    if (list.version != ListVersionStubWords &&
-        (!entry->fetch || entry->fetch->sgpr_base != info.fetch_shader_sgpr_base)) {
+    if (!entry->fetch || entry->fetch->sgpr_base != info.fetch_shader_sgpr_base) {
         Stop(Reject::StrayFetch, fmt::format("program {:016x}: fetch shader not recorded", hash));
         return false;
     }

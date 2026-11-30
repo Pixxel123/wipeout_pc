@@ -535,11 +535,6 @@ std::optional<ParsedList> LoadListFile(const char* path, u32 max_keys) {
     case ParsedList::Status::Ok:
         std::printf("Precompile list: %s: %zu entries, %u rejected\n", path, parsed.keys.size(),
                     parsed.rejected);
-        if (parsed.version == ListVersionStubWords) {
-            std::printf("Precompile list: %s has list version 3: its keys hold fetch shader "
-                        "code (tools/deck/precompile-list-info.py --convert-v4 converts it)\n",
-                        path);
-        }
         for (const auto& reason : parsed.reasons) {
             std::printf("Precompile list: rejected %s\n", reason.c_str());
         }
@@ -548,9 +543,9 @@ std::optional<ParsedList> LoadListFile(const char* path, u32 max_keys) {
         std::printf("Precompile list: %s is not a precompile list, rejected\n", path);
         break;
     case ParsedList::Status::OtherVersion:
-        std::printf("Precompile list: %s has version %u, this build reads %u and %u, "
+        std::printf("Precompile list: %s has version %u, this build reads %u, "
                     "rejected\n",
-                    path, parsed.version, ListVersionStubWords, ListVersion);
+                    path, parsed.version, ListVersion);
         break;
     case ParsedList::Status::OtherLayout:
         std::printf("Precompile list: %s has another register layout, rejected\n", path);
@@ -570,8 +565,8 @@ const char* PathSetting(const char* name) {
 
 /// The list file to record into, null when it cannot be written (logged). A list of this
 /// version is kept and appended to, up to the first entry that is cut off (the game may end
-/// inside a write) or fails its checksum; a version 3 list is left as it is (null); anything
-/// else is written anew. `kept` says what the file holds.
+/// inside a write) or fails its checksum; anything else
+/// is written anew. `kept` says what the file holds.
 std::FILE* OpenRecord(const char* path, ListAppend& kept) {
     std::vector<u8> existing;
     if (!ReadFileBytes(path, MaxListFileBytes(), existing) && errno != ENOENT) {
@@ -579,12 +574,6 @@ std::FILE* OpenRecord(const char* path, ListAppend& kept) {
         return nullptr;
     }
     kept = PlanListAppend(existing);
-    if (kept.stub_words) {
-        std::printf("Precompile record: %s has list version 3 (fetch shader code), recording off "
-                    "(tools/deck/precompile-list-info.py --convert-v4 converts it)\n",
-                    path);
-        return nullptr;
-    }
     if (kept.keep) {
         std::error_code error;
         if (existing.size() > kept.bytes) {

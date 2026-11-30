@@ -27,7 +27,7 @@ namespace Vulkan::Precompile {
 }
 
 /// What ParseFetchShader gives for the key's vertex program while the rebuild replays it; none
-/// for a key without a parse (no fetch shader, or a version 3 list).
+/// for a key without a parse (no fetch shader).
 [[nodiscard]] inline std::optional<Shader::Gcn::FetchShaderOverride> FetchOverrideOf(
     const RecordedKey& key) {
     if (!key.fetch) {

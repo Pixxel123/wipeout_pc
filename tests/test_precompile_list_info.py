@@ -23,29 +23,29 @@ def frame(body):
     return struct.pack('<IQ', len(body), info.fnv1a(body)) + body
 
 
-def header(version=3):
+def header(version=4):
     return b'GOW3PCL\n' + struct.pack('<4I', version, 0xD000, 16, 6)
 
 
-def key(regs=2, stages=1, roots=1, words=2, pointers=1, version=3):
+def key(regs=2, stages=1, roots=1, words=2, pointers=1):
     body = struct.pack('<IQIII', 0, 7, 0, 0, regs) + bytes(8 * regs) + struct.pack('<I', stages)
     for _ in range(stages):
         body += struct.pack('<IIQQ', 0, 0, 1, 2) + bytes(64) + struct.pack('<I', roots)
         body += bytes(12 * roots)
     body += struct.pack('<I', words) + bytes(16 * words) + struct.pack('<I', pointers)
-    return frame(body + bytes(20 * pointers) + (b'\0' if version == 4 else b''))
+    return frame(body + bytes(20 * pointers) + b'\0')
 
 
 def code(words=4):
     return frame(struct.pack('<IQI', 1, 9, words) + bytes(4 * words))
 
 
-def program_key(*programs, version=3):
+def program_key(*programs):
     """A key entry whose stages run `programs`."""
     body = struct.pack('<IQIII', 0, 7, 0, 0, 0) + struct.pack('<I', len(programs))
     for program in programs:
         body += struct.pack('<IIQQ', 0, 0, program, 2) + bytes(64) + struct.pack('<I', 0)
-    return frame(body + struct.pack('<II', 0, 0) + (b'\0' if version == 4 else b''))
+    return frame(body + struct.pack('<II', 0, 0) + b'\0')
 
 
 # Invented fetch shaders in the shapes the engine's parser documents (fetch_shader.cpp).
@@ -74,11 +74,11 @@ TABLE, FETCH, BUFFERS = 0x2000_0000, 0x3000_0000, 0x4000_0000
 GROUPED_ATTRIBUTES = [(0, 4, 4, 2, 0, 0, 0, 0, 0), (1, 8, 2, 2, 8, 0, 0, 0, 0)]
 
 
-def stub_key(stub=None, version=3, extra_words=(), regs=(), user_data=bytes(64), fetch=None,
+def stub_key(stub=None, extra_words=(), regs=(), user_data=bytes(64), fetch=None,
              vsharps=(0, 8)):
     """A vertex + fragment key whose vertex stage has a walker table (user data 0), the fetch
-    shader at user data 4 and a vertex buffer table at user data 2. Version 3 holds `stub`'s
-    words after the walker's, version 4 the description `fetch` instead."""
+    shader at user data 4 and a vertex buffer table at user data 2. `stub`'s words follow the
+    walker's, then the description `fetch`."""
     body = struct.pack('<IQIII', 0, 7, 0, 0, len(regs)) + b''.join(
         struct.pack('<II', *r) for r in regs) + struct.pack('<I', 2)
     body += struct.pack('<IIQQ', 0, 0, 0x11, 2) + bytes(64) + struct.pack('<I', 0)
@@ -90,9 +90,17 @@ def stub_key(stub=None, version=3, extra_words=(), regs=(), user_data=bytes(64),
     words += [(BUFFERS, (d + w) * 4, 0x100 + w) for d in vsharps for w in range(4)]
     body += struct.pack('<I', len(words)) + b''.join(struct.pack('<QII', *w) for w in words)
     body += struct.pack('<I', 0)
-    if version == 4:
-        body += info.encode_fetch(fetch)
-    return frame(body)
+    return frame(body + encode_fetch(fetch))
+
+
+def encode_fetch(fetch):
+    """The description's bytes after the pointers: the flag, then the description."""
+    if fetch is None:
+        return b'\0'
+    out = b'\1' + info.FETCH_FIXED.pack(fetch['size'], fetch['vertex_offset_sgpr'],
+                                        fetch['instance_offset_sgpr'], fetch['sgpr'],
+                                        len(fetch['attributes']))
+    return out + b''.join(bytes(a[f] for f in info.ATTRIBUTE_FIELDS) for a in fetch['attributes'])
 
 
 def grouped_fetch():
@@ -170,7 +178,7 @@ class ListInfoTest(unittest.TestCase):
         data = header() + keys[0] + code() + keys[1] + code(8)
         status, out = run(self.write('a.bin', data))
         self.assertEqual(status, 0, out)
-        for line in ('version: 3', 'key entries: 2', 'code records: 2',
+        for line in ('version: 4', 'key entries: 2', 'code records: 2',
                      'registers: 2 records, 16 bytes', 'user data: 2 records, 128 bytes',
                      'roots: 1 records, 12 bytes', 'guest words: 2 records, 32 bytes',
                      'pointers: 1 records, 20 bytes', 'fetch words: 0 records, 0 bytes',
@@ -200,6 +208,13 @@ class ListInfoTest(unittest.TestCase):
     def test_bad_magic_and_version_exit_1(self):
         self.assertEqual(run(self.write('a.bin', b'NOTALIST' + bytes(20)))[0], 1)
         self.assertEqual(run(self.write('b.bin', header(2) + key()))[0], 1)
+
+    def test_a_version_3_list_is_refused(self):
+        data = header(3) + key()
+        for args in ((), ('--check',)):
+            status, out = run(*args, self.write('v3.bin', data))
+            self.assertEqual(status, 1, out)
+            self.assertIn('this tool reads 4', out)
 
     def add_code(self, data, *files):
         """Runs --add-code on list `data` with a game dir holding `files`, (name, bytes) pairs."""
@@ -445,7 +460,7 @@ class ListInfoTest(unittest.TestCase):
         self.assertIn('files read: 2', out)
 
     def test_summary_v4_counts_fetch_descriptions(self):
-        data = header(4) + stub_key(version=4, fetch=grouped_fetch()) + key(version=4)
+        data = header() + stub_key(fetch=grouped_fetch()) + key()
         status, out = run(self.write('a.bin', data))
         self.assertEqual(status, 0, out)
         for line in ('version: 4', 'key entries: 2', 'fetch words: 0 records, 0 bytes',
@@ -453,67 +468,11 @@ class ListInfoTest(unittest.TestCase):
                      'guest words: 12 records, 192 bytes', f'total: {len(data)} bytes'):
             self.assertIn(line, out)
 
-    def test_summary_v3_counts_fetch_words(self):
-        data = header() + stub_key(grouped_stub())
-        status, out = run(self.write('a.bin', data))
-        self.assertEqual(status, 0, out)
-        self.assertIn(f'fetch words: {len(grouped_stub())} records, {16 * len(grouped_stub())} '
-                      'bytes', out)
-        self.assertIn(f'total: {len(data)} bytes', out)
-
-    def convert(self, data):
-        dst = self.root / 'v4.bin'
-        status, out = run('--convert-v4', self.write('v3.bin', data), dst)
-        return status, out, dst
-
-    def test_convert_v4_replaces_the_words_with_the_description(self):
-        plain = key()
-        status, out, dst = self.convert(header() + code() + stub_key(grouped_stub()) + plain)
-        self.assertEqual(status, 0, out)
-        self.assertIn('fetch descriptions written: 1', out)
-        self.assertIn('keys without a fetch shader: 1', out)
-        self.assertIn(f'fetch words removed: {len(grouped_stub())}', out)
-        result = dst.read_bytes()
-        version, entries = info.read_list(result)
-        self.assertEqual(version, 4)
-        self.assertEqual(result[:info.HEADER.size], header(4))
-        self.assertEqual(entries[0][1], code())  # copied as it is
-        self.assertEqual(entries[1][1], stub_key(version=4, fetch=grouped_fetch()))
-        self.assertEqual(entries[2][1], frame(plain[12:] + b'\0'))
-        converted = info.parse_key(entries[1][1][12:], 4)
-        self.assertEqual(converted.fetch, grouped_fetch())
-
-    def test_convert_v4_refuses_what_it_cannot_decode(self):
-        refused = (
-            [load_x4(8, 1, 0, imm=0), WAIT_LGKM] + buffer_load(4, 4, 2) + [RETURN],  # sgpr offset
-            [load_x4(8, 1, 0), WAIT_LGKM] + typed_load(4, 4, 2) + [RETURN],  # typed load
-            [load_x4(8, 1, 0), WAIT_LGKM] + buffer_load(4, 4, 3) + [RETURN],  # no V# load
-            [0x7E000280, RETURN],  # a vector instruction
-        )
-        for stub in refused:
-            data = header() + key() + stub_key(stub, vsharps=(0,))
-            status, out, dst = self.convert(data)
-            self.assertEqual(status, 1, out)
-            self.assertIn('key 1 (entry 1)', out)
-            self.assertIn('no file written', out)
-            self.assertFalse(dst.exists())
-        # Already version 4.
-        status, out, dst = self.convert(header(4) + key(version=4))
-        self.assertEqual(status, 1, out)
-        self.assertFalse(dst.exists())
-
-    def test_convert_v4_needs_the_vertex_buffer_descriptors(self):
-        status, out, dst = self.convert(header() + stub_key(grouped_stub(), vsharps=(0,)))
-        self.assertEqual(status, 1, out)
-        self.assertIn('without their vertex buffer descriptors', out)
-
     def check(self, data):
         return run('--check', self.write('c.bin', data))
 
     def test_check_passes_a_clean_list(self):
-        status, out, dst = self.convert(header() + stub_key(grouped_stub()) + key())
-        self.assertEqual(status, 0, out)
-        status, out = run('--check', dst)
+        status, out = self.check(header() + stub_key(fetch=grouped_fetch()) + key())
         self.assertEqual(status, 0, out)
         for line in ('check passed', 'check, code records: 0', 'check, fetch words: 0',
                      'check, instruction-shaped words: 0', 'check, start tokens: 0',
@@ -521,24 +480,23 @@ class ListInfoTest(unittest.TestCase):
             self.assertIn(line, out)
 
     def test_check_fails_each_rule(self):
-        clean = stub_key(version=4, fetch=grouped_fetch())
+        clean = stub_key(fetch=grouped_fetch())
         orb = bytearray(64)
         orb[20:27] = b'OrbShdr'
         cases = (
-            (header() + stub_key(grouped_stub()), 'list version 3 is below 4'),
-            (header(4) + code() + clean, '1 Code records'),
-            (header(4) + stub_key(version=4, fetch=grouped_fetch(),
+            (header() + code() + clean, '1 Code records'),
+            (header() + stub_key(fetch=grouped_fetch(),
                                   extra_words=[(FETCH, 0, 0)]),
              '1 guest words at a fetch shader\'s root'),
-            (header(4) + stub_key(version=4, fetch=grouped_fetch(),
+            (header() + stub_key(fetch=grouped_fetch(),
                                   extra_words=[(TABLE, 8, 0xBE822004)]),
              '1 instruction-shaped words'),
-            (header(4) + stub_key(version=4, fetch=grouped_fetch(),
+            (header() + stub_key(fetch=grouped_fetch(),
                                   extra_words=[(TABLE, 8, 0xBF810000)]),
              '1 instruction-shaped words'),
-            (header(4) + stub_key(version=4, fetch=grouped_fetch(),
+            (header() + stub_key(fetch=grouped_fetch(),
                                   regs=[(0x2C00, 1), (0x2C01, 0xBEEB03FF)]), '1 start tokens'),
-            (header(4) + stub_key(version=4, fetch=grouped_fetch(), user_data=bytes(orb)),
+            (header() + stub_key(fetch=grouped_fetch(), user_data=bytes(orb)),
              '1 OrbShdr'),
         )
         for data, reason in cases:
@@ -550,12 +508,12 @@ class ListInfoTest(unittest.TestCase):
     def test_check_finds_a_stub_by_its_shape(self):
         no_return = grouped_stub()[:-1]
         # (a) No description, and a fetch shader without its last word at a vertex-stage pointer.
-        status, out = self.check(header(4) + stub_key(no_return, version=4))
+        status, out = self.check(header() + stub_key(no_return))
         self.assertEqual(status, 1, out)
         self.assertIn('check failed: 1 load pairs', out)
         # (b) A description at one pointer, the same words at another vertex-stage pointer.
         moved = [(TABLE, 8 + 4 * i, w) for i, w in enumerate(no_return)]
-        status, out = self.check(header(4) + stub_key(version=4, fetch=grouped_fetch(),
+        status, out = self.check(header() + stub_key(fetch=grouped_fetch(),
                                                       extra_words=moved))
         self.assertEqual(status, 1, out)
         self.assertIn('check failed: 1 load pairs', out)
@@ -563,39 +521,33 @@ class ListInfoTest(unittest.TestCase):
         many = grouped_fetch()
         many['attributes'] = [dict(zip(info.ATTRIBUTE_FIELDS, bytes([i, 7, 3, 2, 1, 0, 9, 5, 4])))
                               for i in range(200)]
-        status, out = self.check(header(4) + stub_key(version=4, fetch=many))
+        status, out = self.check(header() + stub_key(fetch=many))
         self.assertEqual(status, 1, out)
         self.assertIn('check failed: 1 descriptions over 32 attributes', out)
         # One descriptor load with the buffer load 13 words on is not a pair.
         apart = [load_x4(8, 1, 0)] + [WAIT_LGKM] * 12 + buffer_load(4, 4, 2)
-        status, out = self.check(header(4) + stub_key(version=4, fetch=grouped_fetch(),
+        status, out = self.check(header() + stub_key(fetch=grouped_fetch(),
                                                       extra_words=[(TABLE, 8 + 4 * i, w) for i, w
                                                                    in enumerate(apart)]))
         self.assertIn('check, load pairs: 0', out)
 
-    def test_convert_v4_refuses_a_stub_without_its_last_word(self):
-        status, out, dst = self.convert(header() + key() + stub_key(grouped_stub()[:-1]))
-        self.assertEqual(status, 1, out)
-        self.assertIn('key 1 (entry 1)', out)
-        self.assertFalse(dst.exists())
-
     def test_check_reads_streams_across_words(self):
         # OrbShdr split over two consecutive registers is found; two registers apart it is not.
         word = struct.unpack('<2I', b'xOrbShdr')
-        status, out = self.check(header(4) + stub_key(version=4, fetch=grouped_fetch(),
+        status, out = self.check(header() + stub_key(fetch=grouped_fetch(),
                                                       regs=[(0x10, word[0]), (0x11, word[1])]))
         self.assertIn('check failed: 1 OrbShdr', out)
-        status, out = self.check(header(4) + stub_key(version=4, fetch=grouped_fetch(),
+        status, out = self.check(header() + stub_key(fetch=grouped_fetch(),
                                                       regs=[(0x10, word[0]), (0x12, word[1])]))
         self.assertEqual(status, 0, out)
 
     def test_strip_and_add_code_work_on_v4(self):
-        k1 = stub_key(version=4, fetch=grouped_fetch())
-        src, dst = self.write('a.bin', header(4) + code() + k1), self.root / 'b.bin'
+        k1 = stub_key(fetch=grouped_fetch())
+        src, dst = self.write('a.bin', header() + code() + k1), self.root / 'b.bin'
         status, out = run(src, '--strip-code', dst)
         self.assertEqual(status, 0, out)
-        self.assertEqual(dst.read_bytes(), header(4) + k1)
-        status, out, dst = self.add_code(header(4) + program_key(0x11, version=4),
+        self.assertEqual(dst.read_bytes(), header() + k1)
+        status, out, dst = self.add_code(header() + program_key(0x11),
                                          ('eboot.bin', blob(0x11)))
         self.assertEqual(status, 0, out)
         self.assertIn('programs found: 1', out)

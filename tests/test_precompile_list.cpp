@@ -46,26 +46,6 @@ RecordedKey SampleKey(u64 seed) {
     return key;
 }
 
-/// `keys` as a version 3 list: no fetch shader parse (the flag byte is left out).
-std::vector<u8> FileV3(std::vector<RecordedKey> keys) {
-    auto file = EncodeListHeader();
-    const u32 version = ListVersionStubWords;
-    std::memcpy(file.data() + ListMagic.size(), &version, sizeof(version));
-    for (auto& key : keys) {
-        key.fetch.reset();
-        auto entry = EncodeListEntry(key);
-        assert(entry.back() == 0);
-        entry.pop_back();
-        const std::span<const u8> body{entry.data() + 12, entry.size() - 12};
-        const u32 size = u32(body.size());
-        const u64 checksum = Fnv1a(body);
-        std::memcpy(entry.data(), &size, sizeof(size));
-        std::memcpy(entry.data() + 4, &checksum, sizeof(checksum));
-        file.insert(file.end(), entry.begin(), entry.end());
-    }
-    return file;
-}
-
 std::vector<u8> File(const std::vector<RecordedKey>& keys) {
     auto file = EncodeListHeader();
     for (const auto& key : keys) {
@@ -297,42 +277,14 @@ void TestCodeBody() {
 }
 
 void TestOldVersion() {
-    // Version 1 (no code) and 2 lists are other versions: the boot needs the code.
-    for (const u32 version : {1u, 2u}) {
+    // Versions 1 (no code), 2 and 3 (no fetch shader parse) are other versions: the boot needs
+    // both.
+    for (const u32 version : {1u, 2u, 3u}) {
         auto file = File({SampleKey(1)});
         std::memcpy(file.data() + ListMagic.size(), &version, sizeof(version));
         const auto list = ParseList(file, 100);
         assert(list.status == ParsedList::Status::OtherVersion && list.version == version);
     }
-}
-
-void TestVersion3() {
-    // A version 3 list (a local recording: the fetch shader's code among the words) still
-    // reads, without a parse.
-    auto keys = std::vector<RecordedKey>{SampleKey(1), SampleKey(2)};
-    keys[1].words.push_back({0x4000'0000, 0, 0x1234});
-    const auto list = ParseList(FileV3(keys), 100);
-    assert(list.status == ParsedList::Status::Ok && list.version == ListVersionStubWords);
-    assert(list.rejected == 0 && list.keys.size() == 2);
-    for (size_t i = 0; i < keys.size(); ++i) {
-        auto without = keys[i];
-        without.fetch.reset();
-        assert(list.keys[i] == without);
-    }
-    // A version 4 entry under a version 3 header has a byte left over, and the other way round
-    // one is missing.
-    auto mixed = FileV3({});
-    Append(mixed, EncodeListEntry(SampleKey(1)));
-    assert(ParseList(mixed, 100).reasons == std::vector<std::string>{"entry 0: malformed"});
-    auto short_v4 = FileV3({SampleKey(1)});
-    const u32 version = ListVersion;
-    std::memcpy(short_v4.data() + ListMagic.size(), &version, sizeof(version));
-    assert(ParseList(short_v4, 100).reasons == std::vector<std::string>{"entry 0: malformed"});
-    // A recording does not append version 4 entries to it, nor write it anew: it may be the
-    // start-up rebuild's list too.
-    const auto plan = PlanListAppend(FileV3({SampleKey(1)}));
-    assert(!plan.keep && plan.stub_words && !plan.why && plan.keys.empty());
-    assert(!PlanListAppend(File({SampleKey(1)})).stub_words);
 }
 
 void TestFetchRoundTrip() {
@@ -627,7 +579,6 @@ int main() {
     TestCodeRejects();
     TestCodeBody();
     TestOldVersion();
-    TestVersion3();
     TestFetchRoundTrip();
     TestFetchRejects();
     TestStagesDigest();
