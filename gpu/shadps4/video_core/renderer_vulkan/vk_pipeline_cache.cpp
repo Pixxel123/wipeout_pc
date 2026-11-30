@@ -1011,7 +1011,7 @@ std::shared_ptr<AsyncGraphicsCompilation> PipelineCache::StartGraphicsBuild(
             instance, scheduler, desc_heap, profile, s.graphics_key,
             *worker_pipeline_caches[AsyncCompiler::WorkerIndex()],
             s.infos, s.runtime_infos, s.fetch_shader, s.modules, build->data, false,
-            fast_first_builds ? PipelineBuild::Fast : PipelineBuild::Optimized);
+            fast_first_builds && !build->pass ? PipelineBuild::Fast : PipelineBuild::Optimized);
         return build;
     });
     if (!queued) {
