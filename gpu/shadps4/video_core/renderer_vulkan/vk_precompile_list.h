@@ -28,6 +28,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -774,7 +776,69 @@ inline constexpr const char* ShippedListPath = "precompile/shaders.list";
     return std::filesystem::is_regular_file(ShippedListPath, error) ? ShippedListPath : "";
 }
 
-/// Reads the list at `path` (vk_precompile_record.cpp); none when it cannot be used (logged).
-std::optional<ParsedList> LoadListFile(const char* path, u32 max_keys);
+/// The most a list file can hold.
+[[nodiscard]] inline size_t MaxListFileBytes() {
+    return MaxListBytes + EncodeListHeader().size();
+}
+
+/// Reads a whole file, but not much more than `limit` bytes: a larger file shows by its size.
+/// False when it cannot be read (errno says why).
+inline bool ReadFileBytes(const char* path, size_t limit, std::vector<u8>& bytes) {
+    std::FILE* file = std::fopen(path, "rb");
+    if (!file) {
+        return false;
+    }
+    bytes.clear();
+    u8 chunk[1 << 16];
+    while (bytes.size() <= limit) {
+        const size_t read = std::fread(chunk, 1, sizeof(chunk), file);
+        if (read == 0) {
+            break;
+        }
+        bytes.insert(bytes.end(), chunk, chunk + read);
+    }
+    const bool failed = std::ferror(file);
+    std::fclose(file);
+    if (failed) {
+        errno = EIO;
+    }
+    return !failed;
+}
+
+/// Reads the list at `path`; none when it cannot be used (logged).
+inline std::optional<ParsedList> LoadListFile(const char* path, u32 max_keys) {
+    std::vector<u8> bytes;
+    if (!ReadFileBytes(path, MaxListFileBytes(), bytes)) {
+        std::printf("Precompile list: cannot read %s (%s), off\n", path, std::strerror(errno));
+        return std::nullopt;
+    }
+    if (bytes.size() > MaxListFileBytes()) {
+        std::printf("Precompile list: %s is larger than %zu MiB, rejected\n", path,
+                    MaxListBytes >> 20);
+        return std::nullopt;
+    }
+    auto parsed = ParseList(bytes, max_keys);
+    switch (parsed.status) {
+    case ParsedList::Status::Ok:
+        std::printf("Precompile list: %s: %zu entries, %u rejected\n", path, parsed.keys.size(),
+                    parsed.rejected);
+        for (const auto& reason : parsed.reasons) {
+            std::printf("Precompile list: rejected %s\n", reason.c_str());
+        }
+        return parsed;
+    case ParsedList::Status::NotAList:
+        std::printf("Precompile list: %s is not a precompile list, rejected\n", path);
+        break;
+    case ParsedList::Status::OtherVersion:
+        std::printf("Precompile list: %s has version %u, this build reads %u, "
+                    "rejected\n",
+                    path, parsed.version, ListVersion);
+        break;
+    case ParsedList::Status::OtherLayout:
+        std::printf("Precompile list: %s has another register layout, rejected\n", path);
+        break;
+    }
+    return std::nullopt;
+}
 
 } // namespace Vulkan::Precompile
