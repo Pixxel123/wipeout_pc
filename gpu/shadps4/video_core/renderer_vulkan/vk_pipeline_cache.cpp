@@ -556,9 +556,8 @@ bool PipelineCache::QueueShader(Program& program, HwStage stage, SwStage l_stage
         DumpShader(build->code, build->info.pgm_hash, build->info.hw_stage, build->permutation, "bin");
         DumpShader(spv, build->info.pgm_hash, build->info.hw_stage, build->permutation, "spv");
         auto patch = GetShaderPatch(build->info.pgm_hash, build->info.hw_stage,
-                                    build->permutation, "spv");
-        build->module = CompileSPV(patch && EmulatorSettings.IsPatchShaders() ? *patch : spv,
-                                    instance.GetDevice());
+                                    build->permutation, spv);
+        build->module = CompileSPV(patch ? *patch : spv, instance.GetDevice());
         build->binary = std::move(spv);
         build->ir.reset();
         compiler_pools.Recycle(std::move(build->pools));
@@ -1248,8 +1247,8 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
 
     vk::ShaderModule module;
 
-    auto patch = GetShaderPatch(info.pgm_hash, info.hw_stage, perm_idx, "spv");
-    const bool is_patched = patch && EmulatorSettings.IsPatchShaders();
+    auto patch = GetShaderPatch(info.pgm_hash, info.hw_stage, perm_idx, spv);
+    const bool is_patched = patch.has_value();
     if (is_patched) {
         LOG_INFO(Loader, "Loaded patch for {} shader {:#x}", info.hw_stage, info.pgm_hash);
         module = CompileSPV(*patch, instance.GetDevice());
@@ -1480,19 +1479,23 @@ void PipelineCache::DumpShader(std::span<const u32> code, u64 hash, Shader::HwSt
 
 std::optional<std::vector<u32>> PipelineCache::GetShaderPatch(u64 hash, Shader::HwStage stage,
                                                               size_t perm_idx,
-                                                              std::string_view ext) {
-
-    using namespace Common::FS;
-    const auto patch_dir = GetUserPath(PathType::ShaderDir) / "patch";
-    if (!std::filesystem::exists(patch_dir)) {
-        std::filesystem::create_directories(patch_dir);
-    }
-    const auto filename = fmt::format("{}.{}", GetShaderName(stage, hash, perm_idx), ext);
-    const auto filepath = patch_dir / filename;
-    if (!std::filesystem::exists(filepath)) {
+                                                              std::span<const u32> spv) {
+    if (!EmulatorSettings.IsPatchShaders()) {
         return {};
     }
-    const auto file = IOFile{patch_dir / filename, FileAccessMode::Read};
+
+    // gow3: permutation numbers can swap between starts, the same program and specialization
+    // give the same SPIR-V, so the patch name carries a hash of the SPIR-V instead.
+    const auto name = fmt::format("{}_{:016x}", GetShaderName(stage, hash),
+                                  XXH3_64bits(spv.data(), spv.size_bytes()));
+    const auto filepath = std::filesystem::path{EmulatorSettings.PatchShadersDir()} / (name + ".spv");
+    if (!std::filesystem::exists(filepath)) {
+        LOG_INFO(Render_Vulkan, "Shader patch: no file {}.spv (dump {})", name,
+                 GetShaderName(stage, hash, perm_idx));
+        return {};
+    }
+    LOG_INFO(Render_Vulkan, "Shader patch: loaded {}.spv", name);
+    const auto file = Common::FS::IOFile{filepath, Common::FS::FileAccessMode::Read};
     std::vector<u32> code(file.GetSize() / sizeof(u32));
     file.Read(code);
     return code;
