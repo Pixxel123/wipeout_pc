@@ -418,6 +418,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         LOG_INFO(Render_Vulkan, "gow3: async graphics compilation ready ({} capture, {} compile workers)",
                  capture_count, count);
     }
+    precompile = MakePrecompileRecord();
 }
 
 PipelineCache::~PipelineCache() {
@@ -819,6 +820,9 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     if (const auto found = graphics_pipelines.find(sel.graphics_key);
         found != graphics_pipelines.end()) {
         return found->second.get();
+    }
+    if (precompile) {
+        CapturePrecompile();
     }
     // gow3: the policy decides only for a missing build; one a worker already has stays with it.
     const bool background =
