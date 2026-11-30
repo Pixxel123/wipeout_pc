@@ -82,6 +82,13 @@ pkgs.stdenv.mkDerivation {
     mkdir -p $d/bin $out/bin
     cp run.sh $d/
     cp -r scripts patches fsr4_shaders launcher $d/
+    # Only the checked list and its index of game files, by name. Stop when the list holds
+    # instruction words.
+    if ! report=$(${pkgs.python3}/bin/python3 -B tools/deck/precompile-list-info.py \
+        --check gpu/precompile/shaders.list); then
+      echo "$report" >&2
+      exit 1
+    fi
     mkdir -p $d/precompile
     cp gpu/precompile/shaders.list gpu/precompile/shaders.list.files $d/precompile/
     # FSR 4.1.1 models only with GOW3_PACKAGE_FSR411=1 (see above); otherwise run.sh finds them in
