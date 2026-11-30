@@ -17,6 +17,7 @@
 #include "gow3_graphics.h"
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
+#include "video_core/renderer_vulkan/vk_precompile_list.h"
 #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/texture_cache/image.h"
@@ -344,6 +345,22 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         rasterizer->GetPipelineCache().StartOnDemand(prepare_shaders);
         Gow3Overlay::SetLoading(false, 0, 0);
         return;
+    }
+
+    // gow3 (GOW3_PRECOMPILE_BOOT): without pipeline binaries the rebuild runs before
+    // the warm-up. A start that rebuilt skips the warm-up: the saved shaders were dropped for
+    // the rebuild, the list's pipelines are built, and the blocking WarmUp expects none built.
+    const std::string list = Precompile::BootListPath();
+    std::error_code list_error;
+    const bool list_present = !list.empty() && std::filesystem::exists(list, list_error);
+    if (RunsPrecompileBoot(list_present, capture_only)) {
+        const bool rebuilt =
+            rasterizer->GetPipelineCache().PrecompileBootBeforeWarmUp(prepare_shaders);
+        Gow3Overlay::SetLoading(false, 0, 0);
+        if (rebuilt) {
+            std::printf("Pipeline startup: no warm-up after the start-up rebuild\n");
+            return;
+        }
     }
 
     // gow3: by default the cached pipelines load while the game runs (a corner note shows the

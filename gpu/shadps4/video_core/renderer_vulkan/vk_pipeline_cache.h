@@ -168,6 +168,11 @@ public:
     /// `progress(done, total)`: only while a start-up rebuild runs (PreparePrecompileList,
     /// RunPrecompileList, BuildPrecompilePipelines).
     void StartOnDemand(const std::function<void(u32 done, u32 total)>& progress);
+    /// gow3 (GOW3_PRECOMPILE_BOOT) without on-demand pipelines: the start-up rebuild and its
+    /// pipeline pass, once per translator, before WarmUp or StartBackgroundWarmUp; the session
+    /// then numbers permutations as the store does (disk_shaders). True when the saved shader
+    /// files were dropped for it; the presenter then skips the warm-up.
+    bool PrecompileBootBeforeWarmUp(const std::function<void(u32 done, u32 total)>& progress);
     void Sync();
     void ReportCompilerStats();
 
@@ -311,9 +316,9 @@ private:
     PipelineSelection sel{}; ///< GPU thread selection state
     ComputePipelineKey compute_key{};
     u32 num_new_pipelines{}; // new pipelines added to the cache since the game start
-    /// gow3 (Gow3Toggle::DiskShaders): with on-demand startup, a program missing from
-    /// program_cache is first read from the store at its saved permutation indices, instead of
-    /// being translated again.
+    /// gow3 (Gow3Toggle::DiskShaders): with on-demand startup, or a warm-up after
+    /// PrecompileBootBeforeWarmUp, a program missing from program_cache is first read from the
+    /// store at its saved permutation indices, instead of being translated again.
     bool disk_shaders = false;
     bool disk_store_untrusted = false; ///< the bit went off live: the marker was reset
     std::unordered_map<u64, std::vector<u32>> disk_permutations; ///< pgm hash -> saved indices
