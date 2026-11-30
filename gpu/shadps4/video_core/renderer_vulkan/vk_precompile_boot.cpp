@@ -1174,8 +1174,7 @@ bool PipelineCache::RunPrecompileList(const std::function<void(u32, u32)>& progr
 /// Each entry the rebuild built, its pipeline selected from the store
 /// (PrecompileBoot::Pipeline, the variant step included) and handed to the compile workers;
 /// while their queue is full (Full) this waits for them, publishes and tries the entry again.
-/// No time limit: the whole pass runs before the game does. Optimised rebuilds of fast first
-/// builds are not waited for; they start later (StartRebuilds), as any other's do.
+/// No time limit: the whole pass runs before the game does.
 void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>& on_screen) {
     // Released when this returns, also with the pass off.
     const PrecompileBootPtr run = std::move(precompile_boot);
@@ -1190,8 +1189,6 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     auto& boot = run->boot;
     const u32 entries = u32(boot.built.size());
     const u64 published_before = pass_builds_published, failed_before = pass_builds_failed;
-    // One per fast first build published; nothing takes them while the pass runs.
-    const size_t rebuilds_before = rebuilds.size();
     constexpr u64 no_limit = std::numeric_limits<u64>::max();
     u32 had = 0, dropped = 0;
     const auto started = std::chrono::steady_clock::now();
@@ -1265,15 +1262,13 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     const auto total_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - boot.started).count();
     std::printf("Precompile boot: pipelines: %u entries, %llu built, %u built already, %u "
-                "dropped, %llu failed, %u variants added, %zu fast first builds waiting for "
-                "their optimised rebuild, in %lld ms (translation %llu ms), %lld ms since the "
-                "rebuild began\n",
+                "dropped, %llu failed, %u variants added, in %lld ms (translation %llu ms), "
+                "%lld ms since the rebuild began\n",
                 entries,
                 static_cast<unsigned long long>(pass_builds_published - published_before), had,
                 dropped, static_cast<unsigned long long>(pass_builds_failed - failed_before),
-                boot.variants.added, rebuilds.size() - rebuilds_before,
-                static_cast<long long>(ms), static_cast<unsigned long long>(boot.run_ms),
-                static_cast<long long>(total_ms));
+                boot.variants.added, static_cast<long long>(ms),
+                static_cast<unsigned long long>(boot.run_ms), static_cast<long long>(total_ms));
 }
 
 } // namespace Vulkan

@@ -450,15 +450,6 @@ GraphicsPipeline::GraphicsPipeline(
         PreloadMemoryStop().Report(static_cast<int>(pipeline_result)); // #149
         return;
     }
-<<<<<<< ours
-=======
-    // gow3: a refused optimised rebuild (Handle() null) leaves the fast build in use.
-    const bool rebuild = build == PipelineBuild::Rebuild;
-    if (pipeline_result != vk::Result::eSuccess && rebuild) {
-        LOG_WARNING(Render_Vulkan, "Optimised rebuild of graphics pipeline {} failed ({})",
-                    debug_str, vk::to_string(pipeline_result));
-        return;
-    }
     // gow3 (GOW3_PRECOMPILE_BOOT): a pipeline the pass selected is no draw the game issued; one
     // the driver refuses is dropped (Handle() null, PublishGraphics) instead of ending the game.
     if (pipeline_result != vk::Result::eSuccess && t_pass_build) {
@@ -466,7 +457,6 @@ GraphicsPipeline::GraphicsPipeline(
                     debug_str, vk::to_string(pipeline_result));
         return;
     }
->>>>>>> theirs
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);
@@ -491,21 +481,12 @@ GraphicsPipeline::GraphicsPipeline(
             pipeline.reset();
             return;
         }
-<<<<<<< ours
-=======
-        if (square_result != vk::Result::eSuccess && rebuild) {
-            LOG_WARNING(Render_Vulkan, "Optimised rebuild of the squaring pass of {} failed ({})",
-                        debug_str, vk::to_string(square_result));
-            pipeline.reset();
-            return;
-        }
         if (square_result != vk::Result::eSuccess && t_pass_build) {
             LOG_WARNING(Render_Vulkan, "Precompile boot: squaring pass of {} not built ({})",
                         debug_str, vk::to_string(square_result));
             pipeline.reset();
             return;
         }
->>>>>>> theirs
         ASSERT_MSG(square_result == vk::Result::eSuccess,
                    "Failed to create the squaring pipeline: {}", vk::to_string(square_result));
         square_pipeline = std::move(square);

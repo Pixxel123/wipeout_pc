@@ -79,16 +79,9 @@ struct AsyncGraphicsCompilation {
     GraphicsPipeline::SerializationSupport data;
     std::unique_ptr<GraphicsPipeline> pipeline;
     bool failure_logged = false;
-<<<<<<< ours
-=======
     /// gow3 (GOW3_PRECOMPILE_BOOT): handed over by the pipeline pass, not by a draw: the compile
     /// leaves the compile policy alone, and a failed build leaves pending_graphics.
     bool pass = false;
-    // gow3: a fast first build is rebuilt optimised from the same snapshot (StartRebuilds).
-    GraphicsPipeline* published = nullptr;
-    AsyncJob<bool> rebuild;
-    std::unique_ptr<GraphicsPipeline> optimized;
->>>>>>> theirs
 };
 
 constexpr static auto SpirvVersion1_6 = 0x00010600U;
@@ -820,37 +813,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     if (background || pending_graphics.contains(sel.graphics_key)) {
         if (background && !pending_graphics.contains(sel.graphics_key) && compiler->HasCapacity()) {
             PhaseTimer capture{g_gow3_snapshot_ns};
-<<<<<<< ours
-            auto build = std::make_shared<AsyncGraphicsCompilation>();
-            build->selection = sel;
-            build->selection.regs = nullptr;
-            build->live_infos = sel.infos;
-            for (u32 i = 0; i < MaxShaderStages; ++i) {
-                if (sel.infos[i]) {
-                    build->infos[i] = std::make_unique<Shader::Info>(*sel.infos[i]);
-                    build->user_data[i].assign(sel.infos[i]->user_data.begin(), sel.infos[i]->user_data.end());
-                    build->infos[i]->user_data = build->user_data[i];
-                    build->selection.infos[i] = build->infos[i].get();
-                    build->fetch[i].Capture(*build->infos[i]);
-                }
-            }
-            const bool queued = build->job.Start(*compiler, [this, build] {
-                // Only the vertex stage uses fetch-shader guest pointers during pipeline construction.
-                Shader::Gcn::ScopedFetchShaderSnapshot snapshot{build->fetch[u32(SwStage::Vertex)]};
-                PhaseTimer compile{g_gow3_async_ns};
-                auto& s = build->selection;
-                build->pipeline = std::make_unique<GraphicsPipeline>(
-                    instance, scheduler, desc_heap, profile, s.graphics_key,
-                    *worker_pipeline_caches[AsyncCompiler::WorkerIndex()],
-                    s.infos, s.runtime_infos, s.fetch_shader, s.modules, build->data, false);
-                return build;
-            });
-            if (queued) {
-                pending_graphics.emplace(sel.graphics_key, std::move(build));
-            }
-=======
             StartGraphicsBuild(sel, sel.infos, false);
->>>>>>> theirs
         }
         if (const auto pending = pending_graphics.find(sel.graphics_key);
             pending != pending_graphics.end() && GraceWait(pending->second->job)) {
@@ -922,8 +885,7 @@ std::shared_ptr<AsyncGraphicsCompilation> PipelineCache::StartGraphicsBuild(
         build->pipeline = std::make_unique<GraphicsPipeline>(
             instance, scheduler, desc_heap, profile, s.graphics_key,
             *worker_pipeline_caches[AsyncCompiler::WorkerIndex()],
-            s.infos, s.runtime_infos, s.fetch_shader, s.modules, build->data, false,
-            fast_first_builds ? PipelineBuild::Fast : PipelineBuild::Optimized);
+            s.infos, s.runtime_infos, s.fetch_shader, s.modules, build->data, false);
         return build;
     });
     if (!queued) {

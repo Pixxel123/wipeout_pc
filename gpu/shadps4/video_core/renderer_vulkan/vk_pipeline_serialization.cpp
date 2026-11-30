@@ -351,16 +351,13 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         return result.result == vk::Result::eSuccess || !cache ? std::move(result)
                                                               : create(nullptr, used_info, false);
     };
-<<<<<<< ours
-=======
     const auto compiled = [&] {
-        if (counted && !t_pass_build) {
+        if (!t_pass_build) {
             g_compile_policy.Compiled(CompilePolicy::Now());
         }
     };
->>>>>>> theirs
     if (!enabled) {
-        g_compile_policy.Compiled(CompilePolicy::Now()); // gow3: no cache, every build compiles
+        compiled(); // gow3: no cache, every build compiles
         return create_any(info);
     }
     SCOPE_EXIT {
@@ -386,7 +383,7 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         !ValidKey(global) || !ValidKey(BinaryKey(pipeline_key))) {
         ++binary_errors;
         ++binary_misses;
-        g_compile_policy.Compiled(CompilePolicy::Now());
+        compiled();
         return create_any(info);
     }
     const auto pipeline_id = BinaryKey(pipeline_key);
@@ -462,7 +459,7 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         destroy();
     }
     ++binary_misses;
-    g_compile_policy.Compiled(CompilePolicy::Now()); // gow3: a real compile
+    compiled(); // gow3: a real compile
     flags.flags = vk::PipelineCreateFlags2{static_cast<VkPipelineCreateFlags>(info.flags)} |
                   vk::PipelineCreateFlagBits2::eCaptureDataKHR;
     auto result = create(nullptr, captured_info, false);
