@@ -12,14 +12,62 @@
 #include "video_core/renderer_vulkan/vk_pipeline_common.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "common/path_util.h"
+#include "core/emulator_settings.h"
+#include "gow3_frame_log.h"
 #include "video_core/renderer_vulkan/vk_wave_stats.h"
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <unordered_map>
 
 namespace Vulkan {
+
+namespace {
+
+/// gow3: GOW3_PROGRAM_DRAW_STATS=1 counts the draws of each vertex and pixel program pair and
+/// appends the counts since the last write to program-draws.tsv in the log folder every 500 ms:
+/// <ms_of_day, the clock of the GOW3_FRAME_LOG file> <vs hash> <ps hash> <draws>.
+void CountProgramDraw(u64 vs_hash, u64 ps_hash) {
+    using Clock = std::chrono::steady_clock;
+    static std::mutex mutex;
+    static std::unordered_map<std::string, u64> counts; // key: "<vs>\t<ps>"
+    static FILE* file = nullptr;
+    static Clock::time_point last_write = Clock::now();
+
+    char key[64];
+    std::snprintf(key, sizeof(key), "0x%016llx\t0x%016llx",
+                  static_cast<unsigned long long>(vs_hash), static_cast<unsigned long long>(ps_hash));
+    std::scoped_lock lock{mutex};
+    ++counts[key];
+    const auto now = Clock::now();
+    if (now - last_write < std::chrono::milliseconds(500)) {
+        return;
+    }
+    last_write = now;
+    if (!file) {
+        file = std::fopen(
+            (Common::FS::GetUserPath(Common::FS::PathType::LogDir) / "program-draws.tsv")
+                .string()
+                .c_str(),
+            "a");
+        if (!file) {
+            counts.clear();
+            return;
+        }
+    }
+    const auto ms = Gow3FrameLog::MsOfDay(std::chrono::system_clock::now());
+    for (const auto& [pair, draws] : counts) {
+        std::fprintf(file, "%u\t%s\t%llu\n", ms, pair.c_str(),
+                     static_cast<unsigned long long>(draws));
+    }
+    std::fflush(file);
+    counts.clear();
+}
+
+} // namespace
 
 Pipeline::Pipeline(const Instance& instance_, Scheduler& scheduler_, DescriptorHeap& desc_heap_,
                    const Shader::Profile& profile_, vk::PipelineCache pipeline_cache,
@@ -32,6 +80,11 @@ Pipeline::~Pipeline() = default;
 
 void Pipeline::BindResources(DescriptorWrites& set_writes,
                              const Shader::PushData& push_data) const {
+    if (!IsCompute() && EmulatorSettings.IsProgramDrawStats()) {
+        const auto* vs = stages[u32(Shader::SwStage::Vertex)];
+        const auto* ps = stages[u32(Shader::SwStage::Fragment)];
+        CountProgramDraw(vs ? vs->pgm_hash : 0, ps ? ps->pgm_hash : 0);
+    }
     const auto bind_point =
         IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;

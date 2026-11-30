@@ -69,6 +69,7 @@ public:
     bool IsDumpShaders() { static const auto value = Flag("GOW3_DUMP_SHADERS", false); return value; }
     bool IsHdrAllowed() { static const auto value = Flag("GOW3_HDR", false); return value; }
     bool IsNullGPU() { static const auto value = Flag("GOW3_NULL_GPU", false); return value; }
+    bool IsProgramDrawStats() { static const auto value = Flag("GOW3_PROGRAM_DRAW_STATS", false); return value; }
     bool IsPatchShaders() { return false; }
     bool IsPipelineCacheArchived() { return false; }
     bool IsPipelineCacheEnabled() { static const auto value = Flag("GOW3_PIPELINE_CACHE", true); return value; }
