@@ -63,6 +63,13 @@ elif [[ ${DLSS_REQUIRED:-} == 1 ]]; then
     exit 1
 fi
 cp -r scripts patches "$dest/"
+# The code-free shader list the first start builds from (precompile/shaders.list) and its index
+# of game files, by name: only the checked list ships. Stop when it holds instruction words.
+if ! report=$("$python" -B tools/deck/precompile-list-info.py --check gpu/precompile/shaders.list)
+then
+    echo "$report" >&2
+    exit 1
+fi
 mkdir -p "$dest/precompile"
 cp gpu/precompile/shaders.list gpu/precompile/shaders.list.files "$dest/precompile/"
 cp run.py LICENSE README.md packaging/windows/README-Windows.txt "$dest/"

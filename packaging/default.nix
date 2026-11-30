@@ -17,6 +17,7 @@ let
   wanted = [
     "run.sh" "out" "out/gow3-probe" "out/gow3-gpu-capabilities" "out/gpu" "out/gpu/libgow3gpu.so"
     # The code-free shader list the first start builds from (precompile/shaders.list).
+    # The list tool, which checks before the copy that the list holds no instruction words.
     "gpu" "gpu/precompile" "tools" "tools/deck" "tools/deck/precompile-list-info.py"
   ] ++ assetDirs;
   src = builtins.path {
@@ -81,6 +82,13 @@ pkgs.stdenv.mkDerivation {
     mkdir -p $d/bin $out/bin
     cp run.sh $d/
     cp -r scripts patches fsr4_shaders launcher $d/
+    # Only the checked list and its index of game files, by name. Stop when the list holds
+    # instruction words.
+    if ! report=$(${pkgs.python3}/bin/python3 -B tools/deck/precompile-list-info.py \
+        --check gpu/precompile/shaders.list); then
+      echo "$report" >&2
+      exit 1
+    fi
     mkdir -p $d/precompile
     cp gpu/precompile/shaders.list gpu/precompile/shaders.list.files $d/precompile/
     # FSR 4.1.1 models only with GOW3_PACKAGE_FSR411=1 (see above); otherwise run.sh finds them in
