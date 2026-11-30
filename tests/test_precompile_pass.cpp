@@ -7,6 +7,12 @@ using namespace Vulkan::Precompile;
 
 namespace {
 
+void TestVariantStepsAsideWhileTheGameTranslates() {
+    assert(AddsVariant(PassVariant::Missing));
+    // The game's translation takes the next index.
+    assert(!AddsVariant(PassVariant::Pending));
+}
+
 void TestTheStartUpBuildCountsBothHalvesInOneBar() {
     const auto same = [](BootProgress a, BootProgress b) {
         return a.done == b.done && a.total == b.total;
@@ -24,6 +30,7 @@ void TestTheStartUpBuildCountsBothHalvesInOneBar() {
 } // namespace
 
 int main() {
+    TestVariantStepsAsideWhileTheGameTranslates();
     TestTheStartUpBuildCountsBothHalvesInOneBar();
     return 0;
 }
