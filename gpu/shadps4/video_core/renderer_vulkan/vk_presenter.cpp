@@ -336,7 +336,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
             return;
         }
         last_shown = now;
-        Gow3Overlay::SetLoading(true, done, total);
+        Gow3Overlay::SetLoading(true, done, total, Gow3Overlay::LoadingKind::PrepareShaders);
         PresentLoadingFrame();
     };
     if (UseOnDemandPipelines(binary_cache, instance.GetPipelineBinaryGlobalKey().keySize != 0,
