@@ -71,7 +71,7 @@ public:
     bool IsNullGPU() { static const auto value = Flag("GOW3_NULL_GPU", false); return value; }
     bool IsProgramDrawStats() { static const auto value = Flag("GOW3_PROGRAM_DRAW_STATS", false); return value; }
     // gow3: a folder of replacement SPIR-V modules (diagnostic probe); empty or unset = off.
-    std::string PatchShadersDir() { const char* v = std::getenv("GOW3_PATCH_SHADERS_DIR"); return v ? v : ""; }
+    const std::string& PatchShadersDir() { static const std::string value = [] { const char* v = std::getenv("GOW3_PATCH_SHADERS_DIR"); return std::string{v ? v : ""}; }(); return value; }
     bool IsPatchShaders() { static const auto value = !PatchShadersDir().empty(); return value; }
     bool IsPipelineCacheArchived() { return false; }
     bool IsPipelineCacheEnabled() { static const auto value = Flag("GOW3_PIPELINE_CACHE", true); return value; }

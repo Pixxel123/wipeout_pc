@@ -926,9 +926,11 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
         return false;
     }
     // gow3: the patch folder also applies to a module read from the store.
-    if (auto patch = GetShaderPatch(program->info.pgm_hash, program->info.hw_stage, perm_idx, spv)) {
-        spv = std::move(*patch);
-    }
+    const auto compile_stored = [&] {
+        const auto patch = GetShaderPatch(program->info.pgm_hash, program->info.hw_stage, perm_idx, spv);
+        return CompileSPV(patch ? std::span<const u32>{*patch} : std::span<const u32>{spv},
+                          instance.GetDevice());
+    };
 
     // Permutation hash depends on shader variation index. To prevent collisions, we need insert it
     // at the exact position rather than append
@@ -937,7 +939,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
 
     auto [it_pgm, new_program] = program_cache.try_emplace(program->info.pgm_hash);
     if (new_program) {
-        module = CompileSPV(spv, instance.GetDevice());
+        module = compile_stored();
         it_pgm.value() = std::move(program);
     } else {
         const auto& it = std::ranges::find(it_pgm.value()->modules, spec, &Program::Module::spec);
@@ -955,7 +957,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
             }
             module = it->module;
         } else {
-            module = CompileSPV(spv, instance.GetDevice());
+            module = compile_stored();
         }
     }
     it_pgm.value()->InsertPermut(module, std::move(spec), perm_idx);
@@ -1240,8 +1242,9 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
         // Not CompileSPV, which asserts: a saved blob the driver refuses is translated again.
         std::vector<u32> code(spv.size() / sizeof(u32));
         std::memcpy(code.data(), spv.data(), spv.size());
-        if (auto patch = GetShaderPatch(hash, info.hw_stage, idx, code)) {
-            code = std::move(*patch);
+        const auto patch = GetShaderPatch(hash, info.hw_stage, idx, code);
+        if (patch) {
+            code = *patch;
         }
         const vk::ShaderModuleCreateInfo module_info{
             .codeSize = code.size() * sizeof(u32),
@@ -1249,7 +1252,13 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
         };
         const auto [module_result, module] = instance.GetDevice().createShaderModule(module_info);
         if (module_result != vk::Result::eSuccess || !module) {
-            reject();
+            if (!patch) {
+                reject();
+            } else {
+                // A bad patch never deletes a valid store entry.
+                LOG_WARNING(Render_Vulkan, "Shader patch: the driver refused the patch for {}",
+                            spv_name);
+            }
             continue;
         }
         if (!have_info) {
@@ -1477,7 +1486,12 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
                             spv);
                     if (!spv.empty()) {
                         const auto module_started = std::chrono::steady_clock::now();
-                        stage->module = CompileSPV(spv, stage->device);
+                        const auto patch = GetShaderPatch(stage->program->info.pgm_hash,
+                                                          stage->program->info.hw_stage,
+                                                          stage->perm_idx, spv);
+                        stage->module = CompileSPV(patch ? std::span<const u32>{*patch}
+                                                         : std::span<const u32>{spv},
+                                                   stage->device);
                         module_time = ElapsedNs(module_started);
                         warm.module_ns += module_time;
                         ++warm.modules;

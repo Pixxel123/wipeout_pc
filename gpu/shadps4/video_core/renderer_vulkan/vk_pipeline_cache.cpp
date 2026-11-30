@@ -1250,7 +1250,6 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
     auto patch = GetShaderPatch(info.pgm_hash, info.hw_stage, perm_idx, spv);
     const bool is_patched = patch.has_value();
     if (is_patched) {
-        LOG_INFO(Loader, "Loaded patch for {} shader {:#x}", info.hw_stage, info.pgm_hash);
         module = CompileSPV(*patch, instance.GetDevice());
     } else {
         module = CompileSPV(spv, instance.GetDevice());
@@ -1494,10 +1493,14 @@ std::optional<std::vector<u32>> PipelineCache::GetShaderPatch(u64 hash, Shader::
                  GetShaderName(stage, hash, perm_idx));
         return {};
     }
-    LOG_INFO(Render_Vulkan, "Shader patch: loaded {}.spv", name);
     const auto file = Common::FS::IOFile{filepath, Common::FS::FileAccessMode::Read};
-    std::vector<u32> code(file.GetSize() / sizeof(u32));
-    file.Read(code);
+    const auto size = file.GetSize();
+    std::vector<u32> code(size / sizeof(u32));
+    if (size == 0 || size % sizeof(u32) != 0 || !file.Read(code) || code[0] != 0x07230203) {
+        LOG_ERROR(Render_Vulkan, "Shader patch: bad file {}.spv", name);
+        return {};
+    }
+    LOG_INFO(Render_Vulkan, "Shader patch: loaded {}.spv", name);
     return code;
 }
 } // namespace Vulkan
