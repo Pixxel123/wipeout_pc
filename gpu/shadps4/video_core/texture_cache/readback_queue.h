@@ -43,6 +43,14 @@ public:
         }
         return tick;
     }
+    /// gow3 (diagnostic, GOW3_READBACK_LOG): each copy RequiredTick waits for, read-only.
+    template <typename Callback>
+    void ForEachRequired(std::uint64_t address, std::uint64_t size, Callback&& callback) const {
+        if (!MayOverlap(address, size)) return;
+        for (const auto& entry : entries) {
+            if (entry.valid && entry.watched && OverlapsPage(entry, address, size)) callback(entry);
+        }
+    }
     template <typename Callback>
     void Cancel(std::uint64_t address, std::uint64_t size, Callback&& cancel) {
         if (!MayOverlap(address, size)) return;
