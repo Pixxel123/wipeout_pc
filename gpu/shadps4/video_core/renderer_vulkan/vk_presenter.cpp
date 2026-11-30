@@ -341,8 +341,10 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     };
     if (UseOnDemandPipelines(binary_cache, instance.GetPipelineBinaryGlobalKey().keySize != 0,
                             capture_only, background_warmup)) {
+        Gow3Overlay::SetLoadingKind(Gow3Overlay::LoadingKind::PrepareShaders);
         rasterizer->GetPipelineCache().StartOnDemand(prepare_shaders);
         Gow3Overlay::SetLoading(false, 0, 0);
+        Gow3Overlay::SetLoadingKind(Gow3Overlay::LoadingKind::ShaderCache);
         return;
     }
 
