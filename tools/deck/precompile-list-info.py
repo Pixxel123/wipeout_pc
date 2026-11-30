@@ -85,8 +85,8 @@ class ListError(Exception):
 
 class Key:
     """A key body's fields. `words` and `pointers` are (base, offset, value or target) tuples,
-    `stages` (sw stage, hw stage, hash, spec digest, user data, roots) tuples, `words_at` the
-    byte offset of the word count in the body and `fetch` the description or None."""
+    `stages` (sw stage, hw stage, hash, spec digest, user data, roots) tuples and `fetch` the
+    description or None."""
 
 
 def parse_key(body):
@@ -108,7 +108,6 @@ def parse_key(body):
             roots = list(struct.iter_unpack("<IQ", body[at + 4:at + 4 + r * 12]))
             at += 4 + r * 12
             k.stages.append((sw, hw, program, spec, user_data, roots))
-        k.words_at = at
         n, = struct.unpack_from("<I", body, at)
         k.words = list(struct.iter_unpack("<QII", body[at + 4:at + 4 + n * 16]))
         at += 4 + n * 16

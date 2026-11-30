@@ -60,10 +60,6 @@ def buffer_load(count, vdata, srsrc, vaddr=0):
     return [0xE0000000 | ((count - 1) << 18) | (1 << 13), vaddr | (vdata << 8) | (srsrc << 16)]
 
 
-def typed_load(count, vdata, srsrc):
-    return [0xE8000000 | (13 << 19) | ((count - 1) << 16) | (1 << 13), (vdata << 8) | (srsrc << 16)]
-
-
 def grouped_stub():
     """Two attributes: V#s at dword 0 and 8 of the table at s[2:3]."""
     return ([load_x4(8, 1, 0), load_x4(12, 1, 8), WAIT_LGKM] + buffer_load(4, 4, 2) +
