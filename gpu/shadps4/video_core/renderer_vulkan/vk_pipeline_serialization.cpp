@@ -925,6 +925,10 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
     if (spv.empty()) {
         return false;
     }
+    // gow3: the patch folder also applies to a module read from the store.
+    if (auto patch = GetShaderPatch(program->info.pgm_hash, program->info.hw_stage, perm_idx, spv)) {
+        spv = std::move(*patch);
+    }
 
     // Permutation hash depends on shader variation index. To prevent collisions, we need insert it
     // at the exact position rather than append
@@ -1236,6 +1240,9 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
         // Not CompileSPV, which asserts: a saved blob the driver refuses is translated again.
         std::vector<u32> code(spv.size() / sizeof(u32));
         std::memcpy(code.data(), spv.data(), spv.size());
+        if (auto patch = GetShaderPatch(hash, info.hw_stage, idx, code)) {
+            code = std::move(*patch);
+        }
         const vk::ShaderModuleCreateInfo module_info{
             .codeSize = code.size() * sizeof(u32),
             .pCode = code.data(),
