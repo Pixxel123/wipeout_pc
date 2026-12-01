@@ -2102,6 +2102,59 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         }
     }
 
+    // gow3: a GPU-drawn mip chain grows one level ahead of the game. The game draws a chain one
+    // level at a time: for level N it first sets up that level's render target, then binds the
+    // chain with levels 0..N-1 to read from. The target sits just past the chain's end, so it
+    // stayed a separate image; the smallest ones got copy-backs, and the later bind that merged
+    // them into the chain waited for those. Here, if that target is not drawn yet, the chain
+    // takes the level now: the target is let go and found again as the chain's new level, as
+    // "left:rebind" in ResolveOverlap does. Probe only: GOW3_CHAIN_GROW=0 turns it off.
+    static const bool chain_grow = [] {
+        const char* value = std::getenv("GOW3_CHAIN_GROW");
+        return !value || value[0] != '0';
+    }();
+    if (chain_grow && desc.type == BindingType::Texture && info.resources.levels >= 2) {
+        const Image& chain = slot_images[image_id];
+        const u32 levels = chain.info.resources.levels;
+        const u32 size_levels = static_cast<u32>(
+            std::bit_width(std::max(chain.info.size.width, chain.info.size.height)));
+        ImageId target_id{};
+        if (chain.info.guest_address == info.guest_address &&
+            True(chain.flags & ImageFlagBits::GpuModified) && levels < 16 && levels < size_levels) {
+            ForEachImageInRegion(chain.guest_end, 1, [&](ImageId id, Image& candidate) {
+                if (candidate.info.guest_address == chain.guest_end &&
+                    candidate.info.resources.levels == 1 && candidate.binding.is_target &&
+                    False(candidate.flags & ImageFlagBits::GpuModified)) {
+                    target_id = id;
+                }
+            });
+        }
+        if (target_id) {
+            ImageInfo grown = chain.info;
+            ++grown.resources.levels;
+            grown.UpdateSize();
+            Image& target = slot_images[target_id];
+            if (target.info.MipOf(grown) == static_cast<s32>(levels) &&
+                target.info.SliceOf(grown, levels) == 0) {
+                if (ReadbackLog()) {
+                    std::printf("Readback log: chain grown ahead: %#llx size %#llx -> %#llx "
+                                "levels %u -> %u layers %u, freed target %#llx size %#llx\n",
+                                static_cast<unsigned long long>(chain.info.guest_address),
+                                static_cast<unsigned long long>(chain.info.guest_size),
+                                static_cast<unsigned long long>(grown.guest_size), levels,
+                                grown.resources.levels, grown.resources.layers,
+                                static_cast<unsigned long long>(target.info.guest_address),
+                                static_cast<unsigned long long>(target.info.guest_size));
+                }
+                // The target is freed after the growth, as left:rebind frees it after "expand".
+                target.binding.needs_rebind = 1u;
+                image_id = ExpandImage(grown, image_id);
+                FreeImage(target_id);
+                slot_images[image_id].binding.is_target = 1u;
+            }
+        }
+    }
+
     Image& image = slot_images[image_id];
     image.tick_accessed_last = scheduler.CurrentTick();
     TouchImage(image);
