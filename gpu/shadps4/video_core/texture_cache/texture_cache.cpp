@@ -2124,6 +2124,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
             ForEachImageInRegion(chain.guest_end, 1, [&](ImageId id, Image& candidate) {
                 if (candidate.info.guest_address == chain.guest_end &&
                     candidate.info.resources.levels == 1 && candidate.binding.is_target &&
+                    !candidate.info.props.is_depth &&
                     False(candidate.flags & ImageFlagBits::GpuModified)) {
                     target_id = id;
                 }
