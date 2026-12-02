@@ -137,6 +137,7 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
         result = vmaCreateImage(allocator, &image_ci_unsafe, &pool_ci, &unsafe_image, &allocation,
                                 &alloc_info);
     }
+    from_pool = result == VK_SUCCESS;
     if (result != VK_SUCCESS) {
         result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image,
                                 &allocation, &alloc_info);

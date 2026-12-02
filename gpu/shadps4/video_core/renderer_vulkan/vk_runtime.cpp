@@ -105,6 +105,17 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
     memory_barrier.dstStageMask = vk::PipelineStageFlagBits2::eAllCommands;
     memory_barrier.dstAccessMask =
         vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite;
+
+    const char* mark_env = std::getenv("GOW3_POOL_MARK");
+    pool_mark = mark_env && (mark_env[0] == '1' || mark_env[0] == '2') ? mark_env[0] - '0' : 0;
+    if (pool_mark != 0) {
+        std::printf("Pool mark: mode %s (GOW3_POOL_MARK=%u): images from the held pool get "
+                    "colour %s, depth %s, stencil %s before their first use\n",
+                    pool_mark == 1 ? "marker" : "zero", pool_mark,
+                    pool_mark == 1 ? "(1, 0, 1, 1)" : "(0, 0, 0, 0)",
+                    pool_mark == 1 ? "0.5" : "0", pool_mark == 1 ? "0x55" : "0");
+        std::fflush(stdout);
+    }
 }
 
 void Runtime::TickFrame() {
@@ -197,9 +208,89 @@ bool Runtime::Transit(VideoCore::Image* image, vk::ImageLayout dst_layout,
                       std::optional<VideoCore::SubresourceRange> subres_range) {
     BeforeImageAccess();
     if (scene_targets) scene_targets->NativeAccess(*image, dst_access);
+    if (pool_mark != 0) [[unlikely]] {
+        PoolMark(image);
+    }
     const size_t prev_num_barriers = static_cast<size_t>(image_barriers.size());
     image->GetBarriers(image_barriers, dst_layout, dst_access, dst_stage, subres_range);
     return image_barriers.size() != prev_num_barriers;
+}
+
+// diag GOW3_POOL_MARK: memory from the held pool holds what the last image there left. The clear
+// runs on the first transition out of eUndefined, through GetBarriers, so the tracked state is
+// TransferDst + transfer write afterwards and the caller's own transition follows from there.
+// The image flags (Dirty, GpuModified) are not touched: uploads and fast-clear rules stay as
+// they are.
+void Runtime::PoolMark(VideoCore::Image* image) {
+    auto* backing = image->backing;
+    if (!backing || !backing->image.from_pool) {
+        return;
+    }
+    backing->image.from_pool = false;
+    const auto& ci = backing->image.image_ci;
+    const vk::Format format = ci.format;
+    const bool is_depth = static_cast<bool>(image->aspect_mask & (vk::ImageAspectFlagBits::eDepth |
+                                                                  vk::ImageAspectFlagBits::eStencil));
+    const char* skip = nullptr;
+    if (backing->state.layout != vk::ImageLayout::eUndefined ||
+        !backing->subresource_states.empty()) {
+        skip = "written before its first transition (sample-count backing copy)";
+    } else if (vk::blockExtent(format)[0] > 1 || vk::blockExtent(format)[1] > 1) {
+        skip = "block-compressed or packed format (clear commands do not allow it)";
+    } else if (!(ci.usage & vk::ImageUsageFlagBits::eTransferDst)) {
+        skip = "no transfer-dst usage";
+    } else if (!(instance.GetPhysicalDevice().getFormatProperties(format).optimalTilingFeatures &
+                 vk::FormatFeatureFlagBits::eTransferDst)) {
+        skip = "format has no transfer-dst feature";
+    }
+    std::printf("Pool mark: %s %#llx %ux%ux%u %s levels %u layers %u samples %u %llu bytes, "
+                "usage %s%s%s\n",
+                pool_mark == 1 ? "marker" : "zero",
+                static_cast<unsigned long long>(image->info.guest_address), ci.extent.width,
+                ci.extent.height, ci.extent.depth, vk::to_string(format).c_str(), ci.mipLevels,
+                ci.arrayLayers, static_cast<u32>(ci.samples),
+                static_cast<unsigned long long>(backing->image.size_bytes),
+                vk::to_string(ci.usage).c_str(), skip ? "; skipped: " : "", skip ? skip : "");
+    std::fflush(stdout);
+    if (skip) {
+        return;
+    }
+
+    scheduler.EndRendering();
+    image->GetBarriers(image_barriers, vk::ImageLayout::eTransferDstOptimal,
+                       vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eClear);
+    FlushBarriers();
+
+    const bool zero = pool_mark == 2;
+    const vk::ImageSubresourceRange range{
+        .aspectMask = image->aspect_mask,
+        .baseMipLevel = 0,
+        .levelCount = VK_REMAINING_MIP_LEVELS,
+        .baseArrayLayer = 0,
+        .layerCount = VK_REMAINING_ARRAY_LAYERS,
+    };
+    if (is_depth) {
+        const vk::ClearDepthStencilValue value{zero ? 0.0f : 0.5f, zero ? 0u : 0x55u};
+        scheduler.Record([handle = image->GetImage(), value, range](vk::CommandBuffer cmdbuf) {
+            cmdbuf.clearDepthStencilImage(handle, vk::ImageLayout::eTransferDstOptimal, value,
+                                          range);
+        });
+        return;
+    }
+    vk::ClearColorValue color{};
+    if (!zero) {
+        const std::string_view numeric = vk::componentNumericFormat(format, 0);
+        if (numeric == "UINT") {
+            color.uint32 = std::array<u32, 4>{1u, 0u, 1u, 1u};
+        } else if (numeric == "SINT") {
+            color.int32 = std::array<s32, 4>{1, 0, 1, 1};
+        } else {
+            color.float32 = std::array<float, 4>{1.0f, 0.0f, 1.0f, 1.0f};
+        }
+    }
+    scheduler.Record([handle = image->GetImage(), color, range](vk::CommandBuffer cmdbuf) {
+        cmdbuf.clearColorImage(handle, vk::ImageLayout::eTransferDstOptimal, color, range);
+    });
 }
 
 Runtime::TransferMark::TransferMark(Runtime& runtime, const char* what,

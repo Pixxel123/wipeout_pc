@@ -112,6 +112,11 @@ public:
     }
 
 private:
+    /// diag GOW3_POOL_MARK: gives an image from the held pool known content before its first
+    /// transition (1 = magenta / depth 0.5 / stencil 0x55, 2 = zero).
+    void PoolMark(VideoCore::Image* image);
+    u32 pool_mark = 0;
+
     void (*image_access_hook)(void*) = nullptr;
     void* image_access_context = nullptr;
     const Instance& instance;
