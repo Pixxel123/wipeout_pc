@@ -370,18 +370,21 @@ private:
     /// ready still drops the store and saves the marker (StartOnDemand); false leaves the store
     /// and disk_shaders as they were. `driver_key`: the driver's pipeline-binary key
     /// (StartOnDemand), empty for no check; a store marked by this build whose recorded key
-    /// differs is rebuilt when the list is ready (DiskShaderStartOf). True when the saved shader
-    /// files were dropped.
+    /// differs is rebuilt when the list is ready (DiskShaderStartOf), as is a store that does not
+    /// record the identity of this start's list (PrecompileListIdentity). True when the saved
+    /// shader files were dropped.
     bool BeginDiskShaders(bool compatible, bool renew_store_without_build,
                           const std::vector<u8>& driver_key,
                           const std::function<void(u32 done, u32 total)>& progress);
     /// Drops the saved shader files `marker` does not vouch for, runs the start-up rebuild and
     /// builds the rebuild's pipelines with disk_shaders on; then records `driver_key`
-    /// (ShaderProfile/driver_key) unless empty, removes the pass count, and saves this build's
-    /// marker (DiskShaderMarker). `unfinished_passes`: ShaderProfile/pass_attempts (0 when
-    /// absent); at 2 or more the pass is skipped (SkipsPipelinePass), otherwise the count is
-    /// raised before it.
+    /// (ShaderProfile/driver_key) unless empty and `list` (ShaderProfile/precompile_list, the
+    /// list's identity, empty without a list), removes the pass count, and saves this build's
+    /// marker (DiskShaderMarker). `list_changed`: the log names the list as the reason.
+    /// `unfinished_passes`: ShaderProfile/pass_attempts (0 when absent); at 2 or more the pass is
+    /// skipped (SkipsPipelinePass), otherwise the count is raised before it.
     void RebuildDiskShaders(const std::vector<u8>& marker, const std::vector<u8>& driver_key,
+                            const std::vector<u8>& list, bool list_changed,
                             u32 unfinished_passes,
                             const std::function<void(u32 done, u32 total)>& progress);
     bool LoadDiskProgram(u64 hash);

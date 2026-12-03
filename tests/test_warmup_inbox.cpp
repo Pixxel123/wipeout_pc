@@ -39,26 +39,44 @@ int main() {
     static_assert(GameCodeSuffices(0xffffffffu, 0xffffffffu));
     static_assert(!GameCodeSuffices(0xffffffffu, 0xe6666665u));
     // A start with the store open: (marker equal, driver key recorded, recorded key equal to the
-    // driver's, list ready). A marker that differs rebuilds with a ready list and renews the
-    // store without one, whatever the key; an equal marker rebuilds only for a recorded key that
-    // differs and a ready list; everything else indexes the store as it is.
+    // driver's, the store records this start's list, list ready). A marker that differs rebuilds
+    // with a ready list and renews the store without one, whatever the key and the list; an
+    // equal marker rebuilds only for a ready list with a recorded key that differs or with
+    // another list recorded, or none; everything else indexes the store as it is.
     using enum DiskShaderStart;
-    static_assert(DiskShaderStartOf(false, false, false, false) == RenewWithoutBuild);
-    static_assert(DiskShaderStartOf(false, false, true, false) == RenewWithoutBuild);
-    static_assert(DiskShaderStartOf(false, true, false, false) == RenewWithoutBuild);
-    static_assert(DiskShaderStartOf(false, true, true, false) == RenewWithoutBuild);
-    static_assert(DiskShaderStartOf(false, false, false, true) == Rebuild);
-    static_assert(DiskShaderStartOf(false, false, true, true) == Rebuild);
-    static_assert(DiskShaderStartOf(false, true, false, true) == Rebuild);
-    static_assert(DiskShaderStartOf(false, true, true, true) == Rebuild);
-    static_assert(DiskShaderStartOf(true, false, false, false) == IndexOnly);
-    static_assert(DiskShaderStartOf(true, false, true, false) == IndexOnly);
-    static_assert(DiskShaderStartOf(true, true, false, false) == IndexOnly); // as without a key
-    static_assert(DiskShaderStartOf(true, true, true, false) == IndexOnly);
-    static_assert(DiskShaderStartOf(true, false, false, true) == IndexOnly); // store before the key
-    static_assert(DiskShaderStartOf(true, false, true, true) == IndexOnly);
-    static_assert(DiskShaderStartOf(true, true, false, true) == Rebuild); // the driver changed
-    static_assert(DiskShaderStartOf(true, true, true, true) == IndexOnly);
+    static_assert(DiskShaderStartOf(false, false, false, true, false) == RenewWithoutBuild);
+    static_assert(DiskShaderStartOf(false, false, true, true, false) == RenewWithoutBuild);
+    static_assert(DiskShaderStartOf(false, true, false, true, false) == RenewWithoutBuild);
+    static_assert(DiskShaderStartOf(false, true, true, true, false) == RenewWithoutBuild);
+    static_assert(DiskShaderStartOf(false, false, false, true, true) == Rebuild);
+    static_assert(DiskShaderStartOf(false, false, true, true, true) == Rebuild);
+    static_assert(DiskShaderStartOf(false, true, false, true, true) == Rebuild);
+    static_assert(DiskShaderStartOf(false, true, true, true, true) == Rebuild);
+    static_assert(DiskShaderStartOf(false, true, true, false, false) == RenewWithoutBuild);
+    static_assert(DiskShaderStartOf(false, true, true, false, true) == Rebuild);
+    // The same list: as before the identity. A recorded key that differs rebuilds with a ready
+    // list (the driver changed); without a ready list, or without a recorded key (a store from
+    // before the key, or no driver key), the store is indexed.
+    static_assert(DiskShaderStartOf(true, false, false, true, false) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, false, true, true, false) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, true, false, true, false) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, true, true, true, false) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, false, false, true, true) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, false, true, true, true) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, true, false, true, true) == Rebuild);
+    static_assert(DiskShaderStartOf(true, true, true, true, true) == IndexOnly);
+    // Another list, or none recorded (a store from before the identity): the same input, as the
+    // caller compares the recorded identity with this start's. A ready list rebuilds whatever
+    // the key, also without one (no pipeline binaries); without a ready list the store is
+    // indexed.
+    static_assert(DiskShaderStartOf(true, false, true, false, true) == Rebuild); // no driver key
+    static_assert(DiskShaderStartOf(true, false, false, false, true) == Rebuild); // before the key
+    static_assert(DiskShaderStartOf(true, true, true, false, true) == Rebuild);   // same driver
+    static_assert(DiskShaderStartOf(true, true, false, false, true) == Rebuild);  // both changed
+    static_assert(DiskShaderStartOf(true, false, true, false, false) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, false, false, false, false) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, true, true, false, false) == IndexOnly);
+    static_assert(DiskShaderStartOf(true, true, false, false, false) == IndexOnly);
     // A rebuild start runs the pipeline pass unless two passes in a row did not finish (count
     // absent: 0).
     static_assert(!SkipsPipelinePass(0));
