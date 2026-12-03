@@ -164,6 +164,9 @@ public:
     u64 cpu_dirty_flip = ~0ULL;
     /// gow3: left unprotected until a flip after cpu_dirty_flip (DeferStreamedImageTracking).
     bool track_deferred = false;
+    /// gow3 probe (GOW3_STREAM_ONE_UPLOAD): flip in which the last deferral began, 0 = none.
+    /// track_deferred is cleared at the first bind of the next flip, so it cannot say this.
+    u64 deferred_flip = 0;
     BackingImage* backing{};
     /// gow3: gc tick of the last LRU touch; skips the LRU list (a cache miss) when current.
     mutable u64 lru_touched_tick = ~0ULL;
