@@ -555,6 +555,17 @@ void VideoOutDriver::Flip(const Request& req) {
                             double(Gow3Stats::download_waits.exchange(0)) / frames,
                             double(Gow3Stats::download_waits_skipped.exchange(0)) / frames);
             }
+            // Probe (GOW3_STREAM_ONE_UPLOAD): streamed-image uploads and deferrals in the window.
+            const u64 stream_uploads = Gow3Stats::stream_uploads.exchange(0),
+                      defers_first = Gow3Stats::stream_defers_first.exchange(0),
+                      defers_second = Gow3Stats::stream_defers_second.exchange(0);
+            if (stream_uploads || defers_first || defers_second) {
+                std::printf("Streamed images: %llu uploads; deferrals begun: %llu at the first "
+                            "fault of a flip, %llu at the second\n",
+                            static_cast<unsigned long long>(stream_uploads),
+                            static_cast<unsigned long long>(defers_first),
+                            static_cast<unsigned long long>(defers_second));
+            }
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

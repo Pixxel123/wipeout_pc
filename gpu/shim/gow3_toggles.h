@@ -112,6 +112,9 @@ inline std::atomic<std::int64_t> hot_pages{0};
 inline std::atomic<std::uint64_t> images_registered{0};
 inline std::atomic<std::uint64_t> image_upload_bytes{0};
 inline std::atomic<std::uint64_t> buffer_upload_bytes{0};
+/// Probe (GOW3_STREAM_ONE_UPLOAD): uploads of images deferred in this or the last flip, and
+/// deferrals begun at the first fault of a flip (new) and at the second (PR #156).
+inline std::atomic<std::uint64_t> stream_uploads{0}, stream_defers_first{0}, stream_defers_second{0};
 inline std::atomic<int> gpu_thread_clock{-1}; ///< clockid_t of the GPU command thread
 inline std::atomic<unsigned long> gpu_thread_id{0}; ///< Windows thread id of the GPU command thread
 /// Windows thread id of the draw recording thread (DrawPipe stage B), for GOW3_CPU_PROFILE.

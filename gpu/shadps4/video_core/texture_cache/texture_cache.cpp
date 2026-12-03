@@ -44,6 +44,14 @@ static const std::optional<TraceRange> trace_range = [] {
     return ParseTraceRange(std::getenv("GOW3_TC_TRACE"));
 }();
 
+// gow3 probe only, for an A/B on one build: GOW3_STREAM_ONE_UPLOAD=0 keeps the PR #156
+// deferral as it is (3 uploads per flip of a streamed image); unset, a streamed image is
+// uploaded once per flip (InvalidateMemory). Read once, not in the fault handler.
+static const bool stream_one_upload = [] {
+    const char* value = std::getenv("GOW3_STREAM_ONE_UPLOAD");
+    return !(value && value[0] == '0' && value[1] == '\0');
+}();
+
 bool IsTraced(u64 address, u64 size) {
     return trace_range && trace_range->Contains(address, size) &&
            Vulkan::FrameCapture::IsRecording();
@@ -682,16 +690,30 @@ void TextureCache::InvalidateMemory(VAddr addr, size_t size) {
             // Modified region overlaps image, so the image was definitely accessed by this fault.
             // Untrack the image, so that the range is unprotected and the guest can write freely.
             InvalidateAlias(image);
-            image.flags |= ImageFlagBits::CpuDirty;
             // gow3: a second fault in one flip means the guest is still writing after the
             // re-upload. WipEout HD's grid intro streams ~42 MB into a bound 45 MB texture array:
             // re-protecting it at every bind cost a fault and a whole re-upload each time (114 in
             // two flips). Such an image stays unprotected until the next flip.
             const u64 flip = Vulkan::FrameCapture::Flips();
-            if (image.cpu_dirty_flip == flip &&
+            const bool deferrable =
                 False(image.flags & (ImageFlagBits::GpuModified | ImageFlagBits::Aliased)) &&
-                !Gow3Toggle::Disabled(Gow3Toggle::DeferStreamedImageTracking)) {
+                !Gow3Toggle::Disabled(Gow3Toggle::DeferStreamedImageTracking);
+            // Probe: still streaming after a deferral in the last flip, which a bind of this
+            // flip ended (uploaded). Deferred at its first fault, not dirtied: this flip keeps
+            // that upload, the next flip's first bind reads the image again
+            // (TrackImageUnlessDeferred).
+            if (deferrable && stream_one_upload && !image.track_deferred &&
+                image.deferred_flip != 0 && image.deferred_flip + 1 == flip) {
                 image.track_deferred = true;
+                image.deferred_flip = flip;
+                Gow3Stats::stream_defers_first.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                image.flags |= ImageFlagBits::CpuDirty;
+                if (image.cpu_dirty_flip == flip && deferrable) {
+                    image.track_deferred = true;
+                    image.deferred_flip = flip;
+                    Gow3Stats::stream_defers_second.fetch_add(1, std::memory_order_relaxed);
+                }
             }
             image.cpu_dirty_flip = flip;
             UntrackImage(image_id);
@@ -1834,6 +1856,10 @@ void TextureCache::RefreshImage(Image& image, u32 first_mip, u32 view_base) {
         first_mip = skip;
     }
     image.stale_levels = skip;
+    // Probe (GOW3_STREAM_ONE_UPLOAD): uploads of an image deferred in this flip or the last.
+    if (image.deferred_flip != 0 && image.deferred_flip + 1 >= Vulkan::FrameCapture::Flips()) {
+        Gow3Stats::stream_uploads.fetch_add(1, std::memory_order_relaxed);
+    }
     boost::container::small_vector<vk::BufferImageCopy, 14> image_copies;
     for (u32 m = first_mip; m < num_mips; m++) {
         const u32 width = std::max(image.info.size.width >> m, 1u);
