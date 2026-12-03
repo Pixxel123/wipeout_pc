@@ -4117,9 +4117,9 @@ class Launcher:
         import shutil
         cache = Path(self.app['user_dir'] or DATA_DIR / 'user') / 'cache'
         shutil.rmtree(cache, ignore_errors=True)
-        self.messagebox.showinfo(APP_NAME, _('Shader cache cleared. The next start stutters for a few minutes while '
-                                                 'it is rebuilt.', 'Кэш шейдеров очищен. Следующий запуск несколько '
-                                                 'минут будет подтормаживать, пока кэш собирается заново.'))
+        self.messagebox.showinfo(APP_NAME, _('Shader cache cleared. The next start prepares the shaders again on '
+                                                 'the loading screen.', 'Кэш шейдеров очищен. При следующем запуске '
+                                                 'шейдеры снова подготовятся на экране загрузки.'))
 
     def shortcut(self):
         """<APP_NAME>.lnk on the desktop (a .desktop entry in the menu and on the desktop on Linux)."""
