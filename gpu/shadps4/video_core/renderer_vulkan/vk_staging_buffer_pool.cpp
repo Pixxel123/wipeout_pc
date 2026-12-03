@@ -8,6 +8,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifndef _WIN32
+#include <sys/resource.h>
+#include <time.h>
+#endif
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -35,13 +39,34 @@ constexpr u64 LARGE_IDLE_FRAMES = 3000;
 constexpr u64 LOW_MEMORY_IDLE_FRAMES = 120;
 constexpr u64 PREWARM_BLOCKS = 8;
 constexpr u64 LARGE_MIN_GRANULARITY = 64_KB;
-constexpr u64 BLOCK_SIZE = 16_MB;
+// gow3 (diagnostic probe): GOW3_STAGING_BLOCK_MB=<16..128> sets the ring block size, read once.
+// Unset or out of range: 16 MiB, today's size.
+const u64 BLOCK_MB_ASKED = [] {
+    const char* env = std::getenv("GOW3_STAGING_BLOCK_MB");
+    return env ? std::strtoull(env, nullptr, 10) : u64{16};
+}();
+const u64 BLOCK_SIZE = (BLOCK_MB_ASKED >= 16 && BLOCK_MB_ASKED <= 128 ? BLOCK_MB_ASKED : 16) * 1_MB;
 // gow3: no large upload for this long and a load is over: idle large buffers all go.
 constexpr auto QUIET_TIME = std::chrono::seconds(5);
 
 u64 RoundAllocationSize(u64 size) {
     const u64 step = std::max(std::bit_floor(size) / 4, LARGE_MIN_GRANULARITY);
     return Common::AlignUp(size, step);
+}
+
+// gow3 (diagnostic): this thread's CPU time (ms) and voluntary context switches; -1 on Windows.
+struct ThreadUsage {
+    double cpu_ms = -1, sleeps = -1;
+};
+ThreadUsage ReadThreadUsage() {
+#ifndef _WIN32
+    timespec ts{};
+    rusage usage{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && getrusage(RUSAGE_THREAD, &usage) == 0) {
+        return {ts.tv_sec * 1e3 + ts.tv_nsec / 1e6, double(usage.ru_nvcsw)};
+    }
+#endif
+    return {};
 }
 
 } // Anonymous namespace
@@ -67,6 +92,12 @@ StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& sched
             std::memset(block.buffer->mapped_data.data(), 0, block.buffer->mapped_data.size());
         }
     }
+    if (BLOCK_SIZE != BLOCK_MB_ASKED * 1_MB) {
+        std::printf("Upload ring: GOW3_STAGING_BLOCK_MB=%llu is not 16 to 128, 16 used\n",
+                    (unsigned long long)BLOCK_MB_ASKED);
+    }
+    std::printf("Upload ring: %llu blocks of %llu MiB\n", (unsigned long long)prewarm,
+                (unsigned long long)(BLOCK_SIZE >> 20));
     if (reserve) {
         const double ms = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - start)
@@ -165,12 +196,23 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
         // new one is made. Kept for reuse, a quick track load made 3-5 GB of them (loads ask
         // for textures of many sizes) and Windows ran out of commit (RAM and page file,
         // 1.3 GB left). Now the cache holds what the GPU still reads, plus this one.
-        std::erase_if(cache, [this](const LargeBuffer& entry) {
-            return !entry.held && scheduler.IsFree(entry.tick);
+        // gow3 (diagnostic): a new buffer of 16 MiB or more is timed (RefreshSteps).
+        using Clock = std::chrono::steady_clock;
+        const bool timed = RoundAllocationSize(size) >= 16_MB;
+        const auto now = [timed] { return timed ? Clock::now() : Clock::time_point{}; };
+        const auto erase_start = now();
+        u64 freed_bytes = 0;
+        const size_t freed = std::erase_if(cache, [this, &freed_bytes](const LargeBuffer& entry) {
+            const bool idle = !entry.held && scheduler.IsFree(entry.tick);
+            freed_bytes += idle ? entry.buffer->SizeBytes() : 0;
+            return idle;
         });
+        const auto erase_end = now();
         // gow3: only a request that needs a new buffer counts as loading (TrimLarge). A race
         // reuses one now and then, which kept a finished load's 4.6 GB for a whole race.
         last_large_request[u32(type)] = std::chrono::steady_clock::now();
+        const ThreadUsage usage_before = timed ? ReadThreadUsage() : ThreadUsage{};
+        const auto made_start = now();
         best = &cache.emplace_back(LargeBuffer{
             .buffer = std::make_unique<VideoCore::Buffer>(instance, 0, RoundAllocationSize(size),
                                                           type, "StagingBufferPool:Dedicated"),
@@ -178,6 +220,35 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
             .last_used_frame = frame,
             .held = false,
         });
+        if (timed) {
+            const auto made_end = Clock::now();
+            const ThreadUsage usage_after = ReadThreadUsage();
+            const auto ms = [](Clock::duration d) {
+                return std::chrono::duration<double, std::milli>(d).count();
+            };
+            auto& steps = refresh_steps;
+            steps.new_buffer = true;
+            steps.made_ms = ms(made_end - made_start);
+            steps.made_cpu_ms =
+                usage_before.cpu_ms < 0 ? -1 : usage_after.cpu_ms - usage_before.cpu_ms;
+            steps.sleeps = usage_before.sleeps < 0 ? -1 : usage_after.sleeps - usage_before.sleeps;
+            steps.freed = double(freed);
+            steps.freed_mib = double(freed_bytes >> 20);
+            steps.freed_ms = ms(erase_end - erase_start);
+            if (type == MemoryType::HostUncached) {
+                u64 idle_kept = 0, live_bytes = 0;
+                for (const LargeBuffer& entry : cache) {
+                    idle_kept += &entry != best && !entry.held;
+                    live_bytes += entry.buffer->SizeBytes();
+                }
+                char cpu[24], sleeps[24];
+                std::printf("Large upload buffer: new %llu MiB in %.1f ms wall, %s ms on CPU, %s "
+                            "sleeps; %llu idle kept, %llu MiB of large buffers live\n",
+                            (unsigned long long)(best->buffer->SizeBytes() >> 20), steps.made_ms,
+                            DiagText(cpu, steps.made_cpu_ms, 1), DiagText(sleeps, steps.sleeps, 0),
+                            (unsigned long long)idle_kept, (unsigned long long)(live_bytes >> 20));
+            }
+        }
     }
 
     best->tick = scheduler.CurrentTick();

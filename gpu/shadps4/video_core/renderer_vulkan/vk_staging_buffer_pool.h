@@ -5,6 +5,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -57,6 +58,25 @@ public:
     /// LOW_MEMORY_IDLE_FRAMES instead of 3000 frames.
     void SetLowMemory(bool low) {
         low_memory = low;
+    }
+
+    /// gow3 (diagnostic): the steps of one image refresh of 16 MiB or more, for the "Slow
+    /// refresh" line (TextureCache::RefreshImage). Times in ms; -1 = not measured.
+    struct RefreshSteps {
+        bool armed = false; ///< set by RefreshImage: this refresh is 16 MiB or more
+        bool new_buffer = false;
+        double readback_ms = -1, request_ms = -1, queue_ms = -1;
+        double made_ms = -1, made_cpu_ms = -1, sleeps = -1;
+        double freed = -1, freed_mib = -1, freed_ms = -1;
+    } refresh_steps;
+
+    /// gow3 (diagnostic): a measured value as text, "-" when it was not measured.
+    static const char* DiagText(char (&text)[24], double value, int decimals) {
+        if (value < 0) {
+            return "-";
+        }
+        std::snprintf(text, sizeof(text), "%.*f", decimals, value);
+        return text;
     }
 
 private:

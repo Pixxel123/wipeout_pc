@@ -1782,6 +1782,12 @@ void TextureCache::RefreshImage(Image& image, u32 first_mip) {
     ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
                      ReadbackSource::ImageRefresh);
     Gow3Stats::Timer timer{Gow3Stats::t_refresh};
+    // gow3 (diagnostic): a refresh of 16 MiB or more is timed by steps, printed when slow.
+    using Clock = std::chrono::steady_clock;
+    auto& steps = runtime.GetStagingPool().refresh_steps;
+    steps.armed = image.info.guest_size >= 16_MB;
+    const auto now = [&steps] { return steps.armed ? Clock::now() : Clock::time_point{}; };
+    const auto refresh_start = now();
 
     RENDERER_TRACE;
     TRACE_HINT(fmt::format("{:x}:{:x}", image.info.guest_address, image.info.guest_size));
@@ -1945,12 +1951,38 @@ void TextureCache::RefreshImage(Image& image, u32 first_mip) {
 
     const auto [in_buffer, in_offset] =
         buffer_cache.ObtainBufferForImage(upload_info.guest_address, upload_info.guest_size);
+    const auto detile_start = now();
     const auto [buffer, offset] = tile_manager.DetileImage(in_buffer, in_offset, upload_info);
+    const auto detile_end = now();
     for (auto& copy : image_copies) {
         copy.bufferOffset = copy.bufferOffset - source_offset + offset;
     }
 
     runtime.UploadImage(&image, buffer, image_copies);
+    if (steps.armed) {
+        const auto end = Clock::now();
+        const auto ms = [](Clock::duration d) {
+            return std::chrono::duration<double, std::milli>(d).count();
+        };
+        const double total_ms = ms(end - refresh_start);
+        if (total_ms >= 5.0) {
+            using Pool = Vulkan::StagingBufferPool;
+            char t[9][24];
+            std::printf(
+                "Slow refresh: image 0x%llx %.1f MB, %.1f ms: request %s ms (new buffer %s, made in "
+                "%s ms wall, %s ms on CPU, %s sleeps; freed %s idle buffers, %s MiB, in %s ms), "
+                "copy queueing %s ms, detile %.1f ms, upload record %.1f ms, readback check %s ms; "
+                "flip %llu\n",
+                (unsigned long long)image.info.guest_address, image.info.guest_size / 1e6, total_ms,
+                Pool::DiagText(t[0], steps.request_ms, 1), steps.new_buffer ? "yes" : "no",
+                Pool::DiagText(t[1], steps.made_ms, 1), Pool::DiagText(t[2], steps.made_cpu_ms, 1),
+                Pool::DiagText(t[3], steps.sleeps, 0), Pool::DiagText(t[4], steps.freed, 0),
+                Pool::DiagText(t[5], steps.freed_mib, 0), Pool::DiagText(t[6], steps.freed_ms, 1),
+                Pool::DiagText(t[7], steps.queue_ms, 1), ms(detile_end - detile_start),
+                ms(end - detile_end), Pool::DiagText(t[8], steps.readback_ms, 1),
+                (unsigned long long)Gow3Stats::gpu_frames.load(std::memory_order_relaxed));
+        }
+    }
 }
 
 vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,

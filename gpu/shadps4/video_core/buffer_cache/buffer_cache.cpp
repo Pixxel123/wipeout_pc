@@ -356,12 +356,32 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
 }
 
 std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_addr, u32 size) {
+    // gow3 (diagnostic): the steps of a refresh of 16 MiB or more (RefreshSteps).
+    using Clock = std::chrono::steady_clock;
+    auto& steps = staging_pool.refresh_steps;
+    const bool timed = steps.armed;
+    if (timed) {
+        steps = {.armed = true};
+    }
+    const auto now = [timed] { return timed ? Clock::now() : Clock::time_point{}; };
+    const auto ms = [](Clock::duration d) {
+        return std::chrono::duration<double, std::milli>(d).count();
+    };
+    const auto readback_start = now();
     texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferForImage);
+    if (timed) {
+        steps.readback_ms = ms(now() - readback_start);
+    }
     if (IsRegionGpuModified(device_addr, size)) {
         return ObtainBuffer(device_addr, size, false);
     }
+    const auto request_start = now();
     const auto staging = staging_pool.Request(size, VideoCore::MemoryType::HostUncached,
                                               instance.StorageMinAlignment());
+    const auto request_end = now();
+    if (timed) {
+        steps.request_ms = ms(request_end - request_start);
+    }
     if (!Gow3Toggle::Disabled(Gow3Toggle::DeferredUploads)) {
         // gow3: texture data is copied on the copy threads (streaming: 100+ MB per frame);
         // the upload reads the staging only after submission, which waits for the copies.
@@ -380,6 +400,9 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_add
             } else {
                 Gow3Copy::Async([item] { item.run(item); });
             }
+        }
+        if (timed) {
+            steps.queue_ms = ms(now() - request_end);
         }
         return {staging.buffer, staging.offset};
     }
