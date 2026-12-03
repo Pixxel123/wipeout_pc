@@ -46,14 +46,17 @@ enum class DiskShaderStart {
 /// driver pipeline-binary key recorded by the last start-up rebuild that differs from the
 /// driver's (a driver update: no saved pipeline binary is usable) rebuilds when the list is
 /// ready; without a ready list, or without a recorded key (a store from before the key), the
-/// store is indexed as it is.
+/// store is indexed as it is. `list_equal`: the store records the identity of this start's list
+/// (ShaderProfile/precompile_list); false for another list and also for none recorded (a store
+/// from before the identity), which, unlike a missing key, rebuilds when the list is ready.
 constexpr DiskShaderStart DiskShaderStartOf(bool marker_equal, bool key_recorded,
-                                            bool key_equal, bool list_ready) {
+                                            bool key_equal, bool list_equal, bool list_ready) {
     if (!marker_equal) {
         return list_ready ? DiskShaderStart::Rebuild : DiskShaderStart::RenewWithoutBuild;
     }
-    return key_recorded && !key_equal && list_ready ? DiskShaderStart::Rebuild
-                                                    : DiskShaderStart::IndexOnly;
+    return ((key_recorded && !key_equal) || !list_equal) && list_ready
+               ? DiskShaderStart::Rebuild
+               : DiskShaderStart::IndexOnly;
 }
 
 /// gow3 (GOW3_PRECOMPILE_BOOT): whether a rebuild start skips the pipeline pass, as
