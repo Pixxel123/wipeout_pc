@@ -1302,6 +1302,9 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         });
         wait_and_publish();
     } while (PassBuildsRunning() > 0);
+    // The map keeps the buckets of its largest size, and PublishGraphics walks all of them at
+    // every draw while a build is pending: the pass may have filled it, so it gives them back.
+    pending_graphics.rehash(0);
     // Every pass build was published or dropped: the pool is idle.
     ResizeCompilePool(NormalCompileWorkers());
     passed = count;
