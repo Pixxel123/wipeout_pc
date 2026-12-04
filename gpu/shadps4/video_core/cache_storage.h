@@ -70,6 +70,9 @@ public:
     /// gow3: waits until every save and remove submitted so far is on disk. Must not run
     /// alongside Close: a request queued after the IO thread stopped is never done.
     void Flush();
+    /// DIAG (never merged): queued requests, and the write timing print (resets the counters).
+    u32 PendingRequests() const;
+    void PrintWriteTimes() const;
 
     /// gow3: `stop` returning true ends the walk early (background warm-up at exit).
     void ForEachBlob(BlobType type, const std::function<void(std::vector<u8>&& data)>& func,

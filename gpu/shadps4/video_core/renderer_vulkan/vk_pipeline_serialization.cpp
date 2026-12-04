@@ -1208,6 +1208,9 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
         rebuilt = RunPrecompileList(progress);
     }
     if (rebuilt) {
+        std::printf("Precompile gap: translation ended, %u requests waiting\n",
+                    db.PendingRequests());
+        const auto gap_t0 = std::chrono::steady_clock::now();
         // gow3: the count of pipeline passes in a row that did not end is raised before this
         // one and removed with the marker below, so a crash in the pass does not repeat at every
         // start. An orderly exit in the middle of the pass leaves it raised too (a quit cannot
@@ -1221,8 +1224,17 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
             db.Save(Storage::BlobType::ShaderProfile, "pass_attempts",
                     std::vector<u8>{u8(unfinished_passes + 1)});
         }
+        const u32 gap_waiting = db.PendingRequests();
         db.Flush();
+        const auto gap_t1 = std::chrono::steady_clock::now();
         IndexDiskShaders();
+        const auto gap_t2 = std::chrono::steady_clock::now();
+        std::printf("Precompile gap: flush %.1f ms (%u requests waiting), index %.1f ms (%zu "
+                    "programs, %zu pipeline keys)\n",
+                    std::chrono::duration<double, std::milli>(gap_t1 - gap_t0).count(),
+                    gap_waiting, std::chrono::duration<double, std::milli>(gap_t2 - gap_t1).count(),
+                    disk_permutations.size(), disk_pipeline_keys.size());
+        db.PrintWriteTimes();
         // The pass's selections read programs from the store (DiskShadersActive).
         disk_shaders = true;
         BuildPrecompilePipelines(progress);

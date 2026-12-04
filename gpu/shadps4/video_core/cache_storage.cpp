@@ -14,6 +14,8 @@
 #include <miniz.h>
 
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <condition_variable>
 #include <functional>
 #include <future>
@@ -31,6 +33,14 @@ std::mutex m_request{};
 
 mz_zip_archive zip_ar{};
 bool ar_is_read_only{true};
+
+// DIAG (never merged): store write timing, printed by DataBase::PrintWriteTimes.
+using DiagClock = std::chrono::steady_clock;
+std::atomic<u64> diag_files{}, diag_bytes{}, diag_open_ns{}, diag_write_ns{}, diag_close_ns{},
+    diag_rename_ns{}, diag_write_req_ns{}, diag_io_busy_ns{};
+u64 DiagNs(DiagClock::time_point a, DiagClock::time_point b) {
+    return u64(std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
+}
 
 } // namespace
 
@@ -61,8 +71,10 @@ void ProcessIO(const std::stop_token& stoken) {
             }
 
             if (request.valid()) {
+                const auto diag_t0 = DiagClock::now();
                 request();
                 request.get_future().wait();
+                diag_io_busy_ns += DiagNs(diag_t0, DiagClock::now());
             }
 
             --num_requests;
@@ -144,6 +156,15 @@ bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector
                  bool direct) {
     {
         auto request = std::packaged_task<void()>{[=]() {
+            const auto diag_req_t0 = DiagClock::now();
+            struct DiagReqGuard {
+                DiagClock::time_point t0;
+                ~DiagReqGuard() {
+                    diag_write_req_ns += DiagNs(t0, DiagClock::now());
+                }
+            } diag_req_guard{diag_req_t0};
+            diag_files += 1;
+            diag_bytes += v.size() * sizeof(T);
             auto path{path_};
             path.replace_extension(GetBlobFileExtension(type));
             if (EmulatorSettings.IsPipelineCacheArchived()) {
@@ -161,10 +182,19 @@ bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector
                 // a file not opened or written short is removed.
                 using namespace Common::FS;
                 bool written = false;
+                const auto diag_t0 = DiagClock::now();
+                auto diag_t1 = diag_t0;
+                auto diag_t2 = diag_t0;
                 {
                     const auto file = IOFile{path, FileAccessMode::Create};
+                    diag_t1 = DiagClock::now();
                     written = file.IsOpen() && file.Write(v) == v.size();
+                    diag_t2 = DiagClock::now();
                 }
+                // DIAG: the direct form has no rename (0); a failed write's remove is "other".
+                diag_open_ns += DiagNs(diag_t0, diag_t1);
+                diag_write_ns += DiagNs(diag_t1, diag_t2);
+                diag_close_ns += DiagNs(diag_t2, DiagClock::now());
                 if (!written) {
                     std::error_code error;
                     std::filesystem::remove(path, error);
@@ -176,14 +206,28 @@ bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector
                 using namespace Common::FS;
                 auto temp{path};
                 temp += ".tmp";
+                const auto diag_t0 = DiagClock::now();
+                auto diag_t1 = diag_t0;
+                auto diag_t2 = diag_t0;
                 {
                     const auto file = IOFile{temp, FileAccessMode::Create};
-                    if (!file.IsOpen() || file.Write(v) != v.size()) {
+                    diag_t1 = DiagClock::now();
+                    const bool ok = file.IsOpen() && file.Write(v) == v.size();
+                    diag_t2 = DiagClock::now();
+                    if (!ok) {
+                        diag_open_ns += DiagNs(diag_t0, diag_t1);
+                        diag_write_ns += DiagNs(diag_t1, diag_t2);
                         return;
                     }
                 }
+                const auto diag_t3 = DiagClock::now();
                 std::error_code error;
                 std::filesystem::rename(temp, path, error);
+                const auto diag_t4 = DiagClock::now();
+                diag_open_ns += DiagNs(diag_t0, diag_t1);
+                diag_write_ns += DiagNs(diag_t1, diag_t2);
+                diag_close_ns += DiagNs(diag_t2, diag_t3);
+                diag_rename_ns += DiagNs(diag_t3, diag_t4);
             }
         }};
         std::scoped_lock lock{m_request};
@@ -235,6 +279,23 @@ void DataBase::Remove(BlobType type, const std::string& name) {
     std::scoped_lock lk{submit_mutex};
     ++num_requests;
     request_cv.notify_one();
+}
+
+u32 DataBase::PendingRequests() const {
+    return num_requests.load();
+}
+
+void DataBase::PrintWriteTimes() const {
+    const double ms = 1e-6;
+    const u64 open_ns = diag_open_ns.exchange(0), write_ns = diag_write_ns.exchange(0),
+              close_ns = diag_close_ns.exchange(0), rename_ns = diag_rename_ns.exchange(0),
+              req_ns = diag_write_req_ns.exchange(0);
+    const u64 other_ns = req_ns - std::min(req_ns, open_ns + write_ns + close_ns + rename_ns);
+    std::printf("Precompile gap: store writes: %llu files, %.1f MB, open %.1f ms, write %.1f ms, "
+                "close %.1f ms, rename %.1f ms, other %.1f ms; IO thread busy %.1f ms\n",
+                static_cast<unsigned long long>(diag_files.exchange(0)),
+                double(diag_bytes.exchange(0)) / (1024.0 * 1024.0), open_ns * ms, write_ns * ms,
+                close_ns * ms, rename_ns * ms, other_ns * ms, diag_io_busy_ns.exchange(0) * ms);
 }
 
 void DataBase::Flush() {
