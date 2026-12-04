@@ -252,14 +252,10 @@ bool Save(const std::filesystem::path& file, std::span<const u8> bytes) {
     }
     return renamed;
 }
-std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const Key& global,
-                                        const Key& pipeline, u64 graphics_hash) {
+std::optional<std::vector<u8>> ReadBytes(const std::filesystem::path& file, size_t limit) {
     std::ifstream stream(file, std::ios::binary | std::ios::ate);
-    if (!stream) {
-        return std::nullopt;
-    }
-    const auto size = stream.tellg();
-    if (size <= 0 || size > std::streamoff(MaxFileSize)) {
+    const auto size = stream ? std::streamoff(stream.tellg()) : -1;
+    if (size <= 0 || size > std::streamoff(limit)) {
         return std::nullopt;
     }
     std::vector<u8> bytes(static_cast<size_t>(size));
@@ -267,7 +263,12 @@ std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const
     if (!stream.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) {
         return std::nullopt;
     }
-    return Decode(bytes, global, pipeline, graphics_hash);
+    return bytes;
+}
+std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const Key& global,
+                                        const Key& pipeline, u64 graphics_hash) {
+    const auto bytes = ReadBytes(file, MaxFileSize);
+    return bytes ? Decode(*bytes, global, pipeline, graphics_hash) : std::nullopt;
 }
 } // namespace PipelineBinaryCache
 
@@ -689,11 +690,8 @@ void RegisterPipelineData(const ComputePipelineKey& key,
     key.Serialize(ar);
     sdata.Serialize(ar);
 
-    auto& db = Storage::DataBase::Instance();
-    const auto name = fmt::format("c_{:#018x}", key.value);
-    // gow3: listed for the next start's cache preload, which reads keys last (LoadOrder).
-    CachePreload::Saved(db.BlobPath(Storage::BlobType::PipelineKey, name));
-    db.Save(Storage::BlobType::PipelineKey, name, ar.TakeOff());
+    Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
+                                       fmt::format("c_{:#018x}", key.value), ar.TakeOff());
 }
 
 void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
@@ -711,11 +709,8 @@ void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
     key.Serialize(ar);
     sdata.Serialize(ar);
 
-    auto& db = Storage::DataBase::Instance();
-    const auto name = fmt::format("g_{:#018x}", hash);
-    // gow3: listed for the next start's cache preload, which reads keys last (LoadOrder).
-    CachePreload::Saved(db.BlobPath(Storage::BlobType::PipelineKey, name));
-    db.Save(Storage::BlobType::PipelineKey, name, ar.TakeOff());
+    Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
+                                       fmt::format("g_{:#018x}", hash), ar.TakeOff());
 }
 
 void RegisterShaderMeta(const Shader::Info& info,

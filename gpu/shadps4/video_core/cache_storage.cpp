@@ -219,11 +219,10 @@ void LoadVector(BlobType type, std::filesystem::path& path, std::vector<T>& v) {
 }
 
 void DataBase::Remove(BlobType type, const std::string& name) {
-    if (!opened || EmulatorSettings.IsPipelineCacheArchived()) {
+    const auto path = BlobPath(type, name);
+    if (path.empty()) {
         return;
     }
-    auto path = cache_path / name;
-    path.replace_extension(GetBlobFileExtension(type));
     {
         auto request = std::packaged_task<void()>{[path] {
             std::error_code error;

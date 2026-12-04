@@ -3,7 +3,6 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
-#include <limits>
 #include <mutex>
 #include <span>
 #include <thread>
@@ -37,31 +36,18 @@ std::pair<State*, std::string> Active(const std::filesystem::path& file) {
     return {state, std::move(entry)};
 }
 
-std::optional<std::vector<u8>> ReadBytes(const std::filesystem::path& file, size_t limit) {
-    std::ifstream stream(file, std::ios::binary | std::ios::ate);
-    const auto size = stream ? std::streamoff(stream.tellg()) : -1;
-    if (size <= 0 || size > std::streamoff(limit)) {
-        return std::nullopt;
-    }
-    std::vector<u8> bytes(static_cast<size_t>(size));
-    stream.seekg(0);
-    if (!stream.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) {
-        return std::nullopt;
-    }
-    return bytes;
-}
-
 /// Reads the listed files into the store, rewrites the list without the entries LoadOrder leaves
 /// out and the missing ones, and prints what it did.
 void Preload(State& state, bool read_list) {
     const auto started = std::chrono::steady_clock::now();
     const auto list = state.root / ListName;
     std::string text;
-    if (auto bytes = read_list ? ReadBytes(list, MaxListBytes) : std::nullopt) {
+    if (auto bytes = read_list ? PipelineBinaryCache::ReadBytes(list, MaxListBytes)
+                               : std::nullopt) {
         text.assign(bytes->begin(), bytes->end());
     }
-    // By kind and newest first, so the caps leave out the keys first, then the oldest files.
-    const auto entries = LoadOrder(Recent(text, std::numeric_limits<size_t>::max()), MaxFiles);
+    // By kind and newest first, so the caps leave out the oldest pipeline binaries first.
+    const auto entries = LoadOrder(Recent(text), MaxFiles);
     std::vector<std::string> kept;
     size_t loaded = 0, loaded_bytes = 0;
     for (const auto& entry : entries) {
@@ -75,7 +61,7 @@ void Preload(State& state, bool read_list) {
         if (!Fits(loaded_bytes, size)) {
             continue;
         }
-        auto bytes = ReadBytes(file, MaxBytes - loaded_bytes);
+        auto bytes = PipelineBinaryCache::ReadBytes(file, MaxBytes - loaded_bytes);
         if (!bytes) {
             continue;
         }

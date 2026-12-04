@@ -37,12 +37,12 @@ inline bool ValidEntry(std::string_view entry) {
                std::string_view::npos;
 }
 
-/// The last `limit` distinct valid entries of recent.txt, newest first.
-inline std::vector<std::string> Recent(std::string_view list, size_t limit) {
+/// The distinct valid entries of recent.txt, newest first.
+inline std::vector<std::string> Recent(std::string_view list) {
     std::vector<std::string> entries;
     std::unordered_set<std::string_view> seen;
     size_t end = list.size();
-    while (end > 0 && entries.size() < limit) {
+    while (end > 0) {
         const size_t newline = list.rfind('\n', end - 1);
         const size_t first = newline == std::string_view::npos ? 0 : newline + 1;
         auto entry = list.substr(first, end - first);
@@ -58,24 +58,19 @@ inline std::vector<std::string> Recent(std::string_view list, size_t limit) {
 }
 
 /// gow3: the kind of a list entry, in the order the preload reads them: 0 for a saved shader file
-/// (.spv, .meta), which the GPU thread reads as a race loads (LoadDiskProgram); 1 for a pipeline
-/// binary, restored on a compile worker; 2 for the rest (pipeline keys, which no read takes from
-/// the preload).
+/// (.spv, .meta), which the GPU thread reads as a race loads (LoadDiskProgram); 1 for the rest, the
+/// pipeline binaries, restored on a compile worker.
 inline int Rank(std::string_view entry) {
-    if (entry.ends_with(".spv") || entry.ends_with(".meta")) {
-        return 0;
-    }
-    return entry.starts_with("pipeline-binaries/") ? 1 : 2;
+    return entry.ends_with(".spv") || entry.ends_with(".meta") ? 0 : 1;
 }
 
-/// The entries of `recent` (newest first, as Recent gives them) the preload keeps, at most
-/// `limit`, in the order it reads them: by Rank, newest first within each kind.
-/// A first-start build writes the whole store in one start, more than either cap (on an AMD GPU
-/// about 12,400 files and 98 MB: 2,744 permutations, a .spv and a .meta each, 56 MB; 3,414
-/// binaries, 36 MB; 3,532 keys, 5 MB). Every file written is listed, so the next start keeps all
-/// the shader files and the newest binaries, and the keys go first. Within a kind the files a
-/// later start read are newer than those the build only wrote, and a permutation's two files
-/// stay together.
+/// The entries of `recent` (newest first, as Recent gives them) the preload keeps, at most `limit`,
+/// in the order it reads them: by Rank, newest first within each kind. A first-start build writes
+/// the whole store in one start, more than either cap (on an AMD GPU about 8,900 files and 92 MB:
+/// 2,744 permutations, a .spv and a .meta each, 56 MB; 3,414 binaries, 36 MB). Every one of these
+/// files is listed, so the next start keeps all the shader files and the newest binaries. Within a
+/// kind the files a later start read are newer than those the build only wrote, and a permutation's
+/// two files stay together.
 inline std::vector<std::string> LoadOrder(std::vector<std::string> recent, size_t limit) {
     std::ranges::stable_sort(recent, {}, [](const std::string& entry) { return Rank(entry); });
     if (recent.size() > limit) {
@@ -90,10 +85,10 @@ constexpr bool Fits(size_t loaded, size_t size) {
     return loaded <= MaxBytes && size <= MaxBytes - loaded;
 }
 
-/// The preloaded bytes and the entries used this session, by list entry; the caller locks.
-/// Stale bytes are never served because an entry in `used` is never (re)inserted into `bytes`,
-/// and every writer calls Saved before writing: bytes read before the write are dropped or
-/// refused, and a read after it finds none and goes to the disk.
+/// The preloaded bytes and the entries used this session, by list entry; the caller locks. Stale
+/// bytes are never served because an entry in `used` is never (re)inserted into `bytes`, and every
+/// writer of a file that is read through Find calls Saved before writing: bytes read before the
+/// write are dropped or refused, and a read after it finds none and goes to the disk.
 class Store {
 public:
     /// The preloaded bytes of `entry`, if there are any.

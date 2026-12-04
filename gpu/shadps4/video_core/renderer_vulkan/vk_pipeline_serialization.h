@@ -27,6 +27,8 @@ std::vector<u8> Encode(const Key& global, const Key& pipeline, u64 graphics_hash
 std::optional<std::vector<Binary>> Decode(std::span<const u8> bytes, const Key& global,
                                           const Key& pipeline, u64 graphics_hash);
 bool Save(const std::filesystem::path& file, std::span<const u8> bytes);
+/// The whole file; none when it is empty, larger than `limit` or cannot be read.
+std::optional<std::vector<u8>> ReadBytes(const std::filesystem::path& file, size_t limit);
 std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const Key& global,
                                         const Key& pipeline, u64 graphics_hash);
 } // namespace PipelineBinaryCache
