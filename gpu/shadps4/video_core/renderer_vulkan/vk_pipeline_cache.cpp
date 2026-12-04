@@ -408,21 +408,13 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     // gow3: the compiler threads always exist; the in-game menu switches async compilation live
     // (Gow3Settings::async_shaders, GOW3_ASYNC_SHADERS at start).
     {
-        const auto count = std::clamp(Gow3Threads::Available() / 2, 1u, 6u);
+        const auto count = NormalCompileWorkers();
         const auto capture_count = std::min(2u, std::max(1u, Gow3Threads::Available() / 4));
-        for (unsigned i = 0; i < count; ++i) {
-            auto [result, worker_cache] = instance.GetDevice().createPipelineCacheUnique({});
-            ASSERT_MSG(result == vk::Result::eSuccess, "Failed to create compiler pipeline cache");
-            worker_pipeline_caches.push_back(std::move(worker_cache));
-        }
         capture_compiler = std::make_unique<AsyncCompiler>(capture_count, 8, [](unsigned index) {
             Common::SetCurrentThreadName(("gow3:ShaderCapture" + std::to_string(index)).c_str());
             Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         });
-        compiler = std::make_unique<AsyncCompiler>(count, 64, [](unsigned index) {
-            Common::SetCurrentThreadName(("gow3:ShaderCompile" + std::to_string(index)).c_str());
-            Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
-        });
+        ResizeCompilePool(count);
         LOG_INFO(Render_Vulkan, "gow3: async graphics compilation ready ({} capture, {} compile workers)",
                  capture_count, count);
     }
@@ -685,6 +677,31 @@ void PipelineCache::FinishCompilations() {
             LOG_ERROR(Render_Vulkan, "gow3: compiler cache merge failed: {}", vk::to_string(result));
         }
     }
+}
+
+unsigned PipelineCache::NormalCompileWorkers() {
+    return std::clamp(Gow3Threads::Available() / 2, 1u, 6u);
+}
+
+// gow3: the compile pool, made here only (the constructor, the start-up pipeline pass). Only
+// the thread that submits builds calls this. Stop() finishes the queued builds and joins the
+// workers before the worker caches grow, as a build indexes them by its worker (WorkerIndex).
+// Caches are never removed; FinishCompilations merges all of them.
+void PipelineCache::ResizeCompilePool(unsigned count) {
+    if (compiler) {
+        compiler->Stop();
+        compiler.reset();
+    }
+    while (worker_pipeline_caches.size() < count) {
+        auto [result, worker_cache] = instance.GetDevice().createPipelineCacheUnique({});
+        ASSERT_MSG(result == vk::Result::eSuccess, "Failed to create compiler pipeline cache");
+        worker_pipeline_caches.push_back(std::move(worker_cache));
+        worker_caches_seeded = false; // the next SeedWorkerCaches seeds the new cache too
+    }
+    compiler = std::make_unique<AsyncCompiler>(count, 64, [](unsigned index) {
+        Common::SetCurrentThreadName(("gow3:ShaderCompile" + std::to_string(index)).c_str());
+        Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
+    });
 }
 
 bool PipelineCache::AsyncCompilation() const {

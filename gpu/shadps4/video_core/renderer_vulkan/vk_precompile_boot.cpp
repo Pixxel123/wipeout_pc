@@ -70,6 +70,7 @@
 #include <windows.h>
 #include <psapi.h>
 #endif
+#include "gow3_threads.h"
 
 #include "common/hash.h"
 #include "common/path_util.h"
@@ -1045,6 +1046,10 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         WaitPassBuilds(CompilePolicy::Now() + PipelineWaitNs);
         PublishGraphics();
     };
+    // The start blocks on the loading screen here, so no draw needs the CPU: the pass builds on
+    // all but one thread. The pool is back at its normal size before the game draws.
+    const unsigned workers = std::max(NormalCompileWorkers(), Gow3Threads::Available() - 1);
+    ResizeCompilePool(workers);
     for (u32 done = 0; done < entries; ++done) {
         entries_done(done);
         const u32 index = boot.built[done];
@@ -1073,8 +1078,10 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         });
         wait_and_publish();
     } while (PassBuildsRunning() > 0);
+    // Every pass build was published or dropped: the pool is idle.
+    ResizeCompilePool(NormalCompileWorkers());
     // The pass's compiles are no sign that a draw's pipelines compile now (CompilePolicy). Its
-    // builds were all published or dropped, so none of them can set the policy after this.
+    // workers are joined, so none of them can set the policy after this.
     g_compile_policy.background_until_ns.store(0, std::memory_order_relaxed);
     passed = count;
     report();
@@ -1085,9 +1092,9 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     // No draw ran yet: every pipeline there is the pass's.
     const u32 built = u32(graphics_pipelines.size());
     std::printf("Precompile boot: pipelines: %u entries, %u built, %u built already, %u "
-                "dropped, %u failed, in %lld ms (translation %llu ms), %lld ms since the rebuild "
-                "began\n",
-                entries, built, had, dropped, entries - had - dropped - built,
+                "dropped, %u failed, on %u workers in %lld ms (translation %llu ms), %lld ms "
+                "since the rebuild began\n",
+                entries, built, had, dropped, entries - had - dropped - built, workers,
                 static_cast<long long>(ms), static_cast<unsigned long long>(boot.run_ms),
                 static_cast<long long>(total_ms));
 }
