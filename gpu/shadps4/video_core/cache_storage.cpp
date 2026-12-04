@@ -140,7 +140,8 @@ void DataBase::Close() {
 }
 
 template <typename T>
-bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector<T>&& v) {
+bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector<T>&& v,
+                 bool direct) {
     {
         auto request = std::packaged_task<void()>{[=]() {
             auto path{path_};
@@ -151,6 +152,22 @@ bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector
                 if (!mz_zip_writer_add_mem(&zip_ar, path.string().c_str(), v.data(),
                                            v.size() * sizeof(T), MZ_BEST_COMPRESSION)) {
                     LOG_ERROR(Render, "Failed to add {} to the archive", path.string().c_str());
+                }
+            } else if (direct) {
+                // gow3: only during the first-start build of a fresh store (no pipeline key, no
+                // marker file; RebuildDiskShaders). A file an exit cuts here is then named by no
+                // pipeline key and no start indexes it without a marker: the next start drops it
+                // before any read, or reads no shader file. A write error ends the game (an exit);
+                // a file not opened or written short is removed.
+                using namespace Common::FS;
+                bool written = false;
+                {
+                    const auto file = IOFile{path, FileAccessMode::Create};
+                    written = file.IsOpen() && file.Write(v) == v.size();
+                }
+                if (!written) {
+                    std::error_code error;
+                    std::filesystem::remove(path, error);
                 }
             } else {
                 // gow3: write beside and rename into place, so a game that ends during the
@@ -240,6 +257,10 @@ void DataBase::Flush() {
     finished.wait();
 }
 
+bool DataBase::DirectWrite(BlobType type) const {
+    return direct_shader_writes && (type == BlobType::ShaderMeta || type == BlobType::ShaderBinary);
+}
+
 bool DataBase::Save(BlobType type, const std::string& name, std::vector<u8>&& data) {
     if (!opened) {
         return false;
@@ -247,7 +268,7 @@ bool DataBase::Save(BlobType type, const std::string& name, std::vector<u8>&& da
 
     auto path = EmulatorSettings.IsPipelineCacheArchived() ? std::filesystem::path{name}
                                                            : cache_path / name;
-    return WriteVector(type, std::move(path), std::move(data));
+    return WriteVector(type, std::move(path), std::move(data), DirectWrite(type));
 }
 
 bool DataBase::Save(BlobType type, const std::string& name, std::vector<u32>&& data) {
@@ -257,7 +278,7 @@ bool DataBase::Save(BlobType type, const std::string& name, std::vector<u32>&& d
 
     auto path = EmulatorSettings.IsPipelineCacheArchived() ? std::filesystem::path{name}
                                                            : cache_path / name;
-    return WriteVector(type, std::move(path), std::move(data));
+    return WriteVector(type, std::move(path), std::move(data), DirectWrite(type));
 }
 
 void DataBase::Load(BlobType type, const std::string& name, std::vector<u8>& data) {
@@ -299,8 +320,11 @@ size_t DataBase::CountBlobs(BlobType type) {
     return count;
 }
 
-std::vector<std::string> DataBase::ListBlobs(BlobType type) {
+std::vector<std::string> DataBase::ListBlobs(BlobType type, bool* listed) {
     std::vector<std::string> names;
+    if (listed) {
+        *listed = false;
+    }
     if (!opened || EmulatorSettings.IsPipelineCacheArchived()) {
         return names;
     }
@@ -310,6 +334,9 @@ std::vector<std::string> DataBase::ListBlobs(BlobType type) {
         if (entry.path().extension() == ext) {
             names.push_back(entry.path().stem().string());
         }
+    }
+    if (listed) {
+        *listed = !error;
     }
     return names;
 }

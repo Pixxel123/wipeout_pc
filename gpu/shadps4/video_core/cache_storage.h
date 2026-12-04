@@ -7,6 +7,7 @@
 #include "common/singleton.h"
 #include "common/types.h"
 
+#include <atomic>
 #include <functional>
 #include <string>
 #include <thread>
@@ -26,6 +27,28 @@ public:
     static DataBase& Instance() {
         return *Common::Singleton<DataBase>::Instance();
     }
+
+    /// gow3: while one that is on lives, the ShaderMeta and ShaderBinary saves queued are written
+    /// straight to their final names, without the temporary file and the rename (WriteVector).
+    /// Only for the first-start build of a fresh store (RebuildDiskShaders).
+    class ScopedDirectShaderWrites {
+    public:
+        explicit ScopedDirectShaderWrites(bool on_) : on{on_} {
+            if (on) {
+                Instance().direct_shader_writes = true;
+            }
+        }
+        ~ScopedDirectShaderWrites() {
+            if (on) {
+                Instance().direct_shader_writes = false;
+            }
+        }
+        ScopedDirectShaderWrites(const ScopedDirectShaderWrites&) = delete;
+        ScopedDirectShaderWrites& operator=(const ScopedDirectShaderWrites&) = delete;
+
+    private:
+        bool on;
+    };
 
     void Open();
     void Close();
@@ -51,18 +74,25 @@ public:
     /// gow3: `stop` returning true ends the walk early (background warm-up at exit).
     void ForEachBlob(BlobType type, const std::function<void(std::vector<u8>&& data)>& func,
                      const std::function<bool()>& stop = {});
-    /// gow3: blobs are plain files written beside and renamed into place, so other threads
-    /// may read them while the IO thread saves (the zip archive cannot).
+    /// gow3: blobs are plain files written beside and renamed into place (direct shader writes
+    /// excepted: no reader runs during them), so other threads may read them while the IO thread
+    /// saves (the zip archive cannot).
     [[nodiscard]] bool ConcurrentReads() const;
     /// gow3: number of blobs ForEachBlob visits (the loading screen's total).
     size_t CountBlobs(BlobType type);
     /// gow3: names (without extension) of the blobs of `type`; empty for the zip archive.
-    std::vector<std::string> ListBlobs(BlobType type);
+    /// `listed`, when given, is set to whether the folder was listed (an open plain-file store
+    /// whose folder could be read), so an empty result can be told from a failed listing.
+    std::vector<std::string> ListBlobs(BlobType type, bool* listed = nullptr);
 
 private:
+    /// gow3: whether a save of `type` queued now is written directly (ScopedDirectShaderWrites).
+    [[nodiscard]] bool DirectWrite(BlobType type) const;
+
     std::jthread io_worker{};
     std::filesystem::path cache_path{};
     bool opened{};
+    std::atomic<bool> direct_shader_writes{};
 };
 
 } // namespace Storage
