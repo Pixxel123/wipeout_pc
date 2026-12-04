@@ -254,6 +254,9 @@ private:
     /// shaders; false when nothing was prepared or the rebuild stopped. `progress(done, total)`
     /// follows the entries (Precompile::BootProgressOf).
     bool RunPrecompileList(const std::function<void(u32 done, u32 total)>& progress);
+    /// Probe (diag/boot-threads): after the store's flush (`flush_ns`) that ends a rebuild,
+    /// one line with where its time went, from PreparePrecompileList on.
+    void ReportPrecompileTime(u64 flush_ns);
     /// gow3 (GOW3_PRECOMPILE_BOOT): after RunPrecompileList and IndexDiskShaders, builds
     /// the pipeline of every entry the rebuild built before the start goes on, unless
     /// GOW3_PRECOMPILE_BOOT_PIPELINES=0; then releases the rebuild. Nothing without one.

@@ -306,6 +306,7 @@ bool ReadArchive(const fs::path& path, const std::set<std::string>& names,
             continue;
         }
         ++found.files_read;
+        found.bytes_read += data.size();
         FindCode(data, programs, found);
         for (size_t n = 0; n < wanted->second.size(); ++n) {
             file_done();
@@ -501,6 +502,7 @@ GameCode ReadGameCode(std::span<const fs::path> dirs, const fs::path& index,
         }
         if (!data.empty() && u64(file.gcount()) == size) {
             ++found.files_read;
+            found.bytes_read += data.size();
             FindCode(data, wanted, found);
             eboot_read = true;
         } else {

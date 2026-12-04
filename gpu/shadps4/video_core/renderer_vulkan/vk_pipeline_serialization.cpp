@@ -1207,7 +1207,11 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
             db.Save(Storage::BlobType::ShaderProfile, "pass_attempts",
                     std::vector<u8>{u8(unfinished_passes + 1)});
         }
+        const auto flush_started = std::chrono::steady_clock::now();
         db.Flush();
+        ReportPrecompileTime(u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - flush_started)
+                                     .count()));
         IndexDiskShaders();
         // The pass's selections read programs from the store (DiskShadersActive).
         disk_shaders = true;

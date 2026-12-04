@@ -45,6 +45,7 @@
 // goes on as without a list (PreparePrecompileList).
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <chrono>
@@ -67,6 +68,7 @@
 #include <fmt/format.h>
 #ifdef __linux__
 #include <sys/resource.h>
+#include <time.h>
 #elif defined(_WIN32)
 #include <windows.h>
 #include <psapi.h>
@@ -91,6 +93,10 @@
 #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
 
 namespace Vulkan {
+
+// Probe (diag/boot-threads, vk_pipeline_cache.cpp): the pipeline pass's build times.
+extern std::atomic<u64> g_probe_pass_build_ns, g_probe_pass_build_max_ns;
+extern std::atomic<u32> g_probe_pass_builds;
 
 namespace {
 
@@ -295,6 +301,43 @@ u64 PeakMemoryMiB() {
 #endif
 }
 
+/// Probe (diag/boot-threads): where the rebuild's time goes, from PreparePrecompileList to the
+/// store's flush after Run (ReportPrecompileTime). Start-up thread only; outside the rebuild,
+/// so the pass dropping the rebuild before the flush keeps it.
+struct BootTimes {
+    std::chrono::steady_clock::time_point started;
+    std::optional<u64> cpu_started;
+    u64 marker_ns = 0, read_ns = 0, check_ns = 0, entries_ns = 0, translate_ns = 0, store_ns = 0;
+    u32 marker_writes = 0, files = 0, store_files = 0, programs = 0, permutations = 0;
+    u64 bytes = 0;
+};
+BootTimes g_times;
+
+u64 NsFrom(std::chrono::steady_clock::time_point started) {
+    return u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   std::chrono::steady_clock::now() - started)
+                   .count());
+}
+
+/// The calling thread's CPU time, none where it cannot be read.
+std::optional<u64> ThreadCpuNs() {
+#ifdef __linux__
+    timespec now{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) == 0) {
+        return u64(now.tv_sec) * 1'000'000'000 + u64(now.tv_nsec);
+    }
+#elif defined(_WIN32)
+    FILETIME created, exited, kernel, user;
+    if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        const auto ticks = [](const FILETIME& time) {
+            return (u64(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+        };
+        return (ticks(kernel) + ticks(user)) * 100; // 100 ns units
+    }
+#endif
+    return std::nullopt;
+}
+
 /// What ReadListCode did: the files it counted (0 when nothing was read), the programs whose
 /// code the list lacks and those found in the game files (none read without an index), and why
 /// some were not found, for the log.
@@ -348,6 +391,8 @@ ListCodeRead ReadListCode(ParsedList& list, const char* list_path,
             }
         },
         wanted);
+    g_times.bytes = game.bytes_read;
+    g_times.files = game.files_read;
     u32 read = 0;
     for (const u64 hash : wanted) {
         if (const auto found = game.by_program.find(hash); found != game.by_program.end()) {
@@ -460,7 +505,10 @@ private:
 /// False when the crash marker cannot be written: then nothing is translated.
 bool PrecompileBoot::Run(const std::function<void(u32, u32)>& progress) {
     started = std::chrono::steady_clock::now();
-    if (!marker.Enter(nullptr)) {
+    const bool marker_written = marker.Enter(nullptr);
+    g_times.marker_ns += NsFrom(started);
+    ++g_times.marker_writes;
+    if (!marker_written) {
         std::printf("Precompile boot: cannot write %s (%s), rebuild off\n", marker.Path().c_str(),
                     std::strerror(errno));
         return false;
@@ -497,16 +545,27 @@ bool PrecompileBoot::Run(const std::function<void(u32, u32)>& progress) {
             }
             continue;
         }
-        if (!marker.Enter(&key)) {
+        auto lap = std::chrono::steady_clock::now();
+        const bool entered = marker.Enter(&key);
+        g_times.marker_ns += NsFrom(lap);
+        ++g_times.marker_writes;
+        if (!entered) {
             std::printf("Precompile boot: cannot write %s (%s), rebuild stopped at entry %u\n",
                         marker.Path().c_str(), std::strerror(errno), index);
             break;
         }
-        if (!Entry(index, key)) {
+        lap = std::chrono::steady_clock::now();
+        const auto rejected = Entry(index, key);
+        g_times.entries_ns += NsFrom(lap);
+        if (!rejected) {
             built.push_back(index);
         }
     }
+    const auto finish_started = std::chrono::steady_clock::now();
     marker.Finish();
+    g_times.marker_ns += NsFrom(finish_started);
+    g_times.programs = u32(programs.size());
+    g_times.permutations = permutations;
     run_ms = u64(std::chrono::duration_cast<std::chrono::milliseconds>(
                      std::chrono::steady_clock::now() - started)
                      .count());
@@ -566,13 +625,16 @@ std::optional<Reject> PrecompileBoot::Entry(u32 index, const RecordedKey& key) {
 
 /// Replays the entry's selection from its shadow copy; why it was not translated, or none.
 std::optional<Reject> PrecompileBoot::Select(const RecordedKey& key, Shadow& shadow) {
+    const auto check_started = std::chrono::steady_clock::now();
     for (const auto& stage : key.stages) {
         const auto found = code.find(stage.hash);
         if (found == code.end() || !HeaderFoundFirst(found->second, stage.hash)) {
+            g_times.check_ns += NsFrom(check_started);
             stop_detail = fmt::format("no code for program {:016x}", stage.hash);
             return Reject::NoCode;
         }
     }
+    g_times.check_ns += NsFrom(check_started);
     if (!MapShadow(key, shadow)) {
         return Reject::NoRoom;
     }
@@ -884,9 +946,12 @@ std::optional<size_t> PrecompileBoot::Translate(TranslatedProgram& program,
         program.info = std::move(info);
     }
     spec.info = &program.info;
+    const auto store_started = std::chrono::steady_clock::now();
     RegisterShaderBinary(std::move(*spv), params.hash, perm);
     RegisterShaderMeta(program.info, spec.fetch_shader_data, spec,
                        HashCombine(params.hash, u64(perm)), perm);
+    g_times.store_ns += NsFrom(store_started);
+    g_times.store_files += 2;
     program.specs.push_back(std::move(spec));
     ++permutations;
     return perm;
@@ -903,7 +968,13 @@ std::optional<std::vector<u32>> PrecompileBoot::TranslateChecked(
     const Shader::StageSpecialization* lookup, std::optional<size_t> perm) {
     const auto& profile = cache.profile;
     auto runtime = runtime_info;
+    // Probe: the rebuild's translations only (with `perm`); a fault jumping out of the
+    // recompiler leaves its time to the replay.
+    auto lap = std::chrono::steady_clock::now();
     const auto ir = Shader::TranslateProgram(params.code, pools, info, runtime, profile);
+    if (perm) {
+        g_times.translate_ns += NsFrom(lap);
+    }
     if (Failed() || !CheckWalk(info, params.hash)) {
         return std::nullopt;
     }
@@ -912,7 +983,11 @@ std::optional<std::vector<u32>> PrecompileBoot::TranslateChecked(
         return std::nullopt;
     }
     auto emit_binding = binding;
+    lap = std::chrono::steady_clock::now();
     auto spv = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, ir, emit_binding);
+    if (perm) {
+        g_times.translate_ns += NsFrom(lap);
+    }
     if (Failed()) {
         return std::nullopt;
     }
@@ -1150,11 +1225,16 @@ bool PipelineCache::PreparePrecompileList(const std::function<void(u32, u32)>& p
     std::printf("Precompile boot: not supported on this platform\n");
     return false;
 #else
+    g_times = {};
+    g_times.started = std::chrono::steady_clock::now();
+    g_times.cpu_started = ThreadCpuNs();
     auto parsed = LoadListFile(path.c_str(), MaxListEntries);
     if (!parsed) {
         return false;
     }
+    const auto read_started = std::chrono::steady_clock::now();
     const auto code = ReadListCode(*parsed, path.c_str(), progress);
+    g_times.read_ns = NsFrom(read_started);
     if (!GameCodeSuffices(code.wanted, code.read)) {
         std::printf("Precompile boot: skipped, the game files gave %u of %u programs (%s)\n",
                     code.read, code.wanted, code.why.c_str());
@@ -1182,6 +1262,28 @@ bool PipelineCache::RunPrecompileList(const std::function<void(u32, u32)>& progr
         precompile_boot.reset();
     }
     return precompile_boot != nullptr;
+}
+
+void PipelineCache::ReportPrecompileTime(u64 flush_ns) {
+    const auto& t = g_times;
+    const u64 wall = NsFrom(t.started);
+    const auto cpu = ThreadCpuNs();
+    const std::string cpu_ms = cpu && t.cpu_started
+                                   ? fmt::format("{:.1f}", (*cpu - *t.cpu_started) / 1e6)
+                                   : std::string{"-"};
+    // The entries' time less what is measured inside them: the selection replay with its
+    // shadow copy, checks and lookups.
+    const s64 replay = s64(t.entries_ns) - s64(t.check_ns + t.translate_ns + t.store_ns);
+    const u64 game = t.read_ns + t.check_ns;
+    const s64 other = s64(wall) - s64(t.marker_ns + game + t.translate_ns + t.store_ns + flush_ns) -
+                      replay;
+    std::printf("Precompile boot: time: wall %.1f ms, thread CPU %s ms; crash marker %.1f ms (%u "
+                "writes), game code %.1f ms (%.1f MB from %u files), replay %.1f ms, translate "
+                "%.1f ms (%u programs, %u permutations), store writes %.1f ms (%u files), store "
+                "flush %.1f ms, other %.1f ms\n",
+                wall / 1e6, cpu_ms.c_str(), t.marker_ns / 1e6, t.marker_writes, game / 1e6,
+                t.bytes / 1e6, t.files, replay / 1e6, t.translate_ns / 1e6, t.programs,
+                t.permutations, t.store_ns / 1e6, t.store_files, flush_ns / 1e6, other / 1e6);
 }
 
 /// Each entry the rebuild built, its pipeline selected from the store
@@ -1232,10 +1334,20 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
             std::printf("Precompile boot: pipelines: %u of %u entries\n", done, entries);
         });
     };
+    // Probe (diag/boot-threads): the workers' build times (StartGraphicsBuild) and this
+    // thread's waits and publishing.
+    g_probe_pass_build_ns = 0;
+    g_probe_pass_build_max_ns = 0;
+    g_probe_pass_builds = 0;
+    u64 wait_ns = 0, publish_ns = 0;
     // A build counts as running until PublishGraphics takes it: wait, then publish.
-    const auto wait_and_publish = [this] {
+    const auto wait_and_publish = [this, &wait_ns, &publish_ns] {
+        auto lap = std::chrono::steady_clock::now();
         WaitPassBuilds(CompilePolicy::Now() + PipelineWaitNs);
+        wait_ns += NsFrom(lap);
+        lap = std::chrono::steady_clock::now();
         PublishGraphics();
+        publish_ns += NsFrom(lap);
     };
     for (u32 done = 0; done < entries; ++done) {
         entries_done(done);
@@ -1282,6 +1394,13 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
                 dropped, static_cast<unsigned long long>(pass_builds_failed - failed_before),
                 boot.variants.added, static_cast<long long>(ms),
                 static_cast<unsigned long long>(boot.run_ms), static_cast<long long>(total_ms));
+    const u64 builds = g_probe_pass_builds.load(), build_ns = g_probe_pass_build_ns.load();
+    std::printf("Precompile boot: pass time: wall %.1f ms, %zu workers, sum of build times %.1f ms "
+                "(mean %.2f ms, longest %.1f ms), queue wait %.1f ms, publish %.1f ms\n",
+                std::chrono::duration<double, std::milli>(now - started).count(),
+                worker_pipeline_caches.size(), build_ns / 1e6,
+                builds ? build_ns / 1e6 / double(builds) : 0.0,
+                g_probe_pass_build_max_ns.load() / 1e6, wait_ns / 1e6, publish_ns / 1e6);
 }
 
 } // namespace Vulkan

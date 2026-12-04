@@ -408,7 +408,24 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     // gow3: the compiler threads always exist; the in-game menu switches async compilation live
     // (Gow3Settings::async_shaders, GOW3_ASYNC_SHADERS at start).
     {
-        const auto count = std::clamp(Gow3Threads::Available() / 2, 1u, 6u);
+        auto count = std::clamp(Gow3Threads::Available() / 2, 1u, 6u);
+        // Probe (diag/boot-threads): GOW3_PROBE_COMPILE_WORKERS=<n> makes n compile workers
+        // (1 to 32) at normal priority, <n>l at low (as without it). Unset: as before.
+        auto priority = Common::ThreadPriority::Low;
+        if (const char* probe = std::getenv("GOW3_PROBE_COMPILE_WORKERS")) {
+            char* end = nullptr;
+            const unsigned long n = std::strtoul(probe, &end, 10);
+            const bool low = *end == 'l' && end[1] == '\0';
+            if (end != probe && n >= 1 && n <= 32 && (*end == '\0' || low)) {
+                count = unsigned(n);
+                priority = low ? Common::ThreadPriority::Low : Common::ThreadPriority::Normal;
+                std::printf("Probe: compile workers %u, priority %s\n", count,
+                            low ? "low" : "normal");
+            } else {
+                std::printf("Probe: GOW3_PROBE_COMPILE_WORKERS=%s ignored (<n>[l], n 1 to 32)\n",
+                            probe);
+            }
+        }
         const auto capture_count = std::min(2u, std::max(1u, Gow3Threads::Available() / 4));
         for (unsigned i = 0; i < count; ++i) {
             auto [result, worker_cache] = instance.GetDevice().createPipelineCacheUnique({});
@@ -419,9 +436,9 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
             Common::SetCurrentThreadName(("gow3:ShaderCapture" + std::to_string(index)).c_str());
             Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         });
-        compiler = std::make_unique<AsyncCompiler>(count, 64, [](unsigned index) {
+        compiler = std::make_unique<AsyncCompiler>(count, 64, [priority](unsigned index) {
             Common::SetCurrentThreadName(("gow3:ShaderCompile" + std::to_string(index)).c_str());
-            Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
+            Common::SetCurrentThreadPriority(priority);
         });
         LOG_INFO(Render_Vulkan, "gow3: async graphics compilation ready ({} capture, {} compile workers)",
                  capture_count, count);
@@ -440,6 +457,10 @@ std::atomic<u64> g_gow3_capture_ns, g_gow3_async_ns, g_gow3_compile_wait_ns;
 std::atomic<u64> g_gow3_snapshot_ns, g_gow3_guest_wait_ns;
 std::atomic<u32> g_gow3_pool_reuses;
 std::atomic<u32> g_gow3_pending_draws;
+// Probe (diag/boot-threads): the pipeline pass's builds, each the compile worker's time in the
+// GraphicsPipeline constructor (BuildPrecompilePipelines resets and prints them).
+std::atomic<u64> g_probe_pass_build_ns, g_probe_pass_build_max_ns;
+std::atomic<u32> g_probe_pass_builds;
 namespace {
 struct PhaseTimer {
     std::atomic<u64>& counter;
@@ -878,10 +899,22 @@ std::shared_ptr<AsyncGraphicsCompilation> PipelineCache::StartGraphicsBuild(
             t_pass_build = false;
         };
         auto& s = build->selection;
+        const auto probe_started = std::chrono::steady_clock::now();
         build->pipeline = std::make_unique<GraphicsPipeline>(
             instance, scheduler, desc_heap, profile, s.graphics_key,
             *worker_pipeline_caches[AsyncCompiler::WorkerIndex()],
             s.infos, s.runtime_infos, s.fetch_shader, s.modules, build->data, false);
+        if (build->pass) {
+            const u64 ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                   std::chrono::steady_clock::now() - probe_started)
+                                   .count());
+            g_probe_pass_build_ns.fetch_add(ns, std::memory_order_relaxed);
+            g_probe_pass_builds.fetch_add(1, std::memory_order_relaxed);
+            u64 longest = g_probe_pass_build_max_ns.load(std::memory_order_relaxed);
+            while (ns > longest && !g_probe_pass_build_max_ns.compare_exchange_weak(
+                                       longest, ns, std::memory_order_relaxed)) {
+            }
+        }
         return build;
     });
     if (!queued) {

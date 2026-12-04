@@ -35,6 +35,7 @@ struct GameCode {
     /// the files read hold whose code passes its crc32, the first found kept.
     tsl::robin_map<u64, std::vector<u8>> by_program;
     u32 files_read = 0; ///< eboot.bin files and archive entries read
+    u64 bytes_read = 0; ///< their bytes (an archive entry's unpacked); probe, diag/boot-threads
     /// Each file of the index that was needed but not read, and why: a file in none of the
     /// folders or that cannot be read, an archive that is not one or is cut off, an entry not in
     /// the archive or cut off. A file left unread because all wanted programs were found, or a
