@@ -1809,51 +1809,6 @@ vk::ShaderModule PipelineCache::TryCreateShaderModule(std::span<const u32> spv) 
     return module_result == vk::Result::eSuccess ? module : vk::ShaderModule{};
 }
 
-// gow3 (GOW3_PRECOMPILE_BOOT): as a merge into a program the game already uses, at the index the
-// game's own translation would take, so the store's names and pipeline keys stay those the game
-// would write; the SPIR-V before the meta, as the shader compiler writes them.
-bool PipelineCache::InsertPassVariant(u64 hash, std::vector<u32>&& spv,
-                                      Shader::StageSpecialization&& spec,
-                                      bool& inserted_out) {
-    const auto it_pgm = program_cache.find(hash);
-    if (it_pgm == program_cache.end() || it_pgm->second->pending) {
-        return false; // a pending translation takes the next index
-    }
-    Program& program = *it_pgm->second;
-    spec.info = &program.info;
-    const auto it = std::ranges::find(program.modules, spec, &Program::Module::spec);
-    if (it != program.modules.end()) {
-        inserted_out = false;
-        return true;
-    }
-    const size_t index = NewPermutationIndex(program);
-    if (index >= Precompile::MaxPermutations) {
-        return false; // the entry build's Translate never reads an index this high
-    }
-    // A shader patch for this permutation replaces the translation: CompileModule and the
-    // async build load it, so the game builds it.
-    const auto hw_stage = program.info.hw_stage;
-    if (EmulatorSettings.IsPatchShaders() && GetShaderPatch(hash, hw_stage, index, "spv")) {
-        return false;
-    }
-    // Not CompileSPV, which asserts: a module the driver refuses is left to the game.
-    const auto module = TryCreateShaderModule(spv);
-    if (!module) {
-        return false;
-    }
-    Vulkan::SetObjectName(instance.GetDevice(), module, GetShaderName(hw_stage, hash, index));
-    RegisterShaderBinary(std::move(spv), hash, index);
-    RegisterShaderMeta(program.info, spec.fetch_shader_data, spec, HashCombine(hash, u64(index)),
-                       index);
-    {
-        std::unique_lock lock{programs_mutex};
-        program.InsertPermut(module, std::move(spec), index);
-    }
-    disk_stats.compiled += DiskShadersActive();
-    inserted_out = true;
-    return true;
-}
-
 void PipelineCache::PumpWarmUp() {
     if (!background || background->finished) {
         return;

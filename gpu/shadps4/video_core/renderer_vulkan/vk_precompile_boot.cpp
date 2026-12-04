@@ -54,7 +54,6 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -105,9 +104,6 @@ constexpr auto PipelineProgressInterval = std::chrono::seconds(5);
 /// The pipeline pass waits for the compile workers this long at a time, then looks at their
 /// queue again: wait_for takes no unbounded time.
 constexpr u64 PipelineWaitNs = 1'000'000;
-/// Variants one pipeline selection of the pass adds at most: a stage can miss once the one
-/// before it has its variant, and the motion pass selects every stage again.
-constexpr u32 MaxEntryVariants = 4;
 /// Size of the SRT walker code generator (flatten_extended_userdata_pass.cpp).
 constexpr u64 WalkerCodeSize = 32ull << 20;
 
@@ -145,19 +141,6 @@ constexpr std::array<const char*, size_t(Reject::Count)> RejectNames = {
     "walk outside the recording", "fetch outside the recording", "exception",
     "too many permutations",
 };
-
-/// The pass's reason for a missing variant it did not add, a static text: the translation's
-/// reject.
-const char* VariantLeft(Reject why) {
-    static const auto texts = [] {
-        std::array<std::string, size_t(Reject::Count)> texts;
-        for (size_t i = 0; i < texts.size(); ++i) {
-            texts[i] = std::string{"variant left to the game: "} + RejectNames[i];
-        }
-        return texts;
-    }();
-    return texts[size_t(why)].c_str();
-}
 
 /// Synthetic base of a stage's code in the shadow layout: no guest pointer (48 bits) has it.
 constexpr u64 CodeBase(u32 sw_stage) {
@@ -423,7 +406,7 @@ struct PrecompileBoot {
     PipelineCache::Result Program(const Shader::ShaderParams& params, HwStage hw_stage,
                                   SwStage sw_stage, Shader::Backend::Bindings& binding,
                                   const Shader::RuntimeInfo& runtime_info);
-    PipelineStep Pipeline(const RecordedKey& key, u64 until_ns, PipelineTrace* trace);
+    PipelineStep Pipeline(const RecordedKey& key, PipelineTrace* trace);
 
     /// The rebuild's (Run): the entries it translated, by index, and how long it took.
     std::vector<u32> built;
@@ -432,14 +415,9 @@ struct PrecompileBoot {
     /// The game files the list's code was read from first (ReadListCode), 0 for none: the
     /// loading screen's first phase.
     u32 files = 0;
-    VariantCounts variants; ///< the variants the pipeline pass's selections added
-    /// The pipeline pass's: per program hash, the specs of variants AddVariant could not add,
-    /// which are not translated again.
-    std::unordered_map<u64, std::vector<Shader::StageSpecialization>> failed_variants;
 
 private:
     void SetEntry(const RecordedKey& key);
-    const char* AddVariant(const PrepWorker& worker, bool& present);
     std::optional<Reject> Select(const RecordedKey& key, Shadow& shadow);
     bool MapShadow(const RecordedKey& key, Shadow& shadow);
     std::unique_ptr<AmdGpu::Regs> Registers(const RecordedKey& key, const Shadow& shadow) const;
@@ -451,13 +429,6 @@ private:
                                     SwStage sw_stage, const Shader::Backend::Bindings& binding,
                                     const Shader::RuntimeInfo& runtime_info,
                                     const Shader::StageSpecialization* lookup);
-    std::optional<std::vector<u32>> TranslateChecked(Shader::Info& info,
-                                                     Shader::StageSpecialization& spec,
-                                                     const Shader::ShaderParams& params,
-                                                     const Shader::Backend::Bindings& binding,
-                                                     const Shader::RuntimeInfo& runtime_info,
-                                                     const Shader::StageSpecialization* lookup,
-                                                     std::optional<size_t> perm);
     void Stop(Reject why, std::string detail);
     void Watch();
     [[nodiscard]] bool Failed() const;
@@ -646,20 +617,11 @@ std::optional<Reject> PrecompileBoot::Select(const RecordedKey& key, Shadow& sha
 
 /// The pipeline pass's, for an entry built and indexed: its pipeline, selected from a new
 /// shadow copy lookup-only as a draw-preparation worker does, except that a program not in use
-/// is read from the store first (PipelineSelection::from_store). A missing program, a program
-/// in use whose translation is pending, or a read outside the recorded words drops it. A
-/// missing variant (permutation) of a program in use or saved is added (AddVariant), unless the
-/// game is translating one of that program, and the pipeline selected again; one not added, or
-/// one the program has an equal spec of already, drops it. One the pass failed to add before,
-/// or one the game's own translation failed, is not translated again (failed_variants, the
-/// program's failed_permutations). The pipeline is handed to the compile workers inside the
-/// same recovery point, before the copy goes: the build's snapshot reads it. A variant after
-/// the first one of a call is added only before `until_ns` (CompilePolicy::Now), so one call
-/// does not run several translations; past it the call returns Full and the entry is selected
-/// again later, the variants added staying. One translation may still run past `until_ns`.
-/// `trace`, when set, gets why it was dropped.
-PipelineStep PrecompileBoot::Pipeline(const RecordedKey& key, u64 until_ns,
-                                      PipelineTrace* trace) {
+/// is read from the store first (PipelineSelection::from_store). A missing program or
+/// permutation, or a read outside the recorded words, drops it: a draw then builds the pipeline.
+/// The pipeline is handed to the compile workers inside the same recovery point, before the copy
+/// goes: the build's snapshot reads it. `trace`, when set, gets why it was dropped.
+PipelineStep PrecompileBoot::Pipeline(const RecordedKey& key, PipelineTrace* trace) {
     if (cache.compiler->Depth() >= PassQueueDepth) {
         return PipelineStep::Full;
     }
@@ -673,112 +635,35 @@ PipelineStep PrecompileBoot::Pipeline(const RecordedKey& key, u64 until_ns,
     const auto regs = Registers(key, shadow);
     PrepWorker worker{};
     PipelineSelection selection{};
-    const auto select = [&] {
-        worker = PrepWorker{};
-        selection = PipelineSelection{};
-        selection.regs = regs.get();
-        selection.worker = &worker;
-        selection.from_store = true;
-        selection.draw_indirect_params = {u16(key.vertex_sgpr_offset), key.instance_sgpr_offset};
-        return cache.RefreshGraphicsKey(selection);
-    };
+    selection.regs = regs.get();
+    selection.worker = &worker;
+    selection.from_store = true;
+    selection.draw_indirect_params = {u16(key.vertex_sgpr_offset), key.instance_sgpr_offset};
     auto step = PipelineStep::Dropped;
-    constexpr const char* faulted_out = "a read faulted out of the selection";
-    const char* why = faulted_out; // what a jump out of Guarded leaves
+    const char* why = "a read faulted out of the selection"; // what a jump out of Guarded leaves
     std::optional<u32> why_stage;
-    // AddVariant's checks stop the entry as an entry build's do: put back afterwards what the
-    // last entry build left, also when a fault jumps out.
-    const auto found_stopped = stopped;
-    const auto found_detail = stop_detail;
     // Out here: a fault jumps out of Guarded past the destructors inside it.
     const auto fetch = FetchOverrideOf(key);
     const Shader::Gcn::ScopedFetchShaderOverride fetch_scope{fetch ? &*fetch : nullptr};
     Watch();
     Guarded([&] {
         try {
-            for (u32 added = 0;; ++added) {
-                why = faulted_out;
-                why_stage.reset();
-                const bool selected = select();
-                if (selected && !worker.failed) {
-                    if (FaultState().faults != 0) {
-                        why = "read outside the recorded words";
-                        break;
-                    }
-                    step = cache.StartPassPipeline(selection, worker, &why);
-                    break;
-                }
-                why = worker.failed && worker.failure ? worker.failure : "selection failed";
-                why_stage = worker.failed && worker.failure ? std::optional{worker.failed_stage}
-                                                            : std::nullopt;
-                if (!worker.missing_spec) {
-                    break;
-                }
-                if (added == MaxEntryVariants) {
-                    static const std::string most_added = fmt::format(
-                        "variant left to the game: {} added already", MaxEntryVariants);
-                    why = most_added.c_str();
-                    break;
-                }
-                // In program_cache: the lookup just found it there.
-                const auto& spec = *worker.missing_spec;
-                const u64 hash = spec.info->pgm_hash;
-                const auto& program = *cache.program_cache.at(hash);
-                const auto found = program.pending ? PassVariant::Pending : PassVariant::Missing;
-                if (!AddsVariant(found)) {
-                    why = "variant left to the game: the game's translation pending";
-                    break;
-                }
-                // Not translated again: one the pass failed to add before, or one the game's
-                // own translation failed (GetProgram's test).
-                const auto failed_here = failed_variants.find(hash);
-                if ((failed_here != failed_variants.end() &&
-                     std::ranges::find(failed_here->second, spec) != failed_here->second.end()) ||
-                    std::ranges::find(program.failed_permutations, spec) !=
-                        program.failed_permutations.end()) {
-                    why = "variant left to the game: failed before in this load";
-                    break;
-                }
-                if (added > 0 && CompilePolicy::Now() >= until_ns) {
-                    step = PipelineStep::Full;
-                    break;
-                }
-                if (entry != &key) {
-                    SetEntry(key);
-                }
-                // What a fault jumping out of AddVariant leaves.
-                why = VariantLeft(Reject::Faulted);
-                // Taken back once added; a fault jumping out of AddVariant leaves it too. The
-                // copy points at the program's Info, as the cache's failed_permutations do: the
-                // lookup's is the worker's, which the next selection resets.
-                auto& failed = failed_variants[hash];
-                failed.push_back(spec);
-                failed.back().info = &program.info;
-                bool present = false;
-                if (const char* left = AddVariant(worker, present)) {
-                    why = left;
-                    break;
-                }
-                if (present) {
-                    // The program has an equal spec, yet the selection missed it: selecting
-                    // again would miss it again. The spec stays recorded, so the next entry
-                    // that misses it does not translate it once more to find the same.
-                    why = "variant left to the game: an equal spec already there";
-                    break;
-                }
-                failed.pop_back();
-                ++variants.added;
+            const bool selected = cache.RefreshGraphicsKey(selection);
+            if (worker.failed) {
+                why = worker.failure;
+                why_stage = worker.failed_stage;
+            } else if (!selected) {
+                why = "selection failed";
+            } else if (FaultState().faults != 0) {
+                why = "read outside the recorded words";
+            } else {
+                step = cache.StartPassPipeline(selection, worker, &why);
             }
         } catch (...) {
-            step = PipelineStep::Dropped;
             why = "exception";
-            why_stage.reset();
         }
     });
     FaultState().Stop();
-    entry = nullptr;
-    stopped = found_stopped;
-    stop_detail = found_detail;
     arena.Unmap(shadow.address, *shadow.layout);
     if (trace && step == PipelineStep::Dropped) {
         trace->dropped = why;
@@ -890,9 +775,10 @@ PipelineCache::Result PrecompileBoot::Program(const Shader::ShaderParams& params
                            HashCombine(params.hash, u64(*perm)));
 }
 
-/// Translates a new permutation as the shader compiler does (QueueShader), checks it and
-/// writes it; its index, or none when the entry stops. `lookup` is the spec a later
-/// permutation was looked up with, null for the program's first translation.
+/// Translates a new permutation as the shader compiler does (QueueShader), checks its walk and
+/// fetch shader against the recording and writes it; its index, or none when the entry stops.
+/// `lookup` is the spec a later permutation was looked up with, null for the program's first
+/// translation.
 std::optional<size_t> PrecompileBoot::Translate(TranslatedProgram& program,
                                                 const Shader::ShaderParams& params,
                                                 HwStage hw_stage, SwStage sw_stage,
@@ -904,40 +790,14 @@ std::optional<size_t> PrecompileBoot::Translate(TranslatedProgram& program,
         Stop(Reject::TooManyPermutations, fmt::format("program {:016x}", params.hash));
         return std::nullopt;
     }
-    Shader::Info info{hw_stage, sw_stage, params};
-    Shader::StageSpecialization spec;
-    auto spv = TranslateChecked(info, spec, params, binding, runtime_info, lookup, perm);
-    if (!spv) {
-        return std::nullopt;
-    }
-    if (!lookup) {
-        program.info = std::move(info);
-    }
-    spec.info = &program.info;
-    RegisterShaderBinary(std::move(*spv), params.hash, perm);
-    RegisterShaderMeta(program.info, spec.fetch_shader_data, spec,
-                       HashCombine(params.hash, u64(perm)), perm);
-    program.specs.push_back(std::move(spec));
-    ++permutations;
-    return perm;
-}
-
-/// The checked translation of Translate and AddVariant: `params` translated into `info` (made
-/// from them) as the shader compiler does, its walk and fetch shader checked against the
-/// recording and its spec, `spec` (pointing at `info`), against the spec the race looks it up
-/// with: `lookup`, or for a program's first translation that of a fresh runtime info. The
-/// SPIR-V, or none when the entry stops. `perm` names the permutation in the reject's detail.
-std::optional<std::vector<u32>> PrecompileBoot::TranslateChecked(
-    Shader::Info& info, Shader::StageSpecialization& spec, const Shader::ShaderParams& params,
-    const Shader::Backend::Bindings& binding, const Shader::RuntimeInfo& runtime_info,
-    const Shader::StageSpecialization* lookup, std::optional<size_t> perm) {
     const auto& profile = cache.profile;
+    Shader::Info info{hw_stage, sw_stage, params};
     auto runtime = runtime_info;
     const auto ir = Shader::TranslateProgram(params.code, pools, info, runtime, profile);
     if (Failed() || !CheckWalk(info, params.hash)) {
         return std::nullopt;
     }
-    spec = Shader::StageSpecialization{info, runtime, profile, binding};
+    Shader::StageSpecialization spec{info, runtime, profile, binding};
     if (!CheckFetch(info, spec, params.hash)) {
         return std::nullopt;
     }
@@ -952,52 +812,19 @@ std::optional<std::vector<u32>> PrecompileBoot::TranslateChecked(
         lookup ? *lookup : Shader::StageSpecialization{info, runtime_info, profile, binding};
     if (!(spec == expected)) {
         Stop(Reject::SpecChanged,
-             perm ? fmt::format("program {:016x} permutation {}", params.hash, *perm)
-                  : fmt::format("program {:016x} variant", params.hash));
+             fmt::format("program {:016x} permutation {}", params.hash, perm));
         return std::nullopt;
     }
-    return spv;
-}
-
-/// The pipeline pass's, inside Pipeline's recovery point while its shadow copy is mapped: the
-/// variant `worker`'s selection missed in a program in use or saved, translated from what that
-/// lookup read (the copy's code and its user data, led into the copy as Registers leads them),
-/// checked as an entry's translation is, then inserted into the program and saved at the index
-/// the game would give it (InsertPassVariant). Null when added or already there (`present`);
-/// else why it was left (VariantLeft), when a check failed or the program did not take it; the
-/// entry does not stop. Nothing of the rebuild's own is touched: programs, permutations.
-const char* PrecompileBoot::AddVariant(const PrepWorker& worker, bool& present) {
-    const auto& lookup = *worker.missing_spec;
-    const auto& looked_up = *lookup.info; // the worker's copy of the program's Info
-    const auto* base = reinterpret_cast<const u32*>(looked_up.pgm_base);
-    const Shader::ShaderParams params{
-        .user_data = std::span<const u32, Shader::ShaderParams::NumShaderUserData>{
-            looked_up.user_data.data(), Shader::ShaderParams::NumShaderUserData},
-        .code = {base, AmdGpu::SearchBinaryInfo(base).length / sizeof(u32)},
-        .hash = looked_up.pgm_hash,
-    };
-    stopped.reset();
-    stop_detail.clear();
-    Shader::Info info{worker.missing_hw, SwStage(worker.failed_stage), params};
-    Shader::StageSpecialization spec;
-    std::optional<std::vector<u32>> spv;
-    try {
-        spv = TranslateChecked(info, spec, params, worker.missing_binding,
-                               worker.missing_runtime, &lookup, std::nullopt);
-    } catch (const std::exception& exception) {
-        Stop(Reject::Exception, exception.what());
-    } catch (...) {
-        Stop(Reject::Exception, "unknown");
+    if (!lookup) {
+        program.info = std::move(info);
     }
-    if (!spv) {
-        return VariantLeft(stopped.value_or(Reject::Faulted));
-    }
-    bool inserted = false;
-    if (!cache.InsertPassVariant(params.hash, std::move(*spv), std::move(spec), inserted)) {
-        return "variant left to the game: the program did not take it";
-    }
-    present = !inserted;
-    return nullptr;
+    spec.info = &program.info;
+    RegisterShaderBinary(std::move(spv), params.hash, perm);
+    RegisterShaderMeta(program.info, spec.fetch_shader_data, spec,
+                       HashCombine(params.hash, u64(perm)), perm);
+    program.specs.push_back(std::move(spec));
+    ++permutations;
+    return perm;
 }
 
 /// Runs the program's walker on the stage's recorded user data and words alone, served by the
@@ -1215,9 +1042,8 @@ bool PipelineCache::RunPrecompileList(const std::function<void(u32, u32)>& progr
 }
 
 /// Each entry the rebuild built, its pipeline selected from the store
-/// (PrecompileBoot::Pipeline, the variant step included) and handed to the compile workers;
-/// while their queue is full (Full) this waits for them, publishes and tries the entry again.
-/// No time limit: the whole pass runs before the game does.
+/// (PrecompileBoot::Pipeline) and handed to the compile workers; while their queue is full
+/// (Full) this waits for them, publishes and tries the entry again.
 void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>& on_screen) {
     // Released when this returns, also with the pass off.
     const PrecompileBootPtr run = std::move(precompile_boot);
@@ -1232,7 +1058,6 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     auto& boot = run->boot;
     const u32 entries = u32(boot.built.size());
     const u64 published_before = pass_builds_published, failed_before = pass_builds_failed;
-    constexpr u64 no_limit = std::numeric_limits<u64>::max();
     u32 had = 0, dropped = 0;
     const auto started = std::chrono::steady_clock::now();
     auto last_progress = started;
@@ -1278,12 +1103,12 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         // Why the first MaxDetails were dropped.
         PipelineTrace found;
         PipelineTrace* const trace = dropped < MaxDetails ? &found : nullptr;
-        auto step = boot.Pipeline(key, no_limit, trace);
+        auto step = boot.Pipeline(key, trace);
         while (step == PipelineStep::Full) {
             entries_done(done);
             wait_and_publish();
             found = {};
-            step = boot.Pipeline(key, no_limit, trace);
+            step = boot.Pipeline(key, trace);
         }
         had += step == PipelineStep::Have;
         if (step == PipelineStep::Dropped && ++dropped <= MaxDetails) {
@@ -1314,12 +1139,12 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     const auto total_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - boot.started).count();
     std::printf("Precompile boot: pipelines: %u entries, %llu built, %u built already, %u "
-                "dropped, %llu failed, %u variants added, on %u workers in %lld ms (translation "
-                "%llu ms), %lld ms since the rebuild began\n",
+                "dropped, %llu failed, on %u workers in %lld ms (translation %llu ms), %lld ms "
+                "since the rebuild began\n",
                 entries,
                 static_cast<unsigned long long>(pass_builds_published - published_before), had,
                 dropped, static_cast<unsigned long long>(pass_builds_failed - failed_before),
-                boot.variants.added, workers, static_cast<long long>(ms),
+                workers, static_cast<long long>(ms),
                 static_cast<unsigned long long>(boot.run_ms), static_cast<long long>(total_ms));
 }
 

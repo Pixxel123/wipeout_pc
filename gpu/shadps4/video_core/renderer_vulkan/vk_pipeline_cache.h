@@ -142,14 +142,6 @@ struct PrepWorker {
     /// failed at, so the pipeline pass's log can say which program or permutation it was.
     const char* failure = nullptr;
     u32 failed_stage = 0;
-    /// gow3 (GOW3_PRECOMPILE_BOOT): for a pipeline pass selection (`from_store`) whose program
-    /// lacks the stage's permutation, the spec it looked up (its Info is the one in `infos`) and
-    /// the stage's bindings at its start, runtime info and hardware stage, so the pass can
-    /// translate it (PrecompileBoot::AddVariant).
-    std::optional<Shader::StageSpecialization> missing_spec;
-    Shader::Backend::Bindings missing_binding{};
-    Shader::RuntimeInfo missing_runtime{};
-    Shader::HwStage missing_hw{};
 };
 
 struct PreparedDraw;
@@ -266,16 +258,6 @@ private:
     Result BootProgram(PipelineSelection& sel, Shader::HwStage hw_stage, Shader::SwStage sw_stage,
                        const Shader::ShaderParams& params, Shader::Backend::Bindings& binding,
                        const Shader::RuntimeInfo& runtime_info);
-    /// gow3 (GOW3_PRECOMPILE_BOOT): a variant the pipeline pass translated for a program in use,
-    /// inserted at the index the game would give it (NewPermutationIndex) and saved there.
-    /// False, writing nothing, when the program is gone, has a translation pending, would take
-    /// an index of Precompile::MaxPermutations or more, has a shader patch at that index (with
-    /// patching on) or its module cannot be created; an equal spec already there inserts
-    /// nothing, returns true and sets `inserted_out` false. GPU command thread, or at start the
-    /// thread of StartOnDemand or PrecompileBootBeforeWarmUp (the rebuild's pipeline pass,
-    /// before the game runs).
-    bool InsertPassVariant(u64 hash, std::vector<u32>&& spv, Shader::StageSpecialization&& spec,
-                           bool& inserted_out);
     /// gow3: hands the pipeline `sel` selected to the compile workers, as a draw's background
     /// build; null when their queue is full. `live`: the Infos the published pipeline binds,
     /// `pass`: a build the pipeline pass handed over (AsyncGraphicsCompilation::pass).
@@ -303,7 +285,7 @@ private:
                     std::string_view ext);
     std::optional<std::vector<u32>> GetShaderPatch(u64 hash, Shader::HwStage stage, size_t perm_idx,
                                                    std::string_view ext);
-    /// gow3 (GOW3_PRECOMPILE_BOOT): a module from SPIR-V; null when the driver refuses it.
+    /// gow3: a module from SPIR-V; null when the driver refuses it.
     vk::ShaderModule TryCreateShaderModule(std::span<const u32> spv);
     vk::ShaderModule CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
                                    const std::span<const u32>& code, size_t perm_idx,
