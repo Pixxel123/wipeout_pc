@@ -122,7 +122,8 @@ Read Run(std::initializer_list<fs::path> dirs, const fs::path& index,
 
 bool Has(const GameCode& code, u64 program, const std::vector<u8>& want) {
     const auto found = code.by_program.find(program);
-    return found != code.by_program.end() && found->second == want;
+    return found != code.by_program.end() && found->second.size() * 4 == want.size() &&
+           std::memcmp(found->second.data(), want.data(), want.size()) == 0;
 }
 
 bool Missing(const GameCode& code, const std::string& text) {
@@ -281,7 +282,7 @@ void TestCutArchives() {
         for (size_t size = 0; size < archive->size(); ++size) {
             WriteFile(base / name, {archive->begin(), archive->begin() + size});
             for (const auto& [program, code] : Run({base}, index).code.by_program) {
-                assert(code.size() >= 56);
+                assert(code.size() * 4 >= 56);
             }
         }
         for (size_t at = 0; at < archive->size(); ++at) {
@@ -289,7 +290,7 @@ void TestCutArchives() {
             changed[at] ^= 0xFF;
             WriteFile(base / name, changed);
             for (const auto& [program, code] : Run({base}, index).code.by_program) {
-                assert(code.size() >= 56);
+                assert(code.size() * 4 >= 56);
             }
         }
         WriteFile(base / name, *archive);

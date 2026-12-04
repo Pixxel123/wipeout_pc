@@ -1187,9 +1187,7 @@ void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress)
     } else if (db.IsOpened() && db.ConcurrentReads()) {
         // gow3 (GOW3_PRECOMPILE_BOOT): a list that is not ready renews the store as without one.
         // The cache preload starts in there, before a rebuild.
-        // The driver's key is the one the pipeline binaries are checked against (Decode).
-        BeginDiskShaders(compatible, true, true, BinaryKey(instance.GetPipelineBinaryGlobalKey()),
-                         progress);
+        BeginDiskShaders(compatible, true, progress);
     }
     db.FinishPreload();
     // gow3: without disk shaders the preload still serves the pipeline binaries; after
@@ -1199,10 +1197,8 @@ void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress)
                 disk_permutations.size());
 }
 
-void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
-                                       const std::vector<u8>& driver_key,
-                                       const std::vector<u8>& list, bool list_changed,
-                                       u32 unfinished_passes,
+void PipelineCache::RebuildDiskShaders(const char* why, const std::vector<u8>& driver_key,
+                                       const std::vector<u8>& list, u32 unfinished_passes,
                                        const std::function<void(u32, u32)>& progress) {
     auto& db = Storage::DataBase::Instance();
     // Sessions without the marker numbered permutations by first use and overwrote the files by
@@ -1233,12 +1229,7 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
     }
     std::printf("Pipeline startup: %zu saved shader files dropped for on-demand reads (%s), "
                 "pipeline keys kept\n",
-                dropped,
-                marker.empty()                       ? "no marker"
-                : marker == std::vector<u8>{0}       ? "disk shaders were off"
-                : marker != DiskShaderMarker()       ? "another translator"
-                : list_changed                       ? "the precompile list changed"
-                                                     : "the driver's pipeline binary key changed");
+                dropped, why);
     // gow3 (GOW3_PRECOMPILE_BOOT): the rebuild of the list the caller prepared
     // (PreparePrecompileList), then its pipeline pass.
     bool rebuilt = false;
@@ -1272,7 +1263,7 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
     // start that ends in the rebuild or the pass drops the files and builds again next time.
     // Also when there was no list or the rebuild could not run (its crash marker not written),
     // else every start would drop the store again. A later start with another key or another
-    // list builds again (DiskShaderStartOf).
+    // list builds again (BeginDiskShaders).
     if (!driver_key.empty()) {
         db.Save(Storage::BlobType::ShaderProfile, "driver_key", std::vector<u8>{driver_key});
     }
@@ -1302,14 +1293,16 @@ bool PipelineCache::PrecompileBootBeforeWarmUp(const std::function<void(u32, u32
     }
     // A list that is not ready (the game files gave too little of the code, the list cannot be
     // read) leaves the start as without a list: nothing dropped, the marker as it was,
-    // disk_shaders off, the warm-up. No driver key: no saved pipeline binaries to lose.
-    return BeginDiskShaders(compatible, false, false, {}, progress);
+    // disk_shaders off, the warm-up.
+    return BeginDiskShaders(compatible, false, progress);
 }
 
-bool PipelineCache::BeginDiskShaders(bool compatible, bool renew_store_without_build,
-                                     bool start_preload, const std::vector<u8>& driver_key,
+bool PipelineCache::BeginDiskShaders(bool compatible, bool on_demand,
                                      const std::function<void(u32, u32)>& progress) {
     auto& db = Storage::DataBase::Instance();
+    // The key the pipeline binaries are checked against (Decode). A warm-up start has none to lose.
+    const auto driver_key =
+        on_demand ? BinaryKey(instance.GetPipelineBinaryGlobalKey()) : PipelineBinaryCache::Key{};
     const auto list = PrecompileListIdentity();
     std::vector<u8> marker, recorded_key, recorded_list, pass_attempts;
     if (compatible) {
@@ -1328,22 +1321,19 @@ bool PipelineCache::BeginDiskShaders(bool compatible, bool renew_store_without_b
         }
     }
     const bool marker_equal = marker == DiskShaderMarker();
-    const bool key_recorded = !recorded_key.empty();
-    const bool key_equal = recorded_key == driver_key;
+    // No recorded key (a store from before the key) is no change.
+    const bool key_changed = !recorded_key.empty() && recorded_key != driver_key;
     // Without a list there is no identity to compare: the start goes on as before the identity.
     const bool list_equal = list.empty() || recorded_list == list;
-    // The list is read first, on both paths, whenever a ready one would be rebuilt.
-    const bool list_ready =
-        DiskShaderStartOf(marker_equal, key_recorded, key_equal, list_equal, true) ==
-            DiskShaderStart::Rebuild &&
-        PreparePrecompileList(progress);
-    const auto start =
-        DiskShaderStartOf(marker_equal, key_recorded, key_equal, list_equal, list_ready);
-    if (start == DiskShaderStart::RenewWithoutBuild && !renew_store_without_build) {
+    // An out-of-date store is rebuilt when the list is ready. When it is not, only another marker
+    // drops the store, and only on demand: a warm-up start then changes nothing.
+    const bool outdated = !marker_equal || key_changed || !list_equal;
+    const bool list_ready = outdated && PreparePrecompileList(progress);
+    if (!marker_equal && !list_ready && !on_demand) {
         return false;
     }
-    const bool rebuild = start != DiskShaderStart::IndexOnly;
-    if (start_preload) {
+    const bool rebuild = !marker_equal || list_ready;
+    if (on_demand) {
         // gow3: before the rebuild, so the files the first-start build writes or reads are listed
         // for the next start (CachePreload::LoadOrder). After a drop the list starts empty: it
         // would only open files queued for deletion, and on Windows an open file can make that
@@ -1352,16 +1342,20 @@ bool PipelineCache::BeginDiskShaders(bool compatible, bool renew_store_without_b
         CachePreload::Start(PipelineBinaryDirectory().parent_path(), !rebuild);
     }
     if (rebuild) {
+        const char* const why =
+            marker.empty()                 ? "no marker"
+            : marker == std::vector<u8>{0} ? "disk shaders were off"
+            : !marker_equal                ? "another translator"
+            : !list_equal                  ? "the precompile list changed"
+                                           : "the driver's pipeline binary key changed";
         // The key is recorded only for a list rebuilt.
-        RebuildDiskShaders(marker,
-                           start == DiskShaderStart::Rebuild ? driver_key : std::vector<u8>{},
-                           list, marker_equal && !list_equal,
+        RebuildDiskShaders(why, list_ready ? driver_key : std::vector<u8>{}, list,
                            pass_attempts.empty() ? 0u : u32{pass_attempts[0]}, progress);
     } else {
         IndexDiskShaders();
         // gow3: a store with no recorded key (made before the key, renewed without a ready list
         // or by the warm-up path) records the driver's now, so a later driver update is seen.
-        if (!driver_key.empty() && !key_recorded) {
+        if (!driver_key.empty() && recorded_key.empty()) {
             db.Save(Storage::BlobType::ShaderProfile, "driver_key", std::vector<u8>{driver_key});
         }
         // gow3: another list, or none recorded, comes here only when it is not ready (the game

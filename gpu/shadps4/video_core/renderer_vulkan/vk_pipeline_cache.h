@@ -347,26 +347,21 @@ private:
     /// The shared part of StartOnDemand and PrecompileBootBeforeWarmUp, with the store open,
     /// concurrent reads and disk shaders wanted: index the store, or read the list and rebuild. The
     /// list and its code are read before anything is dropped. `compatible`: CheckCacheProfile's
-    /// result; the store's records are read only when true. `renew_store_without_build`: a list
-    /// that is not ready still drops the store and saves the marker (StartOnDemand); false leaves
-    /// the store and disk_shaders as they were. `start_preload`: starts the cache preload before
-    /// any rebuild (StartOnDemand). `driver_key`: the driver's pipeline-binary key (StartOnDemand),
-    /// empty for no check; a store marked by this build whose recorded key differs is rebuilt when
-    /// the list is ready (DiskShaderStartOf), as is a store that does not record the identity of
-    /// this start's list (PrecompileListIdentity). True when the saved shader files were dropped.
-    bool BeginDiskShaders(bool compatible, bool renew_store_without_build, bool start_preload,
-                          const std::vector<u8>& driver_key,
+    /// result; the store's records are read only when true. `on_demand`: StartOnDemand. It starts
+    /// the cache preload before any rebuild, checks the driver's pipeline-binary key, and without a
+    /// ready list still drops a store with another marker; a warm-up start leaves that store and
+    /// disk_shaders as they were. True when the saved shader files were dropped.
+    bool BeginDiskShaders(bool compatible, bool on_demand,
                           const std::function<void(u32 done, u32 total)>& progress);
-    /// Drops the saved shader files `marker` does not vouch for, runs the start-up rebuild and
-    /// builds the rebuild's pipelines with disk_shaders on; then records `driver_key`
+    /// Drops the saved shader files (`why`, for the log), runs the start-up rebuild and builds the
+    /// rebuild's pipelines with disk_shaders on; then records `driver_key`
     /// (ShaderProfile/driver_key) unless empty and `list` (ShaderProfile/precompile_list, the
     /// list's identity, empty without a list), removes the pass count, and saves this build's
-    /// marker (DiskShaderMarker). `list_changed`: the log names the list as the reason.
-    /// `unfinished_passes`: ShaderProfile/pass_attempts (0 when absent); at 2 or more the pass is
-    /// skipped (SkipsPipelinePass), otherwise the count is raised before it.
-    void RebuildDiskShaders(const std::vector<u8>& marker, const std::vector<u8>& driver_key,
-                            const std::vector<u8>& list, bool list_changed,
-                            u32 unfinished_passes,
+    /// marker (DiskShaderMarker). `unfinished_passes`: ShaderProfile/pass_attempts (0 when absent);
+    /// at 2 or more the pass is skipped (SkipsPipelinePass), otherwise the count is raised before
+    /// it.
+    void RebuildDiskShaders(const char* why, const std::vector<u8>& driver_key,
+                            const std::vector<u8>& list, u32 unfinished_passes,
                             const std::function<void(u32 done, u32 total)>& progress);
     bool LoadDiskProgram(u64 hash);
     /// Index for a new permutation: a slot the store left empty, else the next one.

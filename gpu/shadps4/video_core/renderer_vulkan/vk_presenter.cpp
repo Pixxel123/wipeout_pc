@@ -337,15 +337,13 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
             return;
         }
         last_shown = now;
-        Gow3Overlay::SetLoading(true, done, total);
+        Gow3Overlay::SetLoading(true, done, total, Gow3Overlay::LoadingKind::PrepareShaders);
         PresentLoadingFrame();
     };
     if (UseOnDemandPipelines(binary_cache, instance.GetPipelineBinaryGlobalKey().keySize != 0,
                             capture_only, background_warmup)) {
-        Gow3Overlay::SetLoadingKind(Gow3Overlay::LoadingKind::PrepareShaders);
         rasterizer->GetPipelineCache().StartOnDemand(prepare_shaders);
         Gow3Overlay::SetLoading(false, 0, 0);
-        Gow3Overlay::SetLoadingKind(Gow3Overlay::LoadingKind::ShaderCache);
         return;
     }
 
@@ -357,11 +355,9 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     std::error_code list_error;
     const bool list_present = !list.empty() && std::filesystem::exists(list, list_error);
     if (RunsPrecompileBoot(boot_requested, list_present, capture_only)) {
-        Gow3Overlay::SetLoadingKind(Gow3Overlay::LoadingKind::PrepareShaders);
         const bool rebuilt =
             rasterizer->GetPipelineCache().PrecompileBootBeforeWarmUp(prepare_shaders);
         Gow3Overlay::SetLoading(false, 0, 0);
-        Gow3Overlay::SetLoadingKind(Gow3Overlay::LoadingKind::ShaderCache);
         if (rebuilt) {
             std::printf("Pipeline startup: no warm-up after the start-up rebuild\n");
             return;

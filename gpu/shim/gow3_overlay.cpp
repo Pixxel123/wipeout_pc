@@ -1398,14 +1398,11 @@ void SetBackgroundLoading(u32 done, u32 total) {
     background_total = total;
 }
 
-void SetLoading(bool active, u32 done, u32 total) {
+void SetLoading(bool active, u32 done, u32 total, LoadingKind kind) {
+    loading_kind = kind;
     loading_done = done;
     loading_total = total;
     loading = active;
-}
-
-void SetLoadingKind(LoadingKind kind) {
-    loading_kind = kind;
 }
 
 bool Visible() {

@@ -60,44 +60,35 @@ u64 LoadBig(const u8* at, u32 bytes) {
     return value;
 }
 
-/// The code of the program whose OrbShdr header is at `header` in `data` (32 bytes of it in
-/// range), cut as ReadProgramCode does, or empty: the nearest start token below whose second
-/// word puts the header there and whose code passes its crc32 (program_code).
-std::vector<u8> ProgramCode(std::span<const u8> data, u64 header) {
+/// The code of `program`, whose OrbShdr header is at `header` in `data` (32 bytes of it in range),
+/// or empty: from the nearest start token below whose second word puts the header there and whose
+/// code passes its crc32 (program_code).
+std::vector<u32> ProgramCode(std::span<const u8> data, u64 header, u64 program) {
+    const auto read = [&](u64 at, void* out, size_t size) {
+        if (at > data.size() || size > data.size() - at) {
+            return false;
+        }
+        std::memcpy(out, data.data() + at, size);
+        return true;
+    };
+    const std::string_view token{reinterpret_cast<const char*>(&CodeStartToken),
+                                 sizeof(CodeStartToken)};
     const u64 lowest = header > MaxCodeBytes ? header - MaxCodeBytes : 0;
-    u64 end = header;
-    while (true) {
-        // The highest token from `lowest` on that ends at or before `end` (rfind).
-        if (end < lowest + sizeof(CodeStartToken)) {
-            return {};
-        }
-        u64 start = end - sizeof(CodeStartToken);
-        while (Load<u32>(data, start) != CodeStartToken) {
-            if (start == lowest) {
-                return {};
-            }
-            --start;
-        }
-        end = start;
-        const u64 at = (u64(Load<u32>(data, start + 4)) + 1) * 2;
-        if (at * 4 != header - start || (at + CodeHeaderWords) * 4 > MaxCodeBytes) {
+    std::string_view below{reinterpret_cast<const char*>(data.data()) + lowest, header - lowest};
+    for (size_t at; (at = below.rfind(token)) != below.npos; below = below.substr(0, at)) {
+        const u64 start = lowest + at;
+        auto code = ReadProgramCode(start, read);
+        const u64 header_at = header - start;
+        if (CodeHeaderAt(code) * sizeof(u32) != header_at || CheckCode(program, code)) {
             continue;
         }
-        const u64 length = Load<u32>(data, header + CodeHeaderLengthAt) >> 8;
-        const u64 size = std::max(at + CodeHeaderWords, (length + 3) / 4) * 4;
-        if (size > MaxCodeBytes || start + size > data.size()) {
-            continue;
-        }
-        if (length == 0 || length > size) {
-            continue;
-        }
-        const auto code = data.subspan(start, size);
         // The crc32 covers the code from the start token through the header's first 16 bytes.
-        if (Crc32(code.first(at * 4 + 16)) != Load<u32>(code, at * 4 + CodeHeaderCrcAt)) {
-            continue;
+        const std::span bytes{reinterpret_cast<const u8*>(code.data()), code.size() * sizeof(u32)};
+        if (Crc32(bytes.first(header_at + 16)) == Load<u32>(bytes, header_at + CodeHeaderCrcAt)) {
+            return code;
         }
-        return {code.begin(), code.end()};
     }
+    return {};
 }
 
 /// Whether `found` holds every program `wanted` names; never with no filter (`wanted` empty).
@@ -118,7 +109,7 @@ void FindCode(std::span<const u8> data, const std::set<u64>& wanted, GameCode& f
         }
         const u64 program = Load<u64>(data, at + CodeHeaderHashAt);
         if ((wanted.empty() || wanted.contains(program)) && !found.by_program.contains(program)) {
-            if (auto code = ProgramCode(data, at); !code.empty()) {
+            if (auto code = ProgramCode(data, at, program); !code.empty()) {
                 found.by_program.emplace(program, std::move(code));
             }
         }
