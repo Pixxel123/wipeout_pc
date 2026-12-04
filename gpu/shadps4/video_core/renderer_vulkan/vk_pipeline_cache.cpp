@@ -634,26 +634,20 @@ void PipelineCache::PublishGraphics(bool wait) {
             build->job.Wait();
         }
         auto result = build->job.Poll();
-        if (!result) {
-            if (build->job.Failed() && !build->failure_logged) {
-                LOG_ERROR(Render_Vulkan, "gow3: pipeline {:#x} compilation failed: {}",
-                          std::hash<GraphicsPipelineKey>{}(it.key()), build->job.Error());
-                build->failure_logged = true;
-            }
-            if (build->job.Failed() && build->pass) {
-                // gow3 (GOW3_PRECOMPILE_BOOT): dropped, so a draw builds this pipeline itself.
-                ++pass_builds_failed;
-                it = pending_graphics.erase(it);
-                continue;
-            }
-            ++it;
+        const bool failed = build->job.Failed();
+        if (failed && !build->failure_logged) {
+            LOG_ERROR(Render_Vulkan, "gow3: pipeline {:#x} compilation failed: {}",
+                      std::hash<GraphicsPipelineKey>{}(it.key()), build->job.Error());
+            build->failure_logged = true;
+        }
+        if (build->pass && (failed || (result && !build->pipeline->Handle()))) {
+            // gow3 (GOW3_PRECOMPILE_BOOT): failed, or refused by the driver (logged when built):
+            // dropped, so a draw builds this pipeline itself.
+            it = pending_graphics.erase(it);
             continue;
         }
-        if (build->pass && !build->pipeline->Handle()) {
-            // gow3 (GOW3_PRECOMPILE_BOOT): the driver refused it (logged when built): dropped,
-            // so a draw builds this pipeline itself.
-            ++pass_builds_failed;
-            it = pending_graphics.erase(it);
+        if (!result) {
+            ++it;
             continue;
         }
         const auto key = it.key();
@@ -664,7 +658,6 @@ void PipelineCache::PublishGraphics(bool wait) {
         }
         graphics_pipelines.emplace(key, std::move(build->pipeline));
         ++num_new_pipelines;
-        pass_builds_published += build->pass;
         it = pending_graphics.erase(it);
     }
 }
@@ -868,9 +861,9 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     return it->second.get();
 }
 
-std::shared_ptr<AsyncGraphicsCompilation> PipelineCache::StartGraphicsBuild(
-    const PipelineSelection& sel, const std::array<const Shader::Info*, MaxShaderStages>& live,
-    bool pass) {
+bool PipelineCache::StartGraphicsBuild(const PipelineSelection& sel,
+                                       const std::array<const Shader::Info*, MaxShaderStages>& live,
+                                       bool pass) {
     auto build = std::make_shared<AsyncGraphicsCompilation>();
     build->selection = sel;
     build->selection.regs = nullptr;
@@ -901,44 +894,25 @@ std::shared_ptr<AsyncGraphicsCompilation> PipelineCache::StartGraphicsBuild(
             s.infos, s.runtime_infos, s.fetch_shader, s.modules, build->data, false);
         return build;
     });
-    if (!queued) {
-        return nullptr;
+    if (queued) {
+        pending_graphics.emplace(sel.graphics_key, build);
     }
-    pending_graphics.emplace(sel.graphics_key, build);
-    return build;
+    return queued;
 }
 
-Precompile::PipelineStep PipelineCache::StartPassPipeline(const PipelineSelection& selection,
-                                                          const PrepWorker& worker,
-                                                          const char** why) {
+Precompile::PipelineStep PipelineCache::StartPassPipeline(const PipelineSelection& selection) {
     using Precompile::PipelineStep;
     const auto& key = selection.graphics_key;
     if (graphics_pipelines.contains(key) || pending_graphics.contains(key)) {
         return PipelineStep::Have;
     }
-    if (EmulatorSettings.IsShaderCollect()) {
-        if (why) {
-            *why = "shader collection is on";
-        }
-        return PipelineStep::Dropped; // no background build either (GetGraphicsPipeline)
-    }
-    // The published pipeline binds each program's own Info, as a draw's does; the worker's
+    // The published pipeline binds each program's own Info, as a draw's does; the selection's
     // copies only feed the build's snapshot.
     std::array<const Shader::Info*, MaxShaderStages> live{};
     for (u32 i = 0; i < MaxShaderStages; ++i) {
-        if (!selection.infos[i]) {
-            continue;
+        if (selection.infos[i]) {
+            live[i] = &program_cache.at(selection.infos[i]->pgm_hash)->info;
         }
-        const auto found = std::ranges::find_if(worker.infos, [&](const auto& item) {
-            return &item.second == selection.infos[i];
-        });
-        if (found == worker.infos.end()) {
-            if (why) {
-                *why = "a stage's Info is not the selection's";
-            }
-            return PipelineStep::Dropped;
-        }
-        live[i] = &found->first->info;
     }
     SeedWorkerCaches();
     return StartGraphicsBuild(selection, live, true) ? PipelineStep::Queued : PipelineStep::Full;
@@ -1391,7 +1365,7 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
         // gow3: draw-preparation worker: look up only, with the worker's own Info copy.
         auto& worker = *sel.worker;
         if (sel.from_store && DiskShadersActive() && !program_cache.contains(params.hash)) {
-            // GPU command thread, the only writer (LoadDiskProgram takes the lock itself).
+            // Before any draw: nothing else writes (LoadDiskProgram takes the lock itself).
             LoadDiskProgram(params.hash);
         }
         std::shared_lock lk{programs_mutex};

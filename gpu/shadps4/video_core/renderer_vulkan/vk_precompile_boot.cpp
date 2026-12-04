@@ -181,7 +181,6 @@ struct TranslatedProgram {
 
 /// The shadow copy of one entry: its words and each stage's code, with a guard page after each.
 struct Shadow {
-    std::vector<GuestWord> words;
     std::optional<ShadowLayout> layout;
     u64 address = 0;
 };
@@ -355,10 +354,8 @@ ListCodeRead ReadListCode(ParsedList& list, const char* list_path,
         dirs, index,
         [&](u32 done, u32 total) {
             files = total;
-            if (progress) {
-                const auto [shown, all] = BootProgressOf(total, entries, done, 0, 0);
-                progress(shown, all);
-            }
+            const auto [shown, all] = BootProgressOf(total, entries, done, 0, 0);
+            progress(shown, all);
         },
         wanted);
     u32 read = 0;
@@ -406,7 +403,7 @@ struct PrecompileBoot {
     PipelineCache::Result Program(const Shader::ShaderParams& params, HwStage hw_stage,
                                   SwStage sw_stage, Shader::Backend::Bindings& binding,
                                   const Shader::RuntimeInfo& runtime_info);
-    PipelineStep Pipeline(const RecordedKey& key, PipelineTrace* trace);
+    PipelineStep Pipeline(const RecordedKey& key, PipelineTrace& trace);
 
     /// The rebuild's (Run): the entries it translated, by index, and how long it took.
     std::vector<u32> built;
@@ -475,10 +472,8 @@ bool PrecompileBoot::Run(const std::function<void(u32, u32)>& progress) {
     const u32 count = u32(list.keys.size()); // at most MaxListEntries (LoadListFile)
     std::printf("Precompile boot: translating %u entries into the shader store\n", count);
     const auto report = [&](u32 passed) {
-        if (progress) {
-            const auto [done, total] = BootProgressOf(files, count, files, passed, 0);
-            progress(done, total);
-        }
+        const auto [done, total] = BootProgressOf(files, count, files, passed, 0);
+        progress(done, total);
     };
     auto last_progress = started;
     for (u32 index = 0; index < count; ++index) {
@@ -547,8 +542,8 @@ std::optional<Reject> PrecompileBoot::Entry(u32 index, const RecordedKey& key) {
     if (shadow.layout) {
         arena.Unmap(shadow.address, *shadow.layout);
     }
-    // A fault can jump out of a program's first translation before Program drops it, and the
-    // Infos' user data pointed into this entry's registers.
+    // A program whose first translation failed has no specs, and the Infos' user data pointed
+    // into this entry's registers.
     std::erase_if(programs, [](const auto& item) { return item.second.specs.empty(); });
     for (auto& [hash, program] : programs) {
         program.info.user_data = {};
@@ -620,16 +615,14 @@ std::optional<Reject> PrecompileBoot::Select(const RecordedKey& key, Shadow& sha
 /// is read from the store first (PipelineSelection::from_store). A missing program or
 /// permutation, or a read outside the recorded words, drops it: a draw then builds the pipeline.
 /// The pipeline is handed to the compile workers inside the same recovery point, before the copy
-/// goes: the build's snapshot reads it. `trace`, when set, gets why it was dropped.
-PipelineStep PrecompileBoot::Pipeline(const RecordedKey& key, PipelineTrace* trace) {
+/// goes: the build's snapshot reads it. `trace` gets why it was dropped.
+PipelineStep PrecompileBoot::Pipeline(const RecordedKey& key, PipelineTrace& trace) {
     if (cache.compiler->Depth() >= PassQueueDepth) {
         return PipelineStep::Full;
     }
     Shadow shadow;
     if (!MapShadow(key, shadow)) {
-        if (trace) {
-            trace->dropped = "no room for the shadow copy";
-        }
+        trace.dropped = "no room for the shadow copy";
         return PipelineStep::Dropped;
     }
     const auto regs = Registers(key, shadow);
@@ -640,8 +633,7 @@ PipelineStep PrecompileBoot::Pipeline(const RecordedKey& key, PipelineTrace* tra
     selection.from_store = true;
     selection.draw_indirect_params = {u16(key.vertex_sgpr_offset), key.instance_sgpr_offset};
     auto step = PipelineStep::Dropped;
-    const char* why = "a read faulted out of the selection"; // what a jump out of Guarded leaves
-    std::optional<u32> why_stage;
+    trace.dropped = "a read faulted out of the selection"; // what a jump out of Guarded leaves
     // Out here: a fault jumps out of Guarded past the destructors inside it.
     const auto fetch = FetchOverrideOf(key);
     const Shader::Gcn::ScopedFetchShaderOverride fetch_scope{fetch ? &*fetch : nullptr};
@@ -650,53 +642,48 @@ PipelineStep PrecompileBoot::Pipeline(const RecordedKey& key, PipelineTrace* tra
         try {
             const bool selected = cache.RefreshGraphicsKey(selection);
             if (worker.failed) {
-                why = worker.failure;
-                why_stage = worker.failed_stage;
+                trace = {worker.failure, worker.failed_stage};
             } else if (!selected) {
-                why = "selection failed";
+                trace.dropped = "selection failed";
             } else if (FaultState().faults != 0) {
-                why = "read outside the recorded words";
+                trace.dropped = "read outside the recorded words";
             } else {
-                step = cache.StartPassPipeline(selection, worker, &why);
+                step = cache.StartPassPipeline(selection);
             }
         } catch (...) {
-            why = "exception";
+            trace.dropped = "exception";
         }
     });
     FaultState().Stop();
     arena.Unmap(shadow.address, *shadow.layout);
-    if (trace && step == PipelineStep::Dropped) {
-        trace->dropped = why;
-        trace->stage = why_stage;
-    }
     return step;
 }
 
 /// The entry's words and each stage's code, laid out with guard pages and filled in.
 bool PrecompileBoot::MapShadow(const RecordedKey& key, Shadow& shadow) {
-    shadow.words = key.words;
+    auto words = key.words;
     for (const auto& stage : key.stages) {
         // A code region is only marked out here (its first and last word) and copied in after
         // the fill. Padded to whole pages: the program address register holds bits 8 and up,
         // and a region ends right before its guard page.
         const size_t bytes = code.at(stage.hash).size() * sizeof(u32);
         const size_t padded = (bytes + PageSize - 1) / PageSize * PageSize;
-        shadow.words.push_back({CodeBase(stage.sw_stage), 0, 0});
-        shadow.words.push_back({CodeBase(stage.sw_stage), u32(padded - 4), 0});
+        words.push_back({CodeBase(stage.sw_stage), 0, 0});
+        words.push_back({CodeBase(stage.sw_stage), u32(padded - 4), 0});
     }
-    shadow.layout.emplace(shadow.words, PageSize);
+    shadow.layout.emplace(words, PageSize);
     const auto address = arena.Map(*shadow.layout);
     if (!address) {
         shadow.layout.reset();
         return false;
     }
     shadow.address = *address;
-    shadow.layout->Fill(reinterpret_cast<u8*>(*address), *address, shadow.words, key.pointers,
+    shadow.layout->Fill(reinterpret_cast<u8*>(*address), *address, words, key.pointers,
                         g_reserved.shadow);
     for (const auto& stage : key.stages) {
-        const auto& words = code.at(stage.hash);
+        const auto& program = code.at(stage.hash);
         const u64 at = *shadow.layout->Translate(CodeBase(stage.sw_stage), *address);
-        std::memcpy(reinterpret_cast<void*>(at), words.data(), words.size() * sizeof(u32));
+        std::memcpy(reinterpret_cast<void*>(at), program.data(), program.size() * sizeof(u32));
     }
     return true;
 }
@@ -743,10 +730,6 @@ PipelineCache::Result PrecompileBoot::Program(const Shader::ShaderParams& params
     std::optional<size_t> perm;
     if (is_new) {
         perm = Translate(program, params, hw_stage, sw_stage, binding, runtime_info, nullptr);
-        if (!perm) {
-            programs.erase(it);
-            return {};
-        }
     } else {
         // As GetProgram looks a permutation up: the first Info with this draw's user data.
         program.info.pgm_base = params.Base();
@@ -765,9 +748,9 @@ PipelineCache::Result PrecompileBoot::Program(const Shader::ShaderParams& params
                    ? std::optional{size_t(std::distance(program.specs.begin(), found))}
                    : Translate(program, params, hw_stage, sw_stage, binding, runtime_info,
                                &spec);
-        if (!perm) {
-            return {};
-        }
+    }
+    if (!perm) {
+        return {};
     }
     program.info.AddBindings(binding);
     return std::make_tuple(&program.info, vk::ShaderModule{},
@@ -961,16 +944,13 @@ void PrecompileBoot::Report() const {
                                    RejectNames[i]);
         }
     }
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - started)
-                        .count();
     std::printf("%s\n",
                 fmt::format("Precompile boot: {} entries, {} translated, {} programs, {} "
                             "permutations written, {} rejected{}, {} skipped (crash marker), "
                             "{} ms, peak memory {} MiB",
                             list.keys.size(), translated, programs.size(), permutations,
-                            rejected, reasons.empty() ? "" : " (" + reasons + ")", skipped, ms,
-                            PeakMemoryMiB())
+                            rejected, reasons.empty() ? "" : " (" + reasons + ")", skipped,
+                            run_ms, PeakMemoryMiB())
                     .c_str());
 }
 
@@ -1057,7 +1037,6 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     }
     auto& boot = run->boot;
     const u32 entries = u32(boot.built.size());
-    const u64 published_before = pass_builds_published, failed_before = pass_builds_failed;
     u32 had = 0, dropped = 0;
     const auto started = std::chrono::steady_clock::now();
     auto last_progress = started;
@@ -1074,11 +1053,8 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     const u32 count = u32(run->list.keys.size());
     u32 passed = 0;
     const auto report = [&] {
-        if (on_screen) {
-            const auto [shown, total] =
-                BootProgressOf(boot.files, count, boot.files, count, passed);
-            on_screen(shown, total);
-        }
+        const auto [shown, total] = BootProgressOf(boot.files, count, boot.files, count, passed);
+        on_screen(shown, total);
     };
     const auto entries_done = [&](u32 done) {
         passed = boot.built[done];
@@ -1100,14 +1076,11 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         entries_done(done);
         const u32 index = boot.built[done];
         const auto& key = run->list.keys[index];
-        // Why the first MaxDetails were dropped.
-        PipelineTrace found;
-        PipelineTrace* const trace = dropped < MaxDetails ? &found : nullptr;
+        PipelineTrace trace;
         auto step = boot.Pipeline(key, trace);
         while (step == PipelineStep::Full) {
             entries_done(done);
             wait_and_publish();
-            found = {};
             step = boot.Pipeline(key, trace);
         }
         had += step == PipelineStep::Have;
@@ -1115,8 +1088,8 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
             std::printf("Precompile boot: pipelines: entry %u (recorded key %016llx) dropped%s, "
                         "%s\n",
                         index, static_cast<unsigned long long>(key.key_hash),
-                        found.stage ? fmt::format(" at sw stage {}", *found.stage).c_str() : "",
-                        found.dropped ? found.dropped : "no reason given");
+                        trace.stage ? fmt::format(" at sw stage {}", *trace.stage).c_str() : "",
+                        trace.dropped);
         }
     }
     do {
@@ -1138,14 +1111,14 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count();
     const auto total_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - boot.started).count();
-    std::printf("Precompile boot: pipelines: %u entries, %llu built, %u built already, %u "
-                "dropped, %llu failed, on %u workers in %lld ms (translation %llu ms), %lld ms "
+    // No draw ran yet: every pipeline there is the pass's.
+    const u32 built = u32(graphics_pipelines.size());
+    std::printf("Precompile boot: pipelines: %u entries, %u built, %u built already, %u "
+                "dropped, %u failed, on %u workers in %lld ms (translation %llu ms), %lld ms "
                 "since the rebuild began\n",
-                entries,
-                static_cast<unsigned long long>(pass_builds_published - published_before), had,
-                dropped, static_cast<unsigned long long>(pass_builds_failed - failed_before),
-                workers, static_cast<long long>(ms),
-                static_cast<unsigned long long>(boot.run_ms), static_cast<long long>(total_ms));
+                entries, built, had, dropped, entries - had - dropped - built, workers,
+                static_cast<long long>(ms), static_cast<unsigned long long>(boot.run_ms),
+                static_cast<long long>(total_ms));
 }
 
 } // namespace Vulkan

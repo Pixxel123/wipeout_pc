@@ -1306,16 +1306,6 @@ bool PipelineCache::PrecompileBootBeforeWarmUp(const std::function<void(u32, u32
     return BeginDiskShaders(compatible, false, false, {}, progress);
 }
 
-// gow3: what both start paths do once the store is open with concurrent reads and disk shaders
-// are wanted (each caller checks that in its own order). The marker is read only from a store
-// CheckCacheProfile found compatible. A store with this build's marker is indexed. Otherwise the
-// list and its code are read before anything is dropped (PreparePrecompileList). When they are
-// not ready and renew_store_without_build is false, nothing is touched and it returns false.
-// Else the saved shader files are dropped for the rebuild (RebuildDiskShaders), also when it
-// cannot run. With this build's marker and a driver key, a recorded key that differs from it
-// rebuilds as well when the list is ready (DiskShaderStartOf), and so does a list whose identity
-// the store does not record. disk_shaders is set on every path but that one. True when the files
-// were dropped.
 bool PipelineCache::BeginDiskShaders(bool compatible, bool renew_store_without_build,
                                      bool start_preload, const std::vector<u8>& driver_key,
                                      const std::function<void(u32, u32)>& progress) {

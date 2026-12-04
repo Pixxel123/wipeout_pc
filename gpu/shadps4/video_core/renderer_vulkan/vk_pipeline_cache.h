@@ -116,7 +116,7 @@ struct PipelineSelection {
     bool compilation_pending = false;
     DrawIndirectParams draw_indirect_params{};
     struct PrepWorker* worker{}; ///< set: read-only selection for a draw-preparation worker
-    /// gow3 (GOW3_PRECOMPILE_BOOT): with `worker`, on the GPU command thread: the lookup first
+    /// gow3 (GOW3_PRECOMPILE_BOOT): with `worker`, the start-up pipeline pass: the lookup first
     /// reads a program missing from program_cache from the store (LoadDiskProgram). It still
     /// translates nothing: a missing program or permutation fails the selection.
     bool from_store = false;
@@ -259,24 +259,17 @@ private:
                        const Shader::ShaderParams& params, Shader::Backend::Bindings& binding,
                        const Shader::RuntimeInfo& runtime_info);
     /// gow3: hands the pipeline `sel` selected to the compile workers, as a draw's background
-    /// build; null when their queue is full. `live`: the Infos the published pipeline binds,
+    /// build; false when their queue is full. `live`: the Infos the published pipeline binds,
     /// `pass`: a build the pipeline pass handed over (AsyncGraphicsCompilation::pass).
-    std::shared_ptr<AsyncGraphicsCompilation> StartGraphicsBuild(
-        const PipelineSelection& sel, const std::array<const Shader::Info*, MaxShaderStages>& live,
-        bool pass);
-    /// gow3 (GOW3_PRECOMPILE_BOOT): the pipeline a pass selection (`worker`, `from_store`)
-    /// found, handed to the compile workers unless it is built or being built. GPU command
-    /// thread, or at start the thread of StartOnDemand or PrecompileBootBeforeWarmUp (the
-    /// rebuild's pipeline pass), while the selection's shadow copy is mapped: the build's
-    /// snapshot reads it.
-    /// `why`, when set, gets why it was dropped.
-    Precompile::PipelineStep StartPassPipeline(const PipelineSelection& selection,
-                                               const PrepWorker& worker,
-                                               const char** why = nullptr);
+    bool StartGraphicsBuild(const PipelineSelection& sel,
+                            const std::array<const Shader::Info*, MaxShaderStages>& live,
+                            bool pass);
+    /// gow3 (GOW3_PRECOMPILE_BOOT): the pipeline a pass selection (`from_store`) found, handed to
+    /// the compile workers unless it is built or being built. Called while the selection's shadow
+    /// copy is mapped: the build's snapshot reads it.
+    Precompile::PipelineStep StartPassPipeline(const PipelineSelection& selection);
     /// gow3 (GOW3_PRECOMPILE_BOOT): whether every build the pass handed over is done by
-    /// `until_ns` (CompilePolicy::Now), waiting for them until then. GPU command thread, or at
-    /// start the thread of StartOnDemand or PrecompileBootBeforeWarmUp (the rebuild's pipeline
-    /// pass).
+    /// `until_ns` (CompilePolicy::Now), waiting for them until then.
     bool WaitPassBuilds(u64 until_ns);
     /// gow3 (GOW3_PRECOMPILE_BOOT): builds the pass handed over that are not published yet.
     [[nodiscard]] size_t PassBuildsRunning() const;
@@ -352,15 +345,15 @@ private:
     [[nodiscard]] bool DiskShadersActive() const;
     void IndexDiskShaders();
     /// The shared part of StartOnDemand and PrecompileBootBeforeWarmUp, with the store open,
-    /// concurrent reads and disk shaders wanted: index the store, or read the list and rebuild.
-    /// `compatible`: CheckCacheProfile's result. `renew_store_without_build`: a list that is not
-    /// ready still drops the store and saves the marker (StartOnDemand); false leaves the store
-    /// and disk_shaders as they were. `start_preload`: starts the cache preload before any
-    /// rebuild (StartOnDemand). `driver_key`: the driver's pipeline-binary key (StartOnDemand),
-    /// empty for no check; a store marked by this build whose recorded key differs is rebuilt
-    /// when the list is ready (DiskShaderStartOf), as is a store that does not record the
-    /// identity of this start's list (PrecompileListIdentity). True when the saved shader files
-    /// were dropped.
+    /// concurrent reads and disk shaders wanted: index the store, or read the list and rebuild. The
+    /// list and its code are read before anything is dropped. `compatible`: CheckCacheProfile's
+    /// result; the store's records are read only when true. `renew_store_without_build`: a list
+    /// that is not ready still drops the store and saves the marker (StartOnDemand); false leaves
+    /// the store and disk_shaders as they were. `start_preload`: starts the cache preload before
+    /// any rebuild (StartOnDemand). `driver_key`: the driver's pipeline-binary key (StartOnDemand),
+    /// empty for no check; a store marked by this build whose recorded key differs is rebuilt when
+    /// the list is ready (DiskShaderStartOf), as is a store that does not record the identity of
+    /// this start's list (PrecompileListIdentity). True when the saved shader files were dropped.
     bool BeginDiskShaders(bool compatible, bool renew_store_without_build, bool start_preload,
                           const std::vector<u8>& driver_key,
                           const std::function<void(u32 done, u32 total)>& progress);
@@ -384,8 +377,6 @@ private:
 
     /// gow3: the start-up rebuild until its pipeline pass ends, null otherwise.
     PrecompileBootPtr precompile_boot;
-    /// gow3 (GOW3_PRECOMPILE_BOOT): the pass's builds published and failed (PublishGraphics).
-    u64 pass_builds_published = 0, pass_builds_failed = 0;
 
     // Only if Config::collectShadersForDebug()
     tsl::robin_map<vk::ShaderModule,
