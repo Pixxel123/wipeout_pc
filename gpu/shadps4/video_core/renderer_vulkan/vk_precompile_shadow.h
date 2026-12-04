@@ -32,6 +32,7 @@ struct GuestWord {
     u64 base;
     u32 offset; ///< bytes from base
     u32 value;
+    bool operator==(const GuestWord&) const = default;
 };
 
 /// A pointer a reader followed: the 8 bytes at base + offset hold `target`.
@@ -39,6 +40,7 @@ struct GuestPointer {
     u64 base;
     u32 offset;
     u64 target;
+    bool operator==(const GuestPointer&) const = default;
 };
 
 /// The words of one pipeline laid out in pages: one region per base pointer with the words at
@@ -51,7 +53,7 @@ public:
         size_t start; ///< position of `lo` in the layout
     };
 
-    ShadowLayout(std::span<const GuestWord> words, size_t page_size_) : page_size{page_size_} {
+    ShadowLayout(std::span<const GuestWord> words, size_t page_size) {
         for (const auto& word : words) {
             auto& region = regions.try_emplace(word.base, Region{word.offset, word.offset, 0})
                                .first->second;
@@ -110,7 +112,6 @@ private:
         return region.start + (offset - region.lo);
     }
 
-    size_t page_size;
     size_t size = 0;
     std::map<u64, Region> regions;
     std::vector<size_t> guards;

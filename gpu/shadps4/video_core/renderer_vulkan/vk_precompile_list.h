@@ -3,9 +3,9 @@
 
 // gow3 (GOW3_PRECOMPILE_RECORD / GOW3_PRECOMPILE_LIST): the file a launch records its new
 // pipelines' guest inputs into (vk_precompile_record.cpp) and a later launch's start-up rebuild
-// replays them from (vk_precompile_boot.cpp). Only the format and its checks here. An assert in
-// the selection ends the game, so every count, index and offset the replay relies on is checked
-// on load, and an entry that fails is dropped and counted.
+// replays them from (vk_precompile_boot.cpp): the format, its checks, and which list a start uses.
+// An assert in the selection ends the game, so every count, index and offset the replay relies on
+// is checked on load, and an entry that fails is dropped and counted.
 //
 // Layout (native byte order, x86-64 only):
 //   header: magic, version, Regs words, user-data words, stages
@@ -85,19 +85,12 @@ constexpr u32 CodeHeaderWords = 8;
 constexpr u32 CodeHeaderLengthAt = 8; ///< bytes into the header: a u32, the length in bits 8-31
 constexpr u32 CodeHeaderHashAt = 16;  ///< bytes into the header: the u64 shader hash
 
-[[nodiscard]] inline bool operator==(const GuestWord& a, const GuestWord& b) {
-    return a.base == b.base && a.offset == b.offset && a.value == b.value;
-}
-[[nodiscard]] inline bool operator==(const GuestPointer& a, const GuestPointer& b) {
-    return a.base == b.base && a.offset == b.offset && a.target == b.target;
-}
-
 struct RecordedStage {
     u32 sw_stage;
     u32 hw_stage;
     u64 hash;
     /// FNV-1a 64 of the serialized StageSpecialization of the permutation the recording draw
-    /// selected: what the rebuild writes to the store's meta for this stage.
+    /// selected. Only the recorder reads it (EntryDigest).
     u64 spec_digest;
     std::array<u32, ListUserDataWords> user_data;
     std::vector<std::pair<u32, u64>> roots; ///< user-data pointers followed: first sgpr, target
@@ -416,11 +409,7 @@ inline bool DecodeFetch(Reader& in, FetchDescription& fetch) {
     }
     fetch.attributes.resize(count);
     for (auto& a : fetch.attributes) {
-        for (u8* field : {&a.semantic, &a.dest_vgpr, &a.num_elements, &a.sgpr_base,
-                          &a.dword_offset, &a.instance_data, &a.inst_offset, &a.data_format,
-                          &a.num_format}) {
-            *field = in.Get<u8>();
-        }
+        a = in.Get<FetchAttribute>();
     }
     return in.Ok();
 }
@@ -576,11 +565,7 @@ inline const char* AddCode(Reader& in, std::map<u64, std::vector<u32>>& code) {
         Put(body, fetch.sgpr_base);
         Put(body, u8(fetch.attributes.size())); // at most ListMaxFetchAttributes (recorder)
         for (const auto& a : fetch.attributes) {
-            for (const u8 field : {a.semantic, a.dest_vgpr, a.num_elements, a.sgpr_base,
-                                   a.dword_offset, a.instance_data, a.inst_offset, a.data_format,
-                                   a.num_format}) {
-                Put(body, field);
-            }
+            Put(body, a);
         }
     }
     return ListDetail::Frame(body);
@@ -676,9 +661,8 @@ struct ParsedList {
     return list;
 }
 
-/// What the rebuild makes of an entry: per stage its program and spec. Entries alike in this
-/// translate to the same permutations, whatever their guest addresses and registers (which
-/// differ between launches).
+/// An entry's stages, each with its program and spec. Entries alike in this translate to the same
+/// permutations, whatever their guest addresses and registers (which differ between launches).
 [[nodiscard]] inline u64 StagesDigest(std::span<const RecordedStage> stages) {
     std::vector<u8> bytes;
     for (const auto& stage : stages) {
@@ -698,6 +682,11 @@ struct ParsedList {
     ListDetail::Put(bytes, StagesDigest(key.stages));
     ListDetail::Put(bytes, key.key_hash);
     return Fnv1a(bytes);
+}
+
+/// The most a list file can hold.
+[[nodiscard]] inline size_t MaxListFileBytes() {
+    return MaxListBytes + EncodeListHeader().size();
 }
 
 /// Whether an entry of `entry_bytes` still fits a list whose entries take `list_bytes`
@@ -723,7 +712,7 @@ struct ListAppend {
     if (file.empty()) {
         return plan;
     }
-    if (file.size() > MaxListBytes + EncodeListHeader().size()) {
+    if (file.size() > MaxListFileBytes()) {
         plan.why = "is larger than a list can be";
         return plan;
     }
@@ -776,11 +765,6 @@ inline constexpr const char* ShippedListPath = "precompile/shaders.list";
     return std::filesystem::is_regular_file(ShippedListPath, error) ? ShippedListPath : "";
 }
 
-/// The most a list file can hold.
-[[nodiscard]] inline size_t MaxListFileBytes() {
-    return MaxListBytes + EncodeListHeader().size();
-}
-
 /// Reads a whole file, but not much more than `limit` bytes: a larger file shows by its size.
 /// False when it cannot be read (errno says why).
 inline bool ReadFileBytes(const char* path, size_t limit, std::vector<u8>& bytes) {
@@ -805,8 +789,8 @@ inline bool ReadFileBytes(const char* path, size_t limit, std::vector<u8>& bytes
     return !failed;
 }
 
-/// Reads the list at `path`; none when it cannot be used (logged).
-inline std::optional<ParsedList> LoadListFile(const char* path, u32 max_keys) {
+/// Reads the list at `path`, at most MaxListEntries keys; none when it cannot be used (logged).
+inline std::optional<ParsedList> LoadListFile(const char* path) {
     std::vector<u8> bytes;
     if (!ReadFileBytes(path, MaxListFileBytes(), bytes)) {
         std::printf("Precompile list: cannot read %s (%s), off\n", path, std::strerror(errno));
@@ -817,7 +801,7 @@ inline std::optional<ParsedList> LoadListFile(const char* path, u32 max_keys) {
                     MaxListBytes >> 20);
         return std::nullopt;
     }
-    auto parsed = ParseList(bytes, max_keys);
+    auto parsed = ParseList(bytes, MaxListEntries);
     switch (parsed.status) {
     case ParsedList::Status::Ok:
         std::printf("Precompile list: %s: %zu entries, %u rejected\n", path, parsed.keys.size(),

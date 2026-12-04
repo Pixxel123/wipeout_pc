@@ -43,16 +43,9 @@ namespace Vulkan::Precompile {
     parse.data.vertex_offset_sgpr = fetch.vertex_offset_sgpr;
     parse.data.instance_offset_sgpr = fetch.instance_offset_sgpr;
     for (const auto& a : fetch.attributes) {
-        auto& attribute = parse.data.attributes.emplace_back();
-        attribute.semantic = a.semantic;
-        attribute.dest_vgpr = a.dest_vgpr;
-        attribute.num_elements = a.num_elements;
-        attribute.sgpr_base = a.sgpr_base;
-        attribute.dword_offset = a.dword_offset;
-        attribute.instance_data = a.instance_data;
-        attribute.inst_offset = a.inst_offset;
-        attribute.data_format = a.data_format;
-        attribute.num_format = a.num_format;
+        parse.data.attributes.push_back({a.semantic, a.dest_vgpr, a.num_elements, a.sgpr_base,
+                                         a.dword_offset, a.instance_data, a.inst_offset,
+                                         a.data_format, a.num_format});
     }
     return parse;
 }

@@ -23,6 +23,7 @@ Reserved g_reserved;
 
 namespace {
 
+constexpr size_t MaxShadowBytes = 4u << 20; ///< one entry's shadow copy
 int g_read_errno; ///< of the first failed ReadGuest
 constinit thread_local ThreadState t_state GOW3_TLS_INITIAL_EXEC{};
 
@@ -31,14 +32,38 @@ u64 Reserve(u64 size) {
     void* at = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return at == MAP_FAILED ? 0 : u64(at);
 }
+bool Protect(u64 address, size_t size, bool access) {
+    return mprotect(reinterpret_cast<void*>(address), size,
+                    access ? PROT_READ | PROT_WRITE : PROT_NONE) == 0;
+}
+void Discard(u64 address, size_t size) {
+    madvise(reinterpret_cast<void*>(address), size, MADV_DONTNEED);
+    Protect(address, size, false);
+}
 #elif defined(_WIN32)
 u64 Reserve(u64 size) {
     return u64(VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS)); // committed by Protect
+}
+bool Protect(u64 address, size_t size, bool access) {
+    void* at = reinterpret_cast<void*>(address);
+    if (access) {
+        return VirtualAlloc(at, size, MEM_COMMIT, PAGE_READWRITE) == at;
+    }
+    DWORD old;
+    return VirtualProtect(at, size, PAGE_NOACCESS, &old) != 0;
+}
+void Discard(u64 address, size_t size) {
+    // Back to reserved: any access faults again, and a later Protect commits zeroed pages.
+    VirtualFree(reinterpret_cast<void*>(address), size, MEM_DECOMMIT);
 }
 #else
 u64 Reserve(u64) {
     return 0;
 }
+bool Protect(u64, size_t, bool) {
+    return false;
+}
+void Discard(u64, size_t) {}
 #endif
 
 /// Access-violation handler (priority 0, before the SRT walker patch). Reads of a watched
@@ -120,15 +145,6 @@ bool SetUpFaultGuard() {
 }
 
 #ifdef __linux__
-bool Protect(u64 address, size_t size, bool access) {
-    return mprotect(reinterpret_cast<void*>(address), size,
-                    access ? PROT_READ | PROT_WRITE : PROT_NONE) == 0;
-}
-void Discard(u64 address, size_t size) {
-    madvise(reinterpret_cast<void*>(address), size, MADV_DONTNEED);
-    Protect(address, size, false);
-}
-
 bool ReadGuest(u64 address, void* out, size_t size) {
     const int saved = errno;
     iovec local{out, size}, remote{reinterpret_cast<void*>(address), size};
@@ -140,19 +156,6 @@ bool ReadGuest(u64 address, void* out, size_t size) {
     return read;
 }
 #elif defined(_WIN32)
-bool Protect(u64 address, size_t size, bool access) {
-    void* at = reinterpret_cast<void*>(address);
-    if (access) {
-        return VirtualAlloc(at, size, MEM_COMMIT, PAGE_READWRITE) == at;
-    }
-    DWORD old;
-    return VirtualProtect(at, size, PAGE_NOACCESS, &old) != 0;
-}
-void Discard(u64 address, size_t size) {
-    // Back to reserved: any access faults again, and a later Protect commits zeroed pages.
-    VirtualFree(reinterpret_cast<void*>(address), size, MEM_DECOMMIT);
-}
-
 bool ReadGuest(u64 address, void* out, size_t size) {
     SIZE_T done = 0;
     const bool read = ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address),
@@ -164,10 +167,6 @@ bool ReadGuest(u64 address, void* out, size_t size) {
     return read;
 }
 #else
-bool Protect(u64, size_t, bool) {
-    return false;
-}
-void Discard(u64, size_t) {}
 bool ReadGuest(u64, void*, size_t) {
     return false;
 }

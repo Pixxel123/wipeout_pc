@@ -1180,7 +1180,7 @@ bool PipelineCache::PreparePrecompileList(const std::function<void(u32, u32)>& p
     std::printf("Precompile boot: not supported on this platform\n");
     return false;
 #else
-    auto parsed = LoadListFile(path.c_str(), MaxListEntries);
+    auto parsed = LoadListFile(path.c_str());
     if (!parsed) {
         return false;
     }

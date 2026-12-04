@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// gow3 (GOW3_PRECOMPILE_*, vk_precompile_record.cpp): the reserved memory the precompile
-// diagnostics read recorded guest words through, and the fault handler that serves or counts
-// the reads that land outside them. Linux and Windows: elsewhere nothing can be reserved and
-// SetUpFaultGuard fails.
+// gow3 (GOW3_PRECOMPILE_*): the reserved memory the recorder (vk_precompile_record.cpp) and the
+// start-up rebuild (vk_precompile_boot.cpp) read recorded guest words through, and the fault
+// handler that serves or counts the reads that land outside them. Linux and Windows: elsewhere
+// nothing can be reserved and SetUpFaultGuard fails.
 
 #pragma once
 
@@ -22,7 +22,6 @@ constexpr size_t PageSize = 4096;
 constexpr u64 RecordSlotSize = 16ull << 20;
 constexpr u32 NumRecordSlots = 64;
 constexpr u64 ShadowArenaSize = 1ull << 30;
-constexpr size_t MaxShadowBytes = 4u << 20; ///< one capture
 /// Most guest words and table pointers one stage's walk may read (WalkRecorder's vectors).
 constexpr size_t MaxRecordedWords = 4096, MaxRecordedPointers = 256;
 
@@ -41,9 +40,6 @@ extern Reserved g_reserved; // set once, before the fault handler is registered
 
 /// Reserves the ranges and registers the fault handler, once; false when it cannot (logged).
 bool SetUpFaultGuard();
-
-bool Protect(u64 address, size_t size, bool access);
-void Discard(u64 address, size_t size);
 
 /// A guest read that fails instead of faulting, so the fault handler can use it.
 bool ReadGuest(u64 address, void* out, size_t size);
@@ -112,8 +108,8 @@ template <typename Body>
     return true;
 }
 
-/// Pages for the shadow copies, handed out once each: an address is never reused, so the
-/// fetch-shader parse cache (keyed by code address) cannot match an older copy.
+/// Pages for the shadow copies, handed out once each: a late read of an older copy faults
+/// instead of reading a newer one.
 class ShadowArena {
 public:
     std::optional<u64> Map(const ShadowLayout& layout);
