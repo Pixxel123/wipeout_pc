@@ -1175,6 +1175,16 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
     // state computes that key and gets this pipeline, built with the key's saved vertex input,
     // which is harmless with vertex input dynamic state (vk_graphics_pipeline.cpp). A key
     // whose slot is gone is skipped.
+    // A fresh store (no pipeline key, no marker file) lets the build write its shader files
+    // without the rename (Storage::DataBase::ScopedDirectShaderWrites). The files are listed, not
+    // the marker value used: it is loaded only from a store the profile check accepts. A folder
+    // that cannot be listed is not fresh.
+    bool keys_listed = false;
+    bool profile_listed = false;
+    const auto keys = db.ListBlobs(Storage::BlobType::PipelineKey, &keys_listed);
+    const auto profile_files = db.ListBlobs(Storage::BlobType::ShaderProfile, &profile_listed);
+    const bool fresh_store = keys_listed && profile_listed && keys.empty() &&
+                             !std::ranges::contains(profile_files, "disk_shaders");
     size_t dropped = 0;
     for (const auto type : {Storage::BlobType::ShaderMeta, Storage::BlobType::ShaderBinary}) {
         for (const auto& name : db.ListBlobs(type)) {
@@ -1192,7 +1202,11 @@ void PipelineCache::RebuildDiskShaders(const std::vector<u8>& marker,
                                                      : "the driver's pipeline binary key changed");
     // gow3 (GOW3_PRECOMPILE_BOOT): the rebuild of the list the caller prepared
     // (PreparePrecompileList), then its pipeline pass.
-    const bool rebuilt = RunPrecompileList(progress);
+    bool rebuilt = false;
+    {
+        const Storage::DataBase::ScopedDirectShaderWrites direct{fresh_store};
+        rebuilt = RunPrecompileList(progress);
+    }
     if (rebuilt) {
         // gow3: the count of pipeline passes in a row that did not end is raised before this
         // one and removed with the marker below, so a crash in the pass does not repeat at every
