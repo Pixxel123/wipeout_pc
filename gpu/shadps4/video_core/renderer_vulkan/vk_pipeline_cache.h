@@ -230,6 +230,10 @@ private:
     void PublishShaders(bool wait = false);
     void PublishGraphics(bool wait = false);
     void FinishCompilations();
+    /// gow3: the compile pool's size outside the start-up pipeline pass.
+    static unsigned NormalCompileWorkers();
+    /// gow3: replaces the idle compile pool with one of `count` workers.
+    void ResizeCompilePool(unsigned count);
     void SeedWorkerCaches();
     bool CheckCacheProfile();
     struct BackgroundWarmup;

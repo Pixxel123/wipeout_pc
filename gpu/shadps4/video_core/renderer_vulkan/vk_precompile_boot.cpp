@@ -71,6 +71,7 @@
 #include <windows.h>
 #include <psapi.h>
 #endif
+#include "gow3_threads.h"
 
 #include "common/hash.h"
 #include "common/path_util.h"
@@ -1266,6 +1267,10 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         WaitPassBuilds(CompilePolicy::Now() + PipelineWaitNs);
         PublishGraphics();
     };
+    // The start blocks on the loading screen here, so no draw needs the CPU: the pass builds on
+    // all but one thread. The pool is back at its normal size before the game draws.
+    const unsigned workers = std::max(NormalCompileWorkers(), Gow3Threads::Available() - 1);
+    ResizeCompilePool(workers);
     for (u32 done = 0; done < entries; ++done) {
         entries_done(done);
         const u32 index = boot.built[done];
@@ -1297,6 +1302,8 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         });
         wait_and_publish();
     } while (PassBuildsRunning() > 0);
+    // Every pass build was published or dropped: the pool is idle.
+    ResizeCompilePool(NormalCompileWorkers());
     passed = count;
     report();
     const auto now = std::chrono::steady_clock::now();
@@ -1304,12 +1311,12 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     const auto total_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - boot.started).count();
     std::printf("Precompile boot: pipelines: %u entries, %llu built, %u built already, %u "
-                "dropped, %llu failed, %u variants added, in %lld ms (translation %llu ms), "
-                "%lld ms since the rebuild began\n",
+                "dropped, %llu failed, %u variants added, on %u workers in %lld ms (translation "
+                "%llu ms), %lld ms since the rebuild began\n",
                 entries,
                 static_cast<unsigned long long>(pass_builds_published - published_before), had,
                 dropped, static_cast<unsigned long long>(pass_builds_failed - failed_before),
-                boot.variants.added, static_cast<long long>(ms),
+                boot.variants.added, workers, static_cast<long long>(ms),
                 static_cast<unsigned long long>(boot.run_ms), static_cast<long long>(total_ms));
 }
 
