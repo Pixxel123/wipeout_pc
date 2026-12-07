@@ -14,12 +14,12 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <tsl/robin_map.h>
 #include "common/types.h"
 
 namespace Vulkan::Precompile {
@@ -33,7 +33,7 @@ struct GameCode {
     /// Program hash -> its code, from the start token through its OrbShdr header (or through the
     /// length the header gives when that is longer): every wanted program (any without a filter)
     /// the files read hold whose code passes its crc32, the first found kept.
-    tsl::robin_map<u64, std::vector<u32>> by_program;
+    std::map<u64, std::vector<u32>> by_program;
     u32 files_read = 0; ///< eboot.bin files and archive entries read
     /// Each file of the index that was needed but not read, and why: a file in none of the
     /// folders or that cannot be read, an archive that is not one or is cut off, an entry not in

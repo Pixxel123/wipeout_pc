@@ -358,13 +358,9 @@ ListCodeRead ReadListCode(ParsedList& list, const char* list_path,
             progress(shown, all);
         },
         wanted);
-    u32 read = 0;
-    for (const u64 hash : wanted) {
-        if (const auto found = game.by_program.find(hash); found != game.by_program.end()) {
-            list.code.emplace(hash, std::move(found.value()));
-            ++read;
-        }
-    }
+    // Only wanted programs, none of which the list holds: every one moves.
+    const u32 read = u32(game.by_program.size());
+    list.code.merge(game.by_program);
     for (size_t i = 0; i < game.missing.size() && i < MaxDetails; ++i) {
         std::printf("Precompile boot: not read from the game files: %s\n", game.missing[i].c_str());
     }
@@ -966,9 +962,6 @@ void PrecompileBootDeleter::operator()(PrecompileBoot* boot) const {
 }
 
 bool PipelineCache::PreparePrecompileList(const std::function<void(u32, u32)>& progress) {
-    if (!BootRequested()) {
-        return false;
-    }
     const std::string path = BootListPath();
     if (path.empty()) {
         return false;

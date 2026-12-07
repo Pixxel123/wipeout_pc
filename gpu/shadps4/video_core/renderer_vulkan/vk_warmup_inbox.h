@@ -21,8 +21,9 @@ inline bool UseOnDemandPipelines(bool binary_cache, bool supported, bool capture
 
 /// gow3 (GOW3_PRECOMPILE_BOOT): whether the start-up rebuild from a precompile list runs before
 /// the warm-up when on-demand pipelines are off (pipeline binaries off or not supported).
-constexpr bool RunsPrecompileBoot(bool boot_requested, bool list_present, bool capture_only) {
-    return boot_requested && list_present && !capture_only;
+/// `list_present`: BootListPath names a file, so the switch is on.
+constexpr bool RunsPrecompileBoot(bool list_present, bool capture_only) {
+    return list_present && !capture_only;
 }
 
 /// gow3 (GOW3_PRECOMPILE_BOOT): whether the start-up rebuild runs once the list's code is read.

@@ -560,8 +560,10 @@ void TestBootSwitchAndList() {
     assert(Vulkan::Precompile::BootListPath() == "precompile/shaders.list");
     setenv("GOW3_PRECOMPILE_BOOT", "0", 1);
     assert(!Vulkan::Precompile::BootRequested());
+    assert(Vulkan::Precompile::BootListPath().empty()); // the switch off: no list
     setenv("GOW3_PRECOMPILE_BOOT", "1", 1);
     assert(Vulkan::Precompile::BootRequested());
+    assert(Vulkan::Precompile::BootListPath() == "precompile/shaders.list");
     unsetenv("GOW3_PRECOMPILE_BOOT");
     unsetenv("GOW3_PRECOMPILE_LIST");
     fs::current_path(old);

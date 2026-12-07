@@ -350,11 +350,10 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     // gow3 (GOW3_PRECOMPILE_BOOT): without pipeline binaries the rebuild runs before
     // the warm-up. A start that rebuilt skips the warm-up: the saved shaders were dropped for
     // the rebuild, the list's pipelines are built, and the blocking WarmUp expects none built.
-    const bool boot_requested = Precompile::BootRequested();
-    const std::string list = boot_requested ? Precompile::BootListPath() : std::string{};
+    const std::string list = Precompile::BootListPath();
     std::error_code list_error;
     const bool list_present = !list.empty() && std::filesystem::exists(list, list_error);
-    if (RunsPrecompileBoot(boot_requested, list_present, capture_only)) {
+    if (RunsPrecompileBoot(list_present, capture_only)) {
         const bool rebuilt =
             rasterizer->GetPipelineCache().PrecompileBootBeforeWarmUp(prepare_shaders);
         Gow3Overlay::SetLoading(false, 0, 0);

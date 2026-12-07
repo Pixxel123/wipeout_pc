@@ -93,7 +93,7 @@ std::vector<u8> DiskShaderMarker() {
 /// file's bytes. A release that ships another list builds it once, also without a translator
 /// change. Empty without a list (the start-up rebuild off, no list, a file that cannot be read).
 std::vector<u8> PrecompileListIdentity() {
-    const std::string path = Precompile::BootRequested() ? Precompile::BootListPath() : "";
+    const std::string path = Precompile::BootListPath();
     std::vector<u8> bytes;
     if (path.empty() || !Precompile::ReadFileBytes(path.c_str(), Precompile::MaxListFileBytes(),
                                                    bytes)) {

@@ -756,8 +756,11 @@ inline constexpr const char* ShippedListPath = "precompile/shaders.list";
 }
 
 /// The start-up rebuild's list: GOW3_PRECOMPILE_LIST when set, else the shipped list when it is
-/// there; empty for none.
+/// there; empty for none, and when the switch is off (BootRequested).
 [[nodiscard]] inline std::string BootListPath() {
+    if (!BootRequested()) {
+        return "";
+    }
     if (const char* path = std::getenv("GOW3_PRECOMPILE_LIST"); path && path[0]) {
         return path;
     }

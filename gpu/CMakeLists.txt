@@ -513,7 +513,7 @@ add_executable(precompile-files-test EXCLUDE_FROM_ALL ../tests/test_precompile_f
     shadps4/video_core/renderer_vulkan/vk_precompile_files.cpp)
 target_compile_options(precompile-files-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(precompile-files-test PRIVATE shadps4)
-target_link_libraries(precompile-files-test PRIVATE miniz::miniz tsl::robin_map)
+target_link_libraries(precompile-files-test PRIVATE miniz::miniz)
 add_executable(cache-preload-test EXCLUDE_FROM_ALL ../tests/test_cache_preload.cpp)
 target_compile_options(cache-preload-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(cache-preload-test PRIVATE shadps4)

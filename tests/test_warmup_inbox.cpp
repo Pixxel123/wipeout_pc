@@ -22,10 +22,9 @@ int main() {
     assert(!UseOnDemandPipelines(true, false, false, true));
     assert(!UseOnDemandPipelines(true, true, true, true));
     // The start-up rebuild runs only when asked for, with a list, outside capture-only runs.
-    static_assert(RunsPrecompileBoot(true, true, false));
-    static_assert(!RunsPrecompileBoot(false, true, false));
-    static_assert(!RunsPrecompileBoot(true, false, false));
-    static_assert(!RunsPrecompileBoot(true, true, true));
+    static_assert(RunsPrecompileBoot(true, false));
+    static_assert(!RunsPrecompileBoot(false, false));
+    static_assert(!RunsPrecompileBoot(true, true));
     // The start-up rebuild runs unless the list needed code from the game files and fewer than
     // 9 in 10 of those programs were read (no game folder, an archive not read): then the start
     // goes on as without a list.
