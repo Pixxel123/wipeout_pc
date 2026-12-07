@@ -23,14 +23,21 @@ int main() {
     assert(!ValidEntry("c:/ab.bin"));
     assert(!ValidEntry("pipeline-binaries\\ab.bin"));
     assert(!ValidEntry("AB.bin"));
+    // Only the kinds the preload serves: no pipeline key, no file outside pipeline-binaries/.
+    assert(!ValidEntry("g_0x0123456789abcdef.key") && !ValidEntry("c_0x01.key"));
+    assert(!ValidEntry("ab.bin") && !ValidEntry("recent.txt"));
 
     // Newest (last) first, each entry once, Windows line ends and junk skipped.
     using Entries = std::vector<std::string>;
     assert(Recent("").empty());
-    assert((Recent("aa\nbb\ncc\n") == Entries{"cc", "bb", "aa"}));
-    assert((Recent("aa\nbb\ncc") == Entries{"cc", "bb", "aa"}));
-    assert((Recent("aa\nbb\naa\ncc\nbb\n") == Entries{"bb", "cc", "aa"}));
-    assert((Recent("aa\r\n\nzz!\nbb\r\n") == Entries{"bb", "aa"}));
+    assert((Recent("a.spv\nb.spv\nc.meta\n") == Entries{"c.meta", "b.spv", "a.spv"}));
+    assert((Recent("a.spv\nb.spv\nc.meta") == Entries{"c.meta", "b.spv", "a.spv"}));
+    assert((Recent("a.spv\nb.spv\na.spv\nc.meta\nb.spv\n") ==
+            Entries{"b.spv", "c.meta", "a.spv"}));
+    assert((Recent("a.spv\r\n\nzz!\nb.spv\r\n") == Entries{"b.spv", "a.spv"}));
+    // A list of an older build that names pipeline keys keeps its shader files and binaries.
+    assert((Recent("g_0x01.key\npipeline-binaries/p1.bin\n0x01_0.spv\nc_0x02.key\n0x01.meta\n") ==
+            Entries{"0x01.meta", "0x01_0.spv", "pipeline-binaries/p1.bin"}));
 
     // Bytes are kept only for entries not yet used or saved, and a save drops them.
     using Bytes = std::vector<u8>;

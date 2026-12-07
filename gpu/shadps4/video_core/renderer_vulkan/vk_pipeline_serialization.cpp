@@ -1170,19 +1170,18 @@ void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress)
     const bool compatible = CheckCacheProfile();
     auto& db = Storage::DataBase::Instance();
     const bool disk_on = DiskShadersWanted();
-    if (db.IsOpened() && db.ConcurrentReads() && !disk_on) {
-        // This session numbers permutations by first use again: the store is rebuilt at the
-        // next start with disk shaders on.
-        ForgetDiskShaders();
-    } else if (db.IsOpened() && db.ConcurrentReads()) {
+    if (db.IsOpened() && db.ConcurrentReads() && disk_on) {
         // gow3 (GOW3_PRECOMPILE_BOOT): a list that is not ready renews the store as without one.
         // The cache preload starts in there, before a rebuild.
         BeginDiskShaders(compatible, true, progress);
+    } else {
+        // This session numbers permutations by first use again (nothing for a closed store): the
+        // store is rebuilt at the next start with disk shaders on.
+        ForgetDiskShaders();
+        // gow3: without disk shaders the preload still serves the pipeline binaries.
+        CachePreload::Start(PipelineBinaryDirectory().parent_path(), true);
     }
     db.FinishPreload();
-    // gow3: without disk shaders the preload still serves the pipeline binaries; after
-    // BeginDiskShaders this does nothing.
-    CachePreload::Start(PipelineBinaryDirectory().parent_path(), true);
     std::printf("Pipeline startup: on demand, no bulk warm-up (%zu saved programs)\n",
                 disk_permutations.size());
 }

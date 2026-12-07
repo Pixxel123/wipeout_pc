@@ -24,17 +24,27 @@ namespace Vulkan::CachePreload {
 /// read from the disk as before.
 constexpr size_t MaxFiles = 8192;
 constexpr size_t MaxBytes = size_t{64} << 20;
-/// A list grown past this (no start ever got to trim it) is dropped and begins again.
+/// The most of the list a start reads. Each start trims the list before it appends to it, so it
+/// grows past this only when the rewrite fails at each start. Then it is dropped and begins again.
 constexpr size_t MaxListBytes = size_t{16} << 20;
 constexpr std::string_view ListName = "recent.txt";
 
+/// gow3: a saved shader file (.spv, .meta), which the GPU thread reads as a race loads
+/// (LoadDiskProgram).
+inline bool ShaderFile(std::string_view entry) {
+    return entry.ends_with(".spv") || entry.ends_with(".meta");
+}
+
 /// An entry of recent.txt: a relative path such as "pipeline-binaries/0a1b.bin" or
 /// "0x0123456789abcdef_2.spv". Anything that could leave the cache is not turned into a path.
+/// Only the two kinds the preload serves are entries: a saved shader file or a pipeline binary.
+/// A list of an older build that names pipeline keys loses them at its next trim.
 inline bool ValidEntry(std::string_view entry) {
     return !entry.empty() && entry.size() <= 128 && entry.front() != '/' &&
            entry.find("..") == std::string_view::npos &&
            entry.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-./") ==
-               std::string_view::npos;
+               std::string_view::npos &&
+           (ShaderFile(entry) || entry.starts_with("pipeline-binaries/"));
 }
 
 /// The distinct valid entries of recent.txt, newest first.
@@ -57,11 +67,10 @@ inline std::vector<std::string> Recent(std::string_view list) {
     return entries;
 }
 
-/// gow3: the kind of a list entry, in the order the preload reads them: 0 for a saved shader file
-/// (.spv, .meta), which the GPU thread reads as a race loads (LoadDiskProgram); 1 for the rest, the
-/// pipeline binaries, restored on a compile worker.
+/// gow3: the kind of a valid entry, in the order the preload reads them: 0 for a saved shader
+/// file, 1 for a pipeline binary, restored on a compile worker.
 inline int Rank(std::string_view entry) {
-    return entry.ends_with(".spv") || entry.ends_with(".meta") ? 0 : 1;
+    return ShaderFile(entry) ? 0 : 1;
 }
 
 /// The entries of `recent` (newest first, as Recent gives them) the preload keeps, at most `limit`,
