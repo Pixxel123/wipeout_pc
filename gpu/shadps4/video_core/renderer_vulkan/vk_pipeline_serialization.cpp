@@ -381,13 +381,8 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         return result.result == vk::Result::eSuccess || !cache ? std::move(result)
                                                               : create(nullptr, used_info, false);
     };
-    const auto compiled = [&] {
-        if (!t_pass_build) {
-            g_compile_policy.Compiled(CompilePolicy::Now());
-        }
-    };
     if (!enabled) {
-        compiled(); // gow3: no cache, every build compiles
+        g_compile_policy.Compiled(CompilePolicy::Now()); // gow3: no cache, every build compiles
         return create_any(info);
     }
     SCOPE_EXIT {
@@ -413,7 +408,7 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         !ValidKey(global) || !ValidKey(BinaryKey(pipeline_key))) {
         ++binary_errors;
         ++binary_misses;
-        compiled();
+        g_compile_policy.Compiled(CompilePolicy::Now());
         return create_any(info);
     }
     const auto pipeline_id = BinaryKey(pipeline_key);
@@ -500,7 +495,7 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         destroy();
     }
     ++binary_misses;
-    compiled(); // gow3: a real compile
+    g_compile_policy.Compiled(CompilePolicy::Now()); // gow3: a real compile
     flags.flags = vk::PipelineCreateFlags2{static_cast<VkPipelineCreateFlags>(info.flags)} |
                   vk::PipelineCreateFlagBits2::eCaptureDataKHR;
     auto result = create(nullptr, captured_info, false);
@@ -1468,8 +1463,12 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
         // Not CompileSPV, which asserts: a saved blob the driver refuses is translated again.
         std::vector<u32> code(spv.size() / sizeof(u32));
         std::memcpy(code.data(), spv.data(), spv.size());
-        const auto module = TryCreateShaderModule(code);
-        if (!module) {
+        const vk::ShaderModuleCreateInfo module_info{
+            .codeSize = code.size() * sizeof(u32),
+            .pCode = code.data(),
+        };
+        const auto [module_result, module] = instance.GetDevice().createShaderModule(module_info);
+        if (module_result != vk::Result::eSuccess || !module) {
             reject();
             continue;
         }
@@ -1775,17 +1774,6 @@ bool PipelineCache::MergeWarmStage(WarmStage& stage) {
     }
     stage.info = &program.info;
     return true;
-}
-
-// gow3 (GOW3_PRECOMPILE_BOOT): a module from SPIR-V without CompileSPV's assert; null when the
-// driver refuses it.
-vk::ShaderModule PipelineCache::TryCreateShaderModule(std::span<const u32> spv) {
-    const vk::ShaderModuleCreateInfo module_info{
-        .codeSize = spv.size() * sizeof(u32),
-        .pCode = spv.data(),
-    };
-    const auto [module_result, module] = instance.GetDevice().createShaderModule(module_info);
-    return module_result == vk::Result::eSuccess ? module : vk::ShaderModule{};
 }
 
 void PipelineCache::PumpWarmUp() {

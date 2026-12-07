@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// gow3 (GOW3_PRECOMPILE_BOOT): the decisions and counts of the start-up rebuild's pipeline
-// pass (vk_precompile_boot.cpp), which selects the pipeline of each entry the rebuild built and
-// hands it to the compile workers.
+// gow3 (GOW3_PRECOMPILE_BOOT): the shared types and counts of the start-up rebuild
+// (vk_precompile_boot.cpp): its pipeline pass's queue depth and steps, the loading screen's count
+// and the permutation limit.
 
 #pragma once
 

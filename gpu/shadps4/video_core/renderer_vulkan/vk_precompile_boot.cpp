@@ -390,8 +390,11 @@ ListCodeRead ReadListCode(ParsedList& list, const char* list_path,
 } // namespace
 
 struct PrecompileBoot {
-    PrecompileBoot(PipelineCache& cache_, const ParsedList& list_, std::string marker_path)
-        : cache{cache_}, list{list_}, code{list_.code}, marker{std::move(marker_path)} {}
+    PrecompileBoot(PipelineCache& cache_, ParsedList&& list_, std::string marker_path)
+        : list{std::move(list_)}, cache{cache_}, marker{std::move(marker_path)} {}
+
+    /// The list it translates, kept for the pipeline pass.
+    const ParsedList list;
 
     /// `progress(done, total)`: each entry and the end (BootProgressOf, the rebuild's half).
     bool Run(const std::function<void(u32 done, u32 total)>& progress);
@@ -431,8 +434,6 @@ private:
     void Report() const;
 
     PipelineCache& cache;
-    const ParsedList& list;
-    const std::map<u64, std::vector<u32>>& code;
     std::unordered_map<u64, TranslatedProgram> programs; ///< node-based: specs point at their Info
     Shader::Pools pools; ///< the rebuild's own: a fault jumps out of a translation
     ShadowArena arena;
@@ -561,8 +562,8 @@ std::optional<Reject> PrecompileBoot::Entry(u32 index, const RecordedKey& key) {
 /// Replays the entry's selection from its shadow copy; why it was not translated, or none.
 std::optional<Reject> PrecompileBoot::Select(const RecordedKey& key, Shadow& shadow) {
     for (const auto& stage : key.stages) {
-        const auto found = code.find(stage.hash);
-        if (found == code.end() || !HeaderFoundFirst(found->second, stage.hash)) {
+        const auto found = list.code.find(stage.hash);
+        if (found == list.code.end() || !HeaderFoundFirst(found->second, stage.hash)) {
             stop_detail = fmt::format("no code for program {:016x}", stage.hash);
             return Reject::NoCode;
         }
@@ -664,7 +665,7 @@ bool PrecompileBoot::MapShadow(const RecordedKey& key, Shadow& shadow) {
         // A code region is only marked out here (its first and last word) and copied in after
         // the fill. Padded to whole pages: the program address register holds bits 8 and up,
         // and a region ends right before its guard page.
-        const size_t bytes = code.at(stage.hash).size() * sizeof(u32);
+        const size_t bytes = list.code.at(stage.hash).size() * sizeof(u32);
         const size_t padded = (bytes + PageSize - 1) / PageSize * PageSize;
         words.push_back({CodeBase(stage.sw_stage), 0, 0});
         words.push_back({CodeBase(stage.sw_stage), u32(padded - 4), 0});
@@ -679,7 +680,7 @@ bool PrecompileBoot::MapShadow(const RecordedKey& key, Shadow& shadow) {
     shadow.layout->Fill(reinterpret_cast<u8*>(*address), *address, words, key.pointers,
                         g_reserved.shadow);
     for (const auto& stage : key.stages) {
-        const auto& program = code.at(stage.hash);
+        const auto& program = list.code.at(stage.hash);
         const u64 at = *shadow.layout->Translate(CodeBase(stage.sw_stage), *address);
         std::memcpy(reinterpret_cast<void*>(at), program.data(), program.size() * sizeof(u32));
     }
@@ -907,7 +908,7 @@ bool PrecompileBoot::CheckFetch(const Shader::Info& info, const Shader::StageSpe
     return recorded;
 }
 
-/// Stops the entry: the selection goes on to its end without translating anything more.
+/// Stops the entry: the caller gives no program for the stage, so the selection ends there.
 void PrecompileBoot::Stop(Reject why, std::string detail) {
     if (!stopped) {
         stopped = why;
@@ -960,17 +961,8 @@ PipelineCache::Result PipelineCache::BootProgram(PipelineSelection& sel, HwStage
     return sel.boot->Program(params, hw_stage, sw_stage, binding, runtime_info);
 }
 
-/// The rebuild with the list it refers to, which is declared first.
-struct PrecompileBootRun {
-    PrecompileBootRun(PipelineCache& cache, ParsedList&& list_, std::string marker_path)
-        : list{std::move(list_)}, boot{cache, list, std::move(marker_path)} {}
-
-    ParsedList list;
-    PrecompileBoot boot;
-};
-
-void PrecompileBootDeleter::operator()(PrecompileBootRun* run) const {
-    delete run;
+void PrecompileBootDeleter::operator()(PrecompileBoot* boot) const {
+    delete boot;
 }
 
 bool PipelineCache::PreparePrecompileList(const std::function<void(u32, u32)>& progress) {
@@ -1002,13 +994,13 @@ bool PipelineCache::PreparePrecompileList(const std::function<void(u32, u32)>& p
                                       "shaders.list.boot")
                                 : path + ".boot";
     // Kept for the pipeline pass (BuildPrecompilePipelines), which releases it.
-    precompile_boot.reset(new PrecompileBootRun{*this, std::move(*parsed), crash_marker});
-    precompile_boot->boot.files = code.files;
+    precompile_boot.reset(new PrecompileBoot{*this, std::move(*parsed), crash_marker});
+    precompile_boot->files = code.files;
     return true;
 }
 
 bool PipelineCache::RunPrecompileList(const std::function<void(u32, u32)>& progress) {
-    if (precompile_boot && !precompile_boot->boot.Run(progress)) {
+    if (precompile_boot && !precompile_boot->Run(progress)) {
         precompile_boot.reset();
     }
     return precompile_boot != nullptr;
@@ -1028,7 +1020,7 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
         std::printf("Precompile boot: pipelines off (GOW3_PRECOMPILE_BOOT_PIPELINES=0)\n");
         return;
     }
-    auto& boot = run->boot;
+    auto& boot = *run;
     const u32 entries = u32(boot.built.size());
     u32 had = 0, dropped = 0;
     const auto started = std::chrono::steady_clock::now();
@@ -1043,7 +1035,7 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     // The loading screen's second half counts the list's entries as the rebuild's does: up to
     // the built entry handed over, so the entries the rebuild did not build count as passed and
     // the bar ends full.
-    const u32 count = u32(run->list.keys.size());
+    const u32 count = u32(boot.list.keys.size());
     u32 passed = 0;
     const auto report = [&] {
         const auto [shown, total] = BootProgressOf(boot.files, count, boot.files, count, passed);
@@ -1068,7 +1060,7 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     for (u32 done = 0; done < entries; ++done) {
         entries_done(done);
         const u32 index = boot.built[done];
-        const auto& key = run->list.keys[index];
+        const auto& key = boot.list.keys[index];
         PipelineTrace trace;
         auto step = boot.Pipeline(key, trace);
         while (step == PipelineStep::Full) {
@@ -1098,6 +1090,9 @@ void PipelineCache::BuildPrecompilePipelines(const std::function<void(u32, u32)>
     pending_graphics.rehash(0);
     // Every pass build was published or dropped: the pool is idle.
     ResizeCompilePool(NormalCompileWorkers());
+    // The pass's compiles are no sign that a draw's pipelines compile now (CompilePolicy). Its
+    // workers are joined, so none of them can set the policy after this.
+    g_compile_policy.background_until_ns.store(0, std::memory_order_relaxed);
     passed = count;
     report();
     const auto now = std::chrono::steady_clock::now();

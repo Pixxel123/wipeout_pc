@@ -79,8 +79,8 @@ struct AsyncGraphicsCompilation {
     GraphicsPipeline::SerializationSupport data;
     std::unique_ptr<GraphicsPipeline> pipeline;
     bool failure_logged = false;
-    /// gow3 (GOW3_PRECOMPILE_BOOT): handed over by the pipeline pass, not by a draw: the compile
-    /// leaves the compile policy alone, and a failed build leaves pending_graphics.
+    /// gow3 (GOW3_PRECOMPILE_BOOT): handed over by the pipeline pass, not by a draw: a failed or
+    /// refused build leaves pending_graphics.
     bool pass = false;
 };
 

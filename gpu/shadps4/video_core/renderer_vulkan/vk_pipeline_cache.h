@@ -148,11 +148,10 @@ struct PreparedDraw;
 
 /// gow3 (GOW3_PRECOMPILE_BOOT, vk_precompile_boot.cpp): the start-up rebuild and the list it
 /// translated, kept for its pipeline pass (PipelineCache::BuildPrecompilePipelines).
-struct PrecompileBootRun;
 struct PrecompileBootDeleter {
-    void operator()(PrecompileBootRun* run) const;
+    void operator()(PrecompileBoot* boot) const;
 };
-using PrecompileBootPtr = std::unique_ptr<PrecompileBootRun, PrecompileBootDeleter>;
+using PrecompileBootPtr = std::unique_ptr<PrecompileBoot, PrecompileBootDeleter>;
 
 class PipelineCache {
 public:
@@ -278,8 +277,6 @@ private:
                     std::string_view ext);
     std::optional<std::vector<u32>> GetShaderPatch(u64 hash, Shader::HwStage stage, size_t perm_idx,
                                                    std::string_view ext);
-    /// gow3: a module from SPIR-V; null when the driver refuses it.
-    vk::ShaderModule TryCreateShaderModule(std::span<const u32> spv);
     vk::ShaderModule CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
                                    const std::span<const u32>& code, size_t perm_idx,
                                    Shader::Backend::Bindings& binding);
