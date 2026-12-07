@@ -35,7 +35,7 @@ void TestLayout() {
         words.push_back({Code, i * 4, 0xC0DE0000 | i});
     }
     const std::vector<GuestPointer> pointers = {{Table, 8, Nested}};
-    const ShadowLayout layout{words, Page};
+    const ShadowLayout layout{words};
 
     // One guard page per region, each right after the region's last word.
     // Pages: table 1 + guard, nested table 1 + guard, code 2 + guard.
@@ -91,7 +91,7 @@ void TestRepoint() {
 }
 
 void TestEmptyLayout() {
-    const ShadowLayout layout{{}, 4096};
+    const ShadowLayout layout{{}};
     assert(layout.Size() == 0);
     assert(layout.GuardPages().empty());
 }
@@ -171,7 +171,7 @@ void TestRecorder() {
            pointers[0].target == TableB);
 
     // The recorded words replay through a shadow layout to the same values.
-    const ShadowLayout layout{words, 4096};
+    const ShadowLayout layout{words};
     std::vector<u8> memory(layout.Size());
     const u64 shadow = 0x7200'0000'0000ULL;
     layout.Fill(memory.data(), shadow, words, pointers, 0);

@@ -56,14 +56,6 @@ void Discard(u64 address, size_t size) {
     // Back to reserved: any access faults again, and a later Protect commits zeroed pages.
     VirtualFree(reinterpret_cast<void*>(address), size, MEM_DECOMMIT);
 }
-#else
-u64 Reserve(u64) {
-    return 0;
-}
-bool Protect(u64, size_t, bool) {
-    return false;
-}
-void Discard(u64, size_t) {}
 #endif
 
 /// Access-violation handler (priority 0, before the SRT walker patch). Reads of a watched
@@ -72,7 +64,6 @@ void Discard(u64, size_t) {}
 /// ranges are noted and go on to the recovery point (runtime_fault_recover); the rest pass
 /// through untouched (a guest page the page manager resolves is not a stray read).
 bool OnFault(void* context, void* fault_address) {
-#if defined(__linux__) || defined(_WIN32)
     auto& t = t_state;
     const u64 address = u64(fault_address);
     if (!t.watching && !g_reserved.InRecord(address) && !g_reserved.InShadow(address)) {
@@ -121,9 +112,6 @@ bool OnFault(void* context, void* fault_address) {
     (is_pointer ? reg_rdi : reg_r10) = value;
     reg_rip += inst.length;
     return true;
-#else
-    return false;
-#endif
 }
 
 } // namespace
@@ -165,10 +153,6 @@ bool ReadGuest(u64 address, void* out, size_t size) {
         g_read_errno = EFAULT; // reported with strerror
     }
     return read;
-}
-#else
-bool ReadGuest(u64, void*, size_t) {
-    return false;
 }
 #endif
 

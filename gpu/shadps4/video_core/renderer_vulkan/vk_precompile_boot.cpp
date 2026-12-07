@@ -669,7 +669,7 @@ bool PrecompileBoot::MapShadow(const RecordedKey& key, Shadow& shadow) {
         words.push_back({CodeBase(stage.sw_stage), 0, 0});
         words.push_back({CodeBase(stage.sw_stage), u32(padded - 4), 0});
     }
-    shadow.layout.emplace(words, PageSize);
+    shadow.layout.emplace(words);
     const auto address = arena.Map(*shadow.layout);
     if (!address) {
         shadow.layout.reset();
@@ -981,10 +981,6 @@ bool PipelineCache::PreparePrecompileList(const std::function<void(u32, u32)>& p
     if (path.empty()) {
         return false;
     }
-#if !defined(__linux__) && !defined(_WIN32)
-    std::printf("Precompile boot: not supported on this platform\n");
-    return false;
-#else
     auto parsed = LoadListFile(path.c_str());
     if (!parsed) {
         return false;
@@ -1009,7 +1005,6 @@ bool PipelineCache::PreparePrecompileList(const std::function<void(u32, u32)>& p
     precompile_boot.reset(new PrecompileBootRun{*this, std::move(*parsed), crash_marker});
     precompile_boot->boot.files = code.files;
     return true;
-#endif
 }
 
 bool PipelineCache::RunPrecompileList(const std::function<void(u32, u32)>& progress) {

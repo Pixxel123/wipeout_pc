@@ -31,28 +31,23 @@ public:
     }
 
 private:
-    // gow3: different handlers may share a priority, in registration order
+    // gow3: different handlers may share a priority: a multiset keeps them in registration order
     // (the GOW3_PRECOMPILE_* handler runs at 0 after the page manager, before the SRT walker
     // patch at 1). A handler is registered once.
     template <typename T>
     struct HandlerEntry {
         T handler;
         u32 priority;
-        u64 sequence;
-        bool operator<(const HandlerEntry& right) const {
-            if (priority != right.priority) return priority < right.priority;
-            return sequence < right.sequence;
-        }
+        bool operator<(const HandlerEntry& right) const { return priority < right.priority; }
     };
     template <typename T>
-    void Add(std::set<HandlerEntry<T>>& handlers, T handler, u32 priority) {
+    static void Add(std::multiset<HandlerEntry<T>>& handlers, T handler, u32 priority) {
         for (const auto& entry : handlers)
             if (entry.handler == handler) return;
-        handlers.insert({handler, priority, next_sequence++});
+        handlers.insert({handler, priority});
     }
-    u64 next_sequence = 0;
-    std::set<HandlerEntry<AccessViolationHandler>> access_violation_handlers;
-    std::set<HandlerEntry<IllegalInstructionHandler>> illegal_instruction_handlers;
+    std::multiset<HandlerEntry<AccessViolationHandler>> access_violation_handlers;
+    std::multiset<HandlerEntry<IllegalInstructionHandler>> illegal_instruction_handlers;
 };
 using Signals = Common::Singleton<SignalDispatch>;
 } // namespace Core

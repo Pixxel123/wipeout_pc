@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // gow3 (GOW3_PRECOMPILE_*, vk_precompile_boot.cpp): the guest words a new pipeline's
-// selection read, and where they go in the private "shadow" copy it is replayed from. Only
-// layout and address arithmetic here; the replay maps the pages.
+// selection read, and where they go in the private "shadow" copy it is replayed from (the layout;
+// the replay maps the pages). Also the fake pointers and the recorder that serve and record an SRT
+// walker's reads.
 
 #pragma once
 
@@ -17,6 +18,9 @@
 #include "common/types.h"
 
 namespace Vulkan::Precompile {
+
+/// The page size of the shadow copies: their regions, guard pages and protection.
+constexpr size_t PageSize = 4096;
 
 /// Guest pointers keep 48 bits: the SRT walker and Info::ReadUdReg mask the rest.
 constexpr u64 GuestAddressMask = 0xFFFFFFFFFFFFULL;
@@ -53,7 +57,7 @@ public:
         size_t start; ///< position of `lo` in the layout
     };
 
-    ShadowLayout(std::span<const GuestWord> words, size_t page_size) {
+    explicit ShadowLayout(std::span<const GuestWord> words) {
         for (const auto& word : words) {
             auto& region = regions.try_emplace(word.base, Region{word.offset, word.offset, 0})
                                .first->second;
@@ -62,10 +66,10 @@ public:
         }
         for (auto& [base, region] : regions) {
             const size_t bytes = region.hi - region.lo;
-            const size_t pages = (bytes + page_size - 1) / page_size;
-            region.start = size + pages * page_size - bytes;
-            guards.push_back(size + pages * page_size);
-            size += (pages + 1) * page_size;
+            const size_t pages = (bytes + PageSize - 1) / PageSize;
+            region.start = size + pages * PageSize - bytes;
+            guards.push_back(size + pages * PageSize);
+            size += (pages + 1) * PageSize;
         }
     }
 

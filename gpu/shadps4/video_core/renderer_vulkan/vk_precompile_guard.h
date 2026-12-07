@@ -3,8 +3,7 @@
 
 // gow3 (GOW3_PRECOMPILE_*): the reserved memory the recorder (vk_precompile_record.cpp) and the
 // start-up rebuild (vk_precompile_boot.cpp) read recorded guest words through, and the fault
-// handler that serves or counts the reads that land outside them. Linux and Windows: elsewhere
-// nothing can be reserved and SetUpFaultGuard fails.
+// handler that serves or counts the reads that land outside them. Linux and Windows only.
 
 #pragma once
 
@@ -18,7 +17,6 @@
 
 namespace Vulkan::Precompile {
 
-constexpr size_t PageSize = 4096;
 constexpr u64 RecordSlotSize = 16ull << 20;
 constexpr u32 NumRecordSlots = 64;
 constexpr u64 ShadowArenaSize = 1ull << 30;
@@ -54,7 +52,8 @@ struct ThreadState {
     WalkRecorder* recorder;                    ///< set while a walker is recorded
     std::array<Range, MaxWatched> walkers;     ///< code allowed to read our ranges
     u32 num_walkers;
-    bool watching; ///< a recording or replay runs: note every fault
+    /// A recording or replay runs: a fault outside our ranges is served when a walker made it.
+    bool watching;
     u32 faults;
     u64 fault; ///< the first one's address
 
