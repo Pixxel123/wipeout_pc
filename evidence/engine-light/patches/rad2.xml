@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- TEST ONLY (2026-12-08): EVERY ship's Radius is read as 2.0 and nothing else changes: what a Radius 2.0 ship does in the unpatched game (with the calm factor kept), on every ship. Remove after the test. -->
+<Patch>
+    <TitleID>
+        <ID>CUSA07671</ID>
+    </TitleID>
+    <Metadata Title="WipEout Omega Collection" Name="Test - Engine light rad2" Note="Test only" Author="test" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="true">
+        <PatchList>
+            <Line Type="bytes" Address="0x00b3e48c" Value="c5fa1005c84c1200" Pattern="c5 fa 10 83 c0 00 00 00 74 21 4c 89 e7 c5 fa 11 6d d4" At="0"/>
+        </PatchList>
+    </Metadata>
+</Patch>

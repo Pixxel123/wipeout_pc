@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- TEST ONLY (2026-12-08): as cap2.xml, and EVERY ship's Radius is read as 2.0: a Radius 2.0 ship under the cap, on every ship. Remove after the test. -->
+<Patch>
+    <TitleID>
+        <ID>CUSA07671</ID>
+    </TitleID>
+    <Metadata Title="WipEout Omega Collection" Name="Test - Engine light cap2f" Note="Test only" Author="test" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="true">
+        <PatchList>
+            <Line Type="bytes" Address="0x00b3e341" Value="c4c17810bc2470020000e945020000" Pattern="48 83 c4 08 5b 5d c3 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 55 48 89 e5 41 57 41 56 41 54 53 48 83 ec 20 49 89 fc" At="7"/>
+            <Line Type="bytes" Address="0x00b3e293" Value="c5fa5f05c14e1200e951430000" Pattern="41 5e 41 5f 5d c3 e8 7d 26 0c 00 90 90 90 90 90 90 90 90 90 90 90 90 90" At="11"/>
+            <Line Type="bytes" Address="0x00b425f1" Value="c5da5de0e9b8bfffff" Pattern="04 48 83 c4 18 5b 41 5c 41 5d 41 5e 41 5f 5d c3 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 55 48 89 e5 41 57 41 56 41 54 53 48 83 ec 20 4c" At="16"/>
+            <Line Type="bytes" Address="0x00b3e590" Value="e9acfdffff8b05459d9000c5d25cf4c4e37904e7e7c5da59e6c5da58e0e9e1fcffff" Pattern="c4 c1 78 10 bc 24 70 02 00 00 8b 05 40 9d 90 00 c5 d2 5c f4 c4 e3 79 04 e7 e7 c5 da 59 e6 c5 da 58 e0" At="0"/>
+            <Line Type="bytes" Address="0x00b3e48c" Value="c5fa1005c84c1200" Pattern="c5 fa 10 83 c0 00 00 00 74 21 4c 89 e7 c5 fa 11 6d d4" At="0"/>
+        </PatchList>
+    </Metadata>
+</Patch>

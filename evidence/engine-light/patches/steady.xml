@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- TEST ONLY (2026-12-08, v2): the engine light keeps its authored reach. EngineFlare_SubmitVertexLight
+     (1.07 0x0173e350) computes range = Radius + w * calm, where w is the flare's random value (-1.0 to +1.0).
+     The one write turns "vmulss xmm4,xmm4,xmm6" (w * calm) at 0x0173e5aa into "vxorps xmm4,xmm4,xmm4", so
+     range = Radius. The random value itself is untouched: the flare sprite, which also reads it, still flickers.
+     (v1 zeroed the value at its source and would also have frozen the sprite.) Remove after the test. -->
+<Patch>
+    <TitleID>
+        <ID>CUSA07671</ID>
+    </TitleID>
+    <Metadata Title="WipEout Omega Collection" Name="Test - Engine light steady" Note="Test only" Author="test" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="true">
+        <PatchList>
+            <Line Type="bytes" Address="0x00b3e5aa" Value="c5d857e4" Pattern="c4 e3 79 04 e7 e7 c5 da 59 e6 c5 da 58 e0" At="6"/>
+        </PatchList>
+    </Metadata>
+</Patch>

@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- TEST ONLY (2026-12-08): the engine light's reach is limited to 2.0: range = min(Radius + w * calm, 2.0) in EngineFlare_SubmitVertexLight (1.07 0x0173e350). Ships with Radius 1.0 or less never reach 2.0, so they are unchanged. Three writes: two unused padding runs before the function hold one moved instruction (vmovups xmm7) and the new vminss, and the 34 bytes at 0x0173e590 are the same instructions re-laid with the two jumps. Remove after the test. -->
+<Patch>
+    <TitleID>
+        <ID>CUSA07671</ID>
+    </TitleID>
+    <Metadata Title="WipEout Omega Collection" Name="Test - Engine light cap" Note="Test only" Author="test" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="true">
+        <PatchList>
+            <Line Type="bytes" Address="0x00b3e341" Value="c4c17810bc2470020000e945020000" Pattern="48 83 c4 08 5b 5d c3 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 55 48 89 e5 41 57 41 56 41 54 53 48 83 ec 20 49 89 fc" At="7"/>
+            <Line Type="bytes" Address="0x00b3e293" Value="c5da5d25c14e1200e912030000" Pattern="41 5e 41 5f 5d c3 e8 7d 26 0c 00 90 90 90 90 90 90 90 90 90 90 90 90 90" At="11"/>
+            <Line Type="bytes" Address="0x00b3e590" Value="e9acfdffff8b05459d9000c5d25cf4c4e37904e7e7c5da59e6c5da58e0e9e1fcffff" Pattern="c4 c1 78 10 bc 24 70 02 00 00 8b 05 40 9d 90 00 c5 d2 5c f4 c4 e3 79 04 e7 e7 c5 da 59 e6 c5 da 58 e0" At="0"/>
+        </PatchList>
+    </Metadata>
+</Patch>

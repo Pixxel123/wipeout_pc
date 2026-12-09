@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- TEST ONLY (2026-12-08): the engine light keeps its authored reach. The game adds a random -1.0 to +1.0 to
+     the light's range at every flare update (EngineFlare_Update, 1.07 0x017384cf: range jitter w = r * scale - 1.0).
+     Line 1 makes the product zero, line 2 makes the constant 0.0, so w = 0 and range = Radius. The position
+     jitter (0.2 units) is untouched. Remove after the test. -->
+<Patch>
+    <TitleID>
+        <ID>CUSA07671</ID>
+    </TitleID>
+    <Metadata Title="WipEout Omega Collection" Name="Test - Engine light steady" Note="Test only" Author="test" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="true">
+        <PatchList>
+            <Line Type="bytes" Address="0x00b384cf" Value="c5f057c9" Pattern="c5 e2 59 c9 c5 f2 58 0d 45 b5 12 00 c5 e0 57 db" At="0"/>
+            <Line Type="bytes" Address="0x00c63a20" Value="00000000" Pattern="cd cc cc 3e cd cc 4c be 00 00 80 bf 00 00 40 3f" At="8"/>
+        </PatchList>
+    </Metadata>
+</Patch>
