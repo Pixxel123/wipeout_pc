@@ -44,16 +44,16 @@ static_assert(int(vk::Result::eErrorOutOfHostMemory) == Vulkan::WarmupMemoryStop
               int(vk::Result::eErrorOutOfDeviceMemory) == Vulkan::WarmupMemoryStop::OutOfDeviceMemory);
 
 namespace {
-/// gow3 (#149): the blocking warm-up keeps every cached pipeline it builds (about 9 GB of commit
-/// for 8,600 pipelines on an RTX 4070), and stopping only at the driver's own out-of-memory left
-/// the PC with 0.3 GB of commit. It stops while 4 GB is still free for the game and other programs;
-/// the rest compile when the game needs them.
-/// ponytail: fixed 4 GB margin; make it a setting if players need another one.
+/// gow3 (#149): both warm-ups keep every cached pipeline they build. They stop while 1 GB of
+/// commit is still free for the game and other programs; the rest compile when the game needs
+/// them. The guest memory is committed before either warm-up starts, so the game's large
+/// allocation of #149 no longer comes after the pipelines. A later start of 4,489 pipelines took
+/// 0.5 to 0.8 GB of commit (RTX 4060) and 0.1 to 0.3 GB (Radeon 780M).
 bool LowOnCommit() {
 #ifdef _WIN32
     MEMORYSTATUSEX memory{};
     memory.dwLength = sizeof(memory);
-    if (GlobalMemoryStatusEx(&memory) && memory.ullAvailPageFile < (u64{4} << 30)) {
+    if (GlobalMemoryStatusEx(&memory) && memory.ullAvailPageFile < (u64{1} << 30)) {
         Vulkan::PreloadMemoryStop().Report(Vulkan::WarmupMemoryStop::OutOfHostMemory);
         return true;
     }
@@ -1391,6 +1391,7 @@ bool PipelineCache::StartBackgroundWarmUp() {
         return true; // nothing cached yet
     }
     ForgetDiskShaders();
+    PreloadMemoryStop().Reset();
     background = new BackgroundWarmup;
     auto& warm = *background;
     warm.started = std::chrono::steady_clock::now();
@@ -1404,7 +1405,10 @@ bool PipelineCache::StartBackgroundWarmUp() {
         db.ForEachBlob(
             Storage::BlobType::PipelineKey,
             [&](std::vector<u8>&& data) { ReadWarmEntry(warm, std::move(data)); },
-            [&] { return warm.stopping.load(std::memory_order_relaxed); });
+            [&] {
+                return warm.stopping.load(std::memory_order_relaxed) ||
+                       PreloadMemoryStop().Stopped() || LowOnCommit(); // #149
+            });
         warm.stages.clear();
         warm.reader_ns = ElapsedNs(reader_started);
         warm.reading = false;
@@ -1640,6 +1644,10 @@ void PipelineCache::PumpWarmUp() {
     std::printf("Pipeline warm-up: %u of %u pipelines in %.2f s in the background (%u threads)\n",
                 warm.loaded, warm.total.load(),
                 std::chrono::duration<double>(now - warm.started).count(), warm.threads);
+    if (PreloadMemoryStop().Stopped()) {
+        std::printf("Pipeline warm-up: stopped early, memory ran low; the other "
+                    "cached pipelines compile when the game needs them\n");
+    }
     LOG_INFO(Render, "Preloaded {} pipelines in the background", warm.loaded);
     ReportPipelineBinaryCache();
     std::printf("Warm-up profile: reader wall %.3f s, entries %.3f s, shader IO/meta %.3f s, "
