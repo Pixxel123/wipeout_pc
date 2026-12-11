@@ -628,8 +628,10 @@ struct PipelineCache::WarmupPool {
         if (!env || !*env || *env == '0') {
             return 0;
         }
+        // The blocking warm-up runs on the loading screen, before the game's first frame: all
+        // threads but the one that reads the store.
         const u32 cores = std::max(1u, std::thread::hardware_concurrency());
-        return std::clamp(cores > 2 ? cores - 2 : 1u, 1u, 6u);
+        return cores > 1 ? cores - 1 : 1u;
     }
 
     std::atomic<u32> built{0};
