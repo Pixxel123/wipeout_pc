@@ -262,7 +262,7 @@ class ControlMapTest(unittest.TestCase):
         self.assertTrue(env['GOW3_KEY_MAP'].startswith('cross=Q,square=Mouse Left,'))
         self.assertNotIn('GOW3_PAD_MAP', env)
         self.assertEqual(env['GOW3_PARALLEL_WARMUP'], '1')
-        self.assertEqual(env['GOW3_BACKGROUND_WARMUP'], '1')
+        self.assertEqual(env['GOW3_BACKGROUND_WARMUP'], '0')  # cached pipelines load on the loading screen
         self.assertEqual(env['GOW3_PERF_DIAG'], '0')
         self.assertEqual(env['GOW3_PARTIAL_HEIGHT_VIEWS'], '1')
         self.assertEqual(launcher.game_environment({**settings, 'partial_height_views': False})['GOW3_PARTIAL_HEIGHT_VIEWS'], '0')
@@ -275,7 +275,7 @@ class ControlMapTest(unittest.TestCase):
         old = launcher.game_environment({**settings, 'extra_env': 'GOW3_DRAW_PIPE=0'})
         self.assertNotIn('GOW3_DRAW_PIPE', old)  # the old free-text field is ignored
         self.assertEqual(launcher.game_environment({**settings, 'parallel_warmup': False})['GOW3_PARALLEL_WARMUP'], '0')
-        self.assertEqual(launcher.game_environment({**settings, 'background_warmup': False})['GOW3_BACKGROUND_WARMUP'], '0')
+        self.assertEqual(launcher.game_environment({**settings, 'background_warmup': True})['GOW3_BACKGROUND_WARMUP'], '1')
 
     def test_cheats_join_the_patch_selection(self):
         # Off by default; on, each cheat's patch joins the launcher's selection (or is the only extra name).
