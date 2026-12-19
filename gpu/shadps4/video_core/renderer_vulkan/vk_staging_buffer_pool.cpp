@@ -8,6 +8,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -171,6 +175,23 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
         // gow3: only a request that needs a new buffer counts as loading (TrimLarge). A race
         // reuses one now and then, which kept a finished load's 4.6 GB for a whole race.
         last_large_request[u32(type)] = std::chrono::steady_clock::now();
+        // diag: GOW3_STAGING_LARGE=log prints each new dedicated buffer and the time to make it;
+        // =touch also writes it once here, with that time and the thread's page faults, so the
+        // kernel populates it before the upload's copy does.
+        static const int diag = [] {
+            const char* env = std::getenv("GOW3_STAGING_LARGE");
+            return !env ? 0 : std::strcmp(env, "touch") == 0 ? 2 : 1;
+        }();
+        const auto faults = [] {
+#ifdef __linux__
+            rusage usage{};
+            getrusage(RUSAGE_THREAD, &usage);
+            return std::pair<long, long>{usage.ru_minflt, usage.ru_majflt};
+#else
+            return std::pair<long, long>{0, 0};
+#endif
+        };
+        const auto made_start = std::chrono::steady_clock::now();
         best = &cache.emplace_back(LargeBuffer{
             .buffer = std::make_unique<VideoCore::Buffer>(instance, 0, RoundAllocationSize(size),
                                                           type, "StagingBufferPool:Dedicated"),
@@ -178,6 +199,24 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
             .last_used_frame = frame,
             .held = false,
         });
+        if (diag != 0) {
+            const auto made_end = std::chrono::steady_clock::now();
+            const auto before = faults();
+            const auto data = best->buffer->mapped_data;
+            if (diag == 2 && !data.empty()) {
+                std::memset(data.data(), 0, data.size());
+            }
+            const auto after = faults();
+            const auto ms = [](auto from, auto to) {
+                return std::chrono::duration<double, std::milli>(to - from).count();
+            };
+            std::printf("Staging: new dedicated buffer %.1f MiB (type %u, %s), made in %.1f ms, "
+                        "written in %.1f ms with %ld minor and %ld major faults\n",
+                        best->buffer->SizeBytes() / 1048576.0, u32(type),
+                        data.empty() ? "not mapped" : "mapped", ms(made_start, made_end),
+                        ms(made_end, std::chrono::steady_clock::now()), after.first - before.first,
+                        after.second - before.second);
+        }
     }
 
     best->tick = scheduler.CurrentTick();
