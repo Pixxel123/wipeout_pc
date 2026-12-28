@@ -115,6 +115,7 @@ private:
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     u32 unusable_casters = 0; ///< this frame's
     int lit_frames = 0;       ///< for the log, with the shadow maps drawn in them
+    int last_frame = 0;       ///< of the picture
     int finished_frames = 0;  ///< since the game's picture was complete
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's

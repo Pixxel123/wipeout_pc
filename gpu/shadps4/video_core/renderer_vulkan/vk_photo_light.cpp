@@ -12,6 +12,7 @@
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_light_comp.h"
 #include "video_core/host_shaders/photo_light_ms_comp.h"
+#include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -208,7 +209,11 @@ void PhotoLight::Apply() {
     for (int i = 0; i < 3; ++i) {
         constants.axes[i] = {axes[i][0], axes[i][1], axes[i][2], 0.0f};
     }
-    const auto inside = Photo::InsideLamp(frame);
+    // Something moves: the picture starts again before it gets any further. Its lamps are points,
+    // so that the shadow maps of those that stand still can be kept.
+    const bool moving = frame <= last_frame && frame < all;
+    last_frame = frame;
+    const auto inside = Photo::InsideLamp(moving ? 0 : frame);
     std::array<std::optional<PhotoShadow::View>, Photo::MaxLamps> views;
     for (int n = 0; n < shown.count; ++n) {
         const Photo::Lamp& lamp = shown.lamps[n];
@@ -228,7 +233,7 @@ void PhotoLight::Apply() {
         out.lights = lamp.lights;
         if (lamp.shadows) {
             out.shadow_param = PhotoShadow::DepthParam(lamp.range);
-            views[n] = {.position = position, .range = lamp.range, .frame = std::max(frame, 0)};
+            views[n] = {.position = position, .range = lamp.range, .frame = moving ? 0 : frame};
         }
     }
     shadow.Render(std::span{views}.first(shown.count));
@@ -262,6 +267,9 @@ void PhotoLight::Apply() {
 
     auto& stream = buffer_cache.GetStreamBuffer();
     const u64 offset = stream.Copy(&constants, sizeof(constants), instance.UniformMinAlignment());
+    if (auto* profiler = GpuProfiler::Get()) {
+        profiler->Mark(0x7068'6f74'6f02ull, [] { return "photo mode: lamps"; });
+    }
     // Runs on the recording thread, so it owns all it uses.
     scheduler.Record([=, uniforms = stream.Handle(), maps = shadow.Maps(), layout = *pipeline_layout,
                       program = depth_samples > 1 ? *ms_pipeline

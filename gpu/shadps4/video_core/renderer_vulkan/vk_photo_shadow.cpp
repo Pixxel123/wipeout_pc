@@ -3,6 +3,7 @@
 
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_shadow_vert.h"
+#include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -228,6 +229,9 @@ void PhotoShadow::Render(std::span<const std::optional<View>> views) {
     scheduler.EndRendering();
     if (barrier) {
         runtime.FlushBarriers();
+    }
+    if (auto* profiler = GpuProfiler::Get()) {
+        profiler->Mark(0x7068'6f74'6f01ull, [] { return "photo mode: shadow maps"; });
     }
     // Maps not drawn now are kept, unless there are none yet.
     scheduler.Record([first_time, lamps, layers = u32(views.size()) * Faces,
