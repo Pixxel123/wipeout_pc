@@ -112,6 +112,7 @@ private:
     Photo::Mode mode;
     PhotoShadow shadow;
     u32 unusable_casters = 0; ///< this frame's
+    int finished_frames = 0;  ///< since the game's picture was complete
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's
     std::optional<Photo::Camera> opening; ///< the first one since photo mode opened

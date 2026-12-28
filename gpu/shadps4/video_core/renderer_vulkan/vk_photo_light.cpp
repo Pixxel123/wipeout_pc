@@ -151,8 +151,14 @@ void PhotoLight::Apply() {
         Report("off, no light in the file");
         return;
     }
+    // The game keeps a finished picture. It is ahead of this thread, so a few frames that still
+    // belong to the picture follow after its count is full.
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
+    finished_frames = frame > 0 && frame >= all ? finished_frames + 1 : 0;
+    if (finished_frames > 4) {
+        return;
+    }
     auto& color = texture_cache.GetImage(color_id);
     auto& depth = texture_cache.GetImage(depth_id);
     const u32 width = color.info.size.width, height = color.info.size.height;
