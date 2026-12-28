@@ -710,7 +710,8 @@ bool PipelineCache::PrepareGraphicsPipeline(PipelineSelection& worker_sel) {
 
 const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& prepared) {
     if (prepared.state.load(std::memory_order_acquire) != PreparedDraw::Ready ||
-        prepared.reg_checksum != liverpool->gfx_reg_checksum) {
+        prepared.reg_checksum != liverpool->gfx_reg_checksum ||
+        prepared.photo_material != sel.photo_material) { // from before the lamps came or went
         return nullptr;
     }
     // Same registers; the stage programs and their flattened user data (which also covers
@@ -743,11 +744,7 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
                                                            const PreparedDraw* prepared) {
-    const bool photo = photo_materials.load(std::memory_order_relaxed);
-    if (prepared && prepared->photo_material != photo) {
-        prepared = nullptr; // from before the lamps came or went
-    }
-    if (!photo) {
+    if (!photo_materials.load(std::memory_order_relaxed)) {
         return SelectGraphicsPipeline(params, prepared);
     }
     sel.photo_material = true;
