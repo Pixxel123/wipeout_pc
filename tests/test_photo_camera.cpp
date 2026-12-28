@@ -97,6 +97,21 @@ static void TestFromOrigin() {
     assert(Near(still[2][0] * 17 + still[2][1] * 24 + still[2][2] * 31 + still[2][3], 1, 1e-4f));
 }
 
+static void TestIsNear() {
+    Camera a;
+    a.right = {1, 0, 0};
+    a.up = {0, 1, 0};
+    a.position = {100, 20, 30};
+    Camera b = a;
+    b.position[0] += 1e-4f;
+    assert(a.IsNear(b));
+    b.position[0] += 0.05f;
+    assert(!a.IsNear(b));
+    b = a;
+    b.right = {0.99999f, 0, 0.002f}; // a tenth of a degree
+    assert(!a.IsNear(b) && !a.IsNear(Camera{}));
+}
+
 static void TestInsideLamp() {
     const Vec3 first = InsideLamp(0), unknown = InsideLamp(-1);
     Vec3 mean{};
@@ -113,6 +128,7 @@ static void TestInsideLamp() {
 }
 
 int main() {
+    TestIsNear();
     TestInsideLamp();
     TestFromOrigin();
     TestMode();

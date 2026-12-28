@@ -99,7 +99,7 @@ private:
     [[nodiscard]] Photo::Lighting ReadLighting() const;
     void Apply();
     /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
-    /// the shadow maps of those that stand still are kept.
+    /// the shadow maps of those that stand still are kept. Counts finished_frames.
     bool Moving(int frame, int all);
     void CreatePipelines();
     /// Prints what the light did in this frame when it differs from the frame before.
@@ -120,6 +120,7 @@ private:
     u32 unusable_casters = 0; ///< this frame's
     int lit_frames = 0;       ///< for the log, with the shadow maps drawn in them
     int last_frame = 0;       ///< of the picture
+    Photo::Camera last_camera{};
     bool preview = false;     ///< what Moving() last gave
     std::chrono::steady_clock::time_point last_move{}, settled{};
     int finished_frames = 0;  ///< since the game's picture was complete

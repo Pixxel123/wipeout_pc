@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: the game's shadow casters seen from the lamps in photo mode (vk_photo_shadow.cpp). Each
-// instance is a face of the cube around a lamp: six for lamp 0, six for lamp 1...
+// instance is a face of the cube around a lamp: six for the first lamp drawn, six for the next...
 #version 450
 #extension GL_ARB_shader_viewport_layer_array : require
 

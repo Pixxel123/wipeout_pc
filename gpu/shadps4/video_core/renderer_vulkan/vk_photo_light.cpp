@@ -157,19 +157,27 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
 bool PhotoLight::Moving(int frame, int all) {
     using namespace std::chrono_literals;
     const auto now = std::chrono::steady_clock::now();
-    // While a lamp or the camera moves, the picture keeps starting again. The restart below is
-    // no move; the game needs a few frames to show it.
-    if (frame <= last_frame && frame < all && now - settled > 100ms) {
+    // While a lamp moves, the picture keeps starting again. While the camera moves, the game shows
+    // its frames as they are, and the count of a finished picture stays full. The restart below
+    // is no move; the game needs a few frames to show it.
+    const bool finished = frame > 0 && frame >= all;
+    const bool turned = finished && !camera->IsNear(last_camera);
+    const bool restarted = frame <= last_frame && frame < all && now - settled > 100ms;
+    if (turned || restarted) {
         last_move = now;
         preview = true;
     }
     last_frame = frame;
+    last_camera = *camera;
     // For a moment longer, as the picture can get a few frames further between two moves.
     if (preview && now - last_move > 250ms) {
         preview = false;
         settled = now;
         runtime_wipeout_restart_photo(); // all of the photo's frames in full quality
     }
+    // The game keeps a finished picture. It is ahead of this thread, so a few frames that still
+    // belong to the picture follow after its count is full.
+    finished_frames = finished && !preview ? finished_frames + 1 : 0;
     return preview;
 }
 
@@ -192,11 +200,9 @@ void PhotoLight::Apply() {
         Report("off, no light in the file");
         return;
     }
-    // The game keeps a finished picture. It is ahead of this thread, so a few frames that still
-    // belong to the picture follow after its count is full.
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
-    finished_frames = frame > 0 && frame >= all ? finished_frames + 1 : 0;
+    const bool moving = Moving(frame, all);
     if (finished_frames > 4) {
         return;
     }
@@ -230,9 +236,8 @@ void PhotoLight::Apply() {
     for (int i = 0; i < 3; ++i) {
         constants.axes[i] = {axes[i][0], axes[i][1], axes[i][2], 0.0f};
     }
-    const bool moving = Moving(frame, all);
     const auto inside = Photo::InsideLamp(moving ? 0 : frame);
-    std::array<std::optional<PhotoShadow::View>, Photo::MaxLamps> views;
+    std::array<std::optional<PhotoShadow::Source>, Photo::MaxLamps> views;
     for (int n = 0; n < shown.count; ++n) {
         const Photo::Lamp& lamp = shown.lamps[n];
         auto& place = places[lamp.place];

@@ -52,6 +52,16 @@ struct Camera {
         depth_offset *= scale;
     }
 
+    /// The same but for rounding.
+    [[nodiscard]] bool IsNear(const Camera& other) const noexcept {
+        const auto near = [](const Vec3& a, const Vec3& b, float limit) {
+            const Vec3 d{a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+            return Dot(d, d) < limit * limit;
+        };
+        return near(position, other.position, 2e-3f) && near(right, other.right, 2e-4f) &&
+               near(up, other.up, 2e-4f) && std::abs(scale_x - other.scale_x) < 1e-3f;
+    }
+
     /// (right, up, forward) from the camera to a world position, and back.
     [[nodiscard]] Vec3 ToView(const Vec3& world) const noexcept {
         const Vec3 d{world[0] - position[0], world[1] - position[1], world[2] - position[2]};

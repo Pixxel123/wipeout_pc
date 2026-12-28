@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "video_core/renderer_vulkan/vk_photo_shadow.h"
 
+#include <algorithm>
+
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_shadow_vert.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
@@ -17,7 +19,6 @@ constexpr u32 MapSize = 1024;
 constexpr u32 Faces = 6;
 constexpr u32 Layers = Faces * Photo::MaxLamps;
 constexpr vk::Format MapFormat = vk::Format::eD32Sfloat;
-constexpr vk::ImageSubresourceRange Whole{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, Layers};
 
 using Lamps = std::array<std::array<float, 4>, Photo::MaxLamps>;
 struct PushConstants {
@@ -72,16 +73,7 @@ void PhotoShadow::Create() {
             vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled,
         .initialLayout = vk::ImageLayout::eUndefined,
     });
-    const auto view = [&](vk::ImageViewType type) {
-        return Check(device.createImageViewUnique({
-            .image = image,
-            .viewType = type,
-            .format = MapFormat,
-            .subresourceRange = Whole,
-        }));
-    };
-    cubes_view = view(vk::ImageViewType::eCubeArray);
-    layers_view = view(vk::ImageViewType::e2DArray);
+    cubes_view = View(vk::ImageViewType::eCubeArray, 0, Layers);
     sampler = Check(device.createSamplerUnique({
         .magFilter = vk::Filter::eLinear,
         .minFilter = vk::Filter::eLinear,
@@ -99,6 +91,23 @@ void PhotoShadow::Create() {
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &range,
     }));
+}
+
+vk::UniqueImageView PhotoShadow::View(vk::ImageViewType type, u32 layer, u32 layers) {
+    return Check(instance.GetDevice().createImageViewUnique({
+        .image = image,
+        .viewType = type,
+        .format = MapFormat,
+        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, layer, layers},
+    }));
+}
+
+vk::ImageView PhotoShadow::Target(u32 first, u32 count) {
+    auto& target = targets[first * Photo::MaxLamps + count - 1];
+    if (!target) {
+        target = View(vk::ImageViewType::e2DArray, first * Faces, count * Faces);
+    }
+    return *target;
 }
 
 vk::Pipeline PhotoShadow::Pipeline(vk::Format format) {
@@ -163,11 +172,11 @@ vk::Pipeline PhotoShadow::Pipeline(vk::Format format) {
     return *pipelines.emplace_back(format, std::move(pipeline)).second;
 }
 
-void PhotoShadow::Render(std::span<const std::optional<View>> views) {
+void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
     std::vector<Run> runs;
     u32 count = 0;
-    for (u32 i = 0; i < views.size(); ++i) {
-        if (!views[i] || (views[i]->frame == 0 && drawn[i] == views[i])) {
+    for (u32 i = 0; i < sources.size(); ++i) {
+        if (!sources[i] || (sources[i]->frame == 0 && drawn[i] == sources[i])) {
             continue;
         }
         if (!runs.empty() && runs.back().first + runs.back().count == i) {
@@ -175,7 +184,7 @@ void PhotoShadow::Render(std::span<const std::optional<View>> views) {
         } else {
             runs.push_back({i, 1});
         }
-        drawn[i] = views[i];
+        drawn[i] = sources[i];
         ++count;
     }
     if (casters.empty()) {
@@ -190,12 +199,12 @@ void PhotoShadow::Render(std::span<const std::optional<View>> views) {
     maps_drawn += count;
 
     // Near the lamps the world's coordinates are large, so all is measured from one of them.
-    const Photo::Vec3 origin = count ? views[runs.front().first]->position : Photo::Vec3{};
+    const Photo::Vec3 origin = count ? sources[runs.front().first]->position : Photo::Vec3{};
     Lamps lamps{};
-    for (u32 i = 0; i < views.size(); ++i) {
-        if (views[i]) {
-            const auto& p = views[i]->position;
-            lamps[i] = {p[0] - origin[0], p[1] - origin[1], p[2] - origin[2], Far(views[i]->range)};
+    for (u32 i = 0; i < sources.size(); ++i) {
+        if (sources[i]) {
+            const auto& p = sources[i]->position;
+            lamps[i] = {p[0] - origin[0], p[1] - origin[1], p[2] - origin[2], Far(sources[i]->range)};
         }
     }
     std::vector<CasterDraw> draws;
@@ -236,15 +245,18 @@ void PhotoShadow::Render(std::span<const std::optional<View>> views) {
     if (auto* profiler = GpuProfiler::Get()) {
         profiler->Mark(0x7068'6f74'6f01ull, [] { return "photo mode: shadow maps"; });
     }
-    // Maps not drawn now are kept, unless there are none yet.
-    scheduler.Record([first_time, lamps, layers = u32(views.size()) * Faces,
-                      all = count == views.size(), runs = std::move(runs),
-                      draws = std::move(draws), map = vk::Image(image), view = *layers_view,
+    std::vector<vk::ImageView> targets;
+    for (const Run& run : runs) {
+        targets.push_back(Target(run.first, run.count));
+    }
+    // Only the layers drawn now change their layout: that of all maps costs more than a map.
+    scheduler.Record([first_time, lamps, runs = std::move(runs), targets = std::move(targets),
+                      draws = std::move(draws), map = vk::Image(image),
                       layout = *layout](vk::CommandBuffer cmdbuf) {
         const auto transition = [&](vk::ImageLayout from, vk::ImageLayout to,
                                     vk::PipelineStageFlags2 src_stage,
                                     vk::AccessFlags2 src_access, vk::PipelineStageFlags2 dst_stage,
-                                    vk::AccessFlags2 dst_access) {
+                                    vk::AccessFlags2 dst_access, u32 layer, u32 layers) {
             const vk::ImageMemoryBarrier2 image_barrier{
                 .srcStageMask = src_stage,
                 .srcAccessMask = src_access,
@@ -255,42 +267,43 @@ void PhotoShadow::Render(std::span<const std::optional<View>> views) {
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = map,
-                .subresourceRange = Whole,
+                .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, layer, layers},
             };
             cmdbuf.pipelineBarrier2(
                 {.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &image_barrier});
         };
         const auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                   vk::PipelineStageFlagBits2::eLateFragmentTests;
-        transition(first_time ? vk::ImageLayout::eUndefined
-                              : vk::ImageLayout::eShaderReadOnlyOptimal,
-                   vk::ImageLayout::eDepthAttachmentOptimal,
-                   vk::PipelineStageFlagBits2::eComputeShader, {}, depth_stages,
-                   vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                       vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
-        if (!runs.empty()) {
-            const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
-            const vk::Rect2D area{{0, 0}, {MapSize, MapSize}};
+        if (first_time) {
+            // The light pass binds all of them.
+            transition(vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal, {}, {},
+                       depth_stages | vk::PipelineStageFlagBits2::eComputeShader,
+                       vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
+                           vk::AccessFlagBits2::eShaderSampledRead,
+                       0, Layers);
+        }
+        for (std::size_t i = 0; i < runs.size(); ++i) {
+            const u32 layer = runs[i].first * Faces, layers = runs[i].count * Faces;
+            transition(vk::ImageLayout::eUndefined, vk::ImageLayout::eDepthAttachmentOptimal,
+                       vk::PipelineStageFlagBits2::eComputeShader | depth_stages, {}, depth_stages,
+                       vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                           vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+                       layer, layers);
             const vk::RenderingAttachmentInfo depth_attachment{
-                .imageView = view,
+                .imageView = targets[i],
                 .imageLayout = vk::ImageLayout::eDepthAttachmentOptimal,
-                .loadOp = all ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
+                .loadOp = vk::AttachmentLoadOp::eClear,
                 .storeOp = vk::AttachmentStoreOp::eStore,
-                .clearValue = clear,
+                .clearValue =
+                    vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}},
             };
             cmdbuf.beginRendering(vk::RenderingInfo{
-                .renderArea = area,
+                .renderArea = {{0, 0}, {MapSize, MapSize}},
                 .layerCount = layers,
                 .pDepthAttachment = &depth_attachment,
             });
-            for (const Run& run : runs) {
-                if (!all) {
-                    const vk::ClearAttachment attachment{
-                        .aspectMask = vk::ImageAspectFlagBits::eDepth, .clearValue = clear};
-                    const vk::ClearRect rect{area, run.first * Faces, run.count * Faces};
-                    cmdbuf.clearAttachments(attachment, rect);
-                }
-            }
+            PushConstants push{};
+            std::copy_n(lamps.begin() + runs[i].first, runs[i].count, push.lamps.begin());
             vk::Pipeline bound{};
             for (const CasterDraw& d : draws) {
                 if (d.pipeline != bound) {
@@ -301,21 +314,18 @@ void PhotoShadow::Render(std::span<const std::optional<View>> views) {
                                           &d.stride);
                 cmdbuf.bindIndexBuffer(d.indices, d.index_offset, d.index_type);
                 cmdbuf.setPrimitiveTopology(d.topology);
-                const PushConstants push{.to_world = d.to_world, .lamps = lamps};
+                push.to_world = d.to_world;
                 cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(push),
                                      &push);
-                for (const Run& run : runs) {
-                    cmdbuf.drawIndexed(d.index_count, run.count * Faces, 0, d.first_vertex,
-                                       run.first * Faces);
-                }
+                cmdbuf.drawIndexed(d.index_count, layers, 0, d.first_vertex, 0);
             }
             cmdbuf.endRendering();
+            transition(vk::ImageLayout::eDepthAttachmentOptimal,
+                       vk::ImageLayout::eShaderReadOnlyOptimal, depth_stages,
+                       vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+                       vk::PipelineStageFlagBits2::eComputeShader,
+                       vk::AccessFlagBits2::eShaderSampledRead, layer, layers);
         }
-        transition(vk::ImageLayout::eDepthAttachmentOptimal,
-                   vk::ImageLayout::eShaderReadOnlyOptimal, depth_stages,
-                   vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-                   vk::PipelineStageFlagBits2::eComputeShader,
-                   vk::AccessFlagBits2::eShaderSampledRead);
     });
     // The game's next draw sets its own viewport and the rest again.
     scheduler.GetDynamicState().Invalidate();
