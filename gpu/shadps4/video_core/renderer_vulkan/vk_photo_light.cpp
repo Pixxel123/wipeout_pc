@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include "video_core/host_shaders/photo_light_comp.h"
+#include "video_core/host_shaders/photo_light_ms_comp.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -64,7 +65,7 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
 
 PhotoLight::~PhotoLight() = default;
 
-void PhotoLight::CreatePipeline() {
+void PhotoLight::CreatePipelines() {
     const auto device = instance.GetDevice();
     const std::array<vk::DescriptorSetLayoutBinding, 2> bindings = {{
         {.binding = 0,
@@ -90,15 +91,19 @@ void PhotoLight::CreatePipeline() {
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &range,
     }));
-    const auto module = CompileSPV(PHOTO_LIGHT_COMP, device);
-    pipeline = Check(device.createComputePipelineUnique(
-        {}, vk::ComputePipelineCreateInfo{
-                .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
-                          .module = module,
-                          .pName = "main"},
-                .layout = *pipeline_layout,
-            }));
-    device.destroyShaderModule(module);
+    const auto create = [&](vk::ShaderModule module) {
+        auto result = Check(device.createComputePipelineUnique(
+            {}, vk::ComputePipelineCreateInfo{
+                    .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
+                              .module = module,
+                              .pName = "main"},
+                    .layout = *pipeline_layout,
+                }));
+        device.destroyShaderModule(module);
+        return result;
+    };
+    pipeline = create(CompileSPV(PHOTO_LIGHT_COMP, device));
+    ms_pipeline = create(CompileSPV(PHOTO_LIGHT_MS_COMP, device));
 }
 
 void PhotoLight::Report(std::string state) {
@@ -149,8 +154,11 @@ void PhotoLight::Apply() {
         return;
     }
     if (!pipeline) {
-        CreatePipeline();
+        CreatePipelines();
     }
+    // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
+    runtime.SetBackingSamples(&color, 1);
+    const u32 depth_samples = depth.backing->num_samples;
     const auto device = instance.GetDevice();
     const auto view = [&](const VideoCore::Image& image, vk::ImageAspectFlags aspect) {
         return Check(device.createImageView({
@@ -194,14 +202,15 @@ void PhotoLight::Apply() {
          .pImageInfo = &color_info},
     }};
     const auto cmdbuf = scheduler.CommandBuffer();
-    cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
+    cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute,
+                        depth_samples > 1 ? *ms_pipeline : *pipeline);
     cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *pipeline_layout, 0, writes);
     cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(push),
                          &push);
     cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
-    Report(fmt::format("on, {}x{}, at {:.1f} {:.1f} {:.1f} from the camera, "
+    Report(fmt::format("on, {}x{} with {} depth samples, at {:.1f} {:.1f} {:.1f} from the camera, "
                        "range {}, mode {}",
-                       width, height, position[0], position[1], position[2],
+                       width, height, depth_samples, position[0], position[1], position[2],
                        settings->range, settings->mode));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);

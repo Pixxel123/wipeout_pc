@@ -7,7 +7,12 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
+#ifdef DEPTH_MS
+// Photo mode draws its scene with four samples a pixel; the first stands for the pixel.
+layout(binding = 0) uniform texture2DMS depth_tex;
+#else
 layout(binding = 0) uniform texture2D depth_tex;
+#endif
 layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
 
 layout(push_constant) uniform Constants {

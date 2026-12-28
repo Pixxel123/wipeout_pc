@@ -67,7 +67,7 @@ public:
 
 private:
     void Apply();
-    void CreatePipeline();
+    void CreatePipelines();
     /// Prints what the light did in this frame when it differs from the frame before.
     void Report(std::string state);
 
@@ -84,6 +84,7 @@ private:
     vk::UniqueDescriptorSetLayout desc_layout;
     vk::UniquePipelineLayout pipeline_layout;
     vk::UniquePipeline pipeline;
+    vk::UniquePipeline ms_pipeline; ///< for a multisampled depth
 };
 
 } // namespace Vulkan
