@@ -2375,7 +2375,12 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
 void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
                                     u64 size) {
     if (PhotoCameraBuffer(stage, buffer_index, size)) {
-        photo_light->OnCamera(static_cast<const float*>(data) + Photo::CameraBufferOffset);
+        // The game's clip space is -1 to 1, so its viewport halves the depth.
+        const auto& regs = Regs();
+        const auto& viewport = regs.viewports[0];
+        photo_light->OnCamera(static_cast<const float*>(data) + Photo::CameraBufferOffset,
+                              regs.viewport_control.zscale_enable ? viewport.zscale : 1.0f,
+                              regs.viewport_control.zoffset_enable ? viewport.zoffset : 0.0f);
     } else if (size == Photo::ModelBufferSize && buffer_index == 0 &&
                stage.pgm_hash == Photo::ModelCaster && photo_light->WantsCasters()) {
         std::memcpy(photo_model.emplace().data(), data, sizeof(Photo::Model));

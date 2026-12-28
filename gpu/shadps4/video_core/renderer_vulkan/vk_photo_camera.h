@@ -46,6 +46,12 @@ struct Camera {
     float scale_x{}, scale_y{};                ///< clip x and y per camera x and y
     float depth_scale{}, depth_offset{};       ///< depth = depth_scale + depth_offset / distance
 
+    /// The viewport's part of the depth: stored = scale * (clip z / w) + offset.
+    void ApplyViewport(float scale, float offset) noexcept {
+        depth_scale = scale * depth_scale + offset;
+        depth_offset *= scale;
+    }
+
     /// (right, up, forward) from the camera to a world position, and back.
     [[nodiscard]] Vec3 ToView(const Vec3& world) const noexcept {
         const Vec3 d{world[0] - position[0], world[1] - position[1], world[2] - position[2]};
@@ -64,8 +70,9 @@ struct Camera {
 inline constexpr unsigned CameraBufferSize = 272;
 inline constexpr unsigned CameraBufferOffset = 16;
 
-/// The camera of a world to clip matrix for row vectors (clip = [world 1] * m), or nothing when
-/// `m` is not a perspective camera with a unit forward axis and square, centred axes.
+/// The camera of a world to clip matrix for row vectors (clip = [world 1] * m), its depth before
+/// the viewport. Nothing when `m` is not a perspective camera with a unit forward axis and square,
+/// centred axes.
 [[nodiscard]] inline std::optional<Camera> ReadCamera(const float* m) noexcept {
     const auto column = [m](int c) { return Vec3{m[c], m[4 + c], m[8 + c]}; };
     const Vec3 x = column(0), y = column(1), z = column(2), w = column(3);

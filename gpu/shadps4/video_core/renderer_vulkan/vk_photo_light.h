@@ -63,8 +63,12 @@ public:
     [[nodiscard]] bool WantsCamera() const noexcept {
         return mode.Active() && !camera;
     }
-    void OnCamera(const float* world_to_clip) {
+    /// `z_scale` and `z_offset`: the viewport's, from the depth in clip space to the stored one.
+    void OnCamera(const float* world_to_clip, float z_scale, float z_offset) {
         camera = Photo::ReadCamera(world_to_clip);
+        if (camera) {
+            camera->ApplyViewport(z_scale, z_offset);
+        }
     }
     /// The game's shadow casters are wanted: photo mode is open.
     [[nodiscard]] bool WantsCasters() const noexcept {

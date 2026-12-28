@@ -64,6 +64,11 @@ static void TestCamera() {
     assert(Near(clip(1) / clip(3), -1.0f * camera->scale_y / 12.0f, 2e-3f));
     const float depth = clip(2) / clip(3);
     assert(Near(camera->depth_offset / (depth - camera->depth_scale), 12.0f, 0.1f));
+    // The game's clip space is -1 to 1: the viewport stores half of it, moved by a half.
+    auto stored = *camera;
+    stored.ApplyViewport(0.5f, 0.5f);
+    const float stored_depth = depth * 0.5f + 0.5f;
+    assert(Near(stored.depth_offset / (stored_depth - stored.depth_scale), 12.0f, 0.1f));
 
     float bad[16] = {};
     assert(!ReadCamera(bad));
