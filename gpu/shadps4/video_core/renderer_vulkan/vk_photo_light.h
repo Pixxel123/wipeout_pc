@@ -2,9 +2,11 @@
 // wipeout: a light placed in the game's photo mode (photo_light.comp).
 // GOW3_PHOTO_LIGHT=<file> turns it on: "x y z red green blue range half [mode]", read again every
 // frame while photo mode is open. x y z are right, up and forward of the camera photo mode opened
-// with; the light stays there while the camera moves. Temporary, until the game's page has it.
+// with; the light stays there while the camera moves. A changed line starts the game's picture
+// again. Temporary, until the game's page has it.
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 
@@ -66,6 +68,16 @@ public:
     void OnFrame(bool paused);
 
 private:
+    /// One line of the file.
+    struct Settings {
+        Photo::Vec3 position{};
+        std::array<float, 3> color{};
+        float range = 0.0f;
+        float half = 0.0f;
+        int mode = 0;
+        bool operator==(const Settings&) const = default;
+    };
+    [[nodiscard]] std::optional<Settings> ReadSettings() const;
     void Apply();
     void CreatePipelines();
     /// Prints what the light did in this frame when it differs from the frame before.
@@ -77,6 +89,7 @@ private:
     Runtime& runtime;
     std::string file;
     std::string reported;
+    std::optional<Settings> shown; ///< the light in the game's current picture
     Photo::Mode mode;
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's

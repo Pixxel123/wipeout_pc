@@ -16,6 +16,8 @@
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/texture_cache/texture_cache.h"
 
+extern "C" void runtime_wipeout_restart_photo(void); // src/probe.c
+
 namespace Vulkan {
 
 namespace {
@@ -29,16 +31,20 @@ struct PushConstants {
     s32 mode;
 };
 
-struct Settings {
-    Photo::Vec3 position{};
-    std::array<float, 3> color{};
-    float range = 0.0f;
-    float half = 0.0f;
-    int mode = 0;
-};
+} // namespace
 
-std::optional<Settings> ReadSettings(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "r");
+PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
+                       VideoCore::TextureCache& texture_cache_, Runtime& runtime_)
+    : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_}, runtime{runtime_} {
+    if (const char* path = std::getenv("GOW3_PHOTO_LIGHT")) {
+        file = path;
+    }
+}
+
+PhotoLight::~PhotoLight() = default;
+
+std::optional<PhotoLight::Settings> PhotoLight::ReadSettings() const {
+    FILE* f = std::fopen(file.c_str(), "r");
     if (!f) {
         return std::nullopt;
     }
@@ -52,18 +58,6 @@ std::optional<Settings> ReadSettings(const std::string& path) {
     }
     return s;
 }
-
-} // namespace
-
-PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
-                       VideoCore::TextureCache& texture_cache_, Runtime& runtime_)
-    : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_}, runtime{runtime_} {
-    if (const char* path = std::getenv("GOW3_PHOTO_LIGHT")) {
-        file = path;
-    }
-}
-
-PhotoLight::~PhotoLight() = default;
 
 void PhotoLight::CreatePipelines() {
     const auto device = instance.GetDevice();
@@ -135,7 +129,11 @@ void PhotoLight::Apply() {
     if (!opening) {
         opening = camera;
     }
-    const auto settings = ReadSettings(file);
+    const auto settings = ReadSettings();
+    if (settings != shown) {
+        shown = settings;
+        runtime_wipeout_restart_photo();
+    }
     if (!settings) {
         Report("off, no light in the file");
         return;
