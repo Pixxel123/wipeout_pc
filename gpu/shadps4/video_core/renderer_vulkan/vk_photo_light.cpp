@@ -125,6 +125,7 @@ void PhotoLight::OnFrame(bool paused) {
     camera.reset();
     color_id = depth_id = {};
     shadow.Clear();
+    unusable_casters = 0;
 }
 
 void PhotoLight::Apply() {
@@ -224,9 +225,9 @@ void PhotoLight::Apply() {
                          &push);
     cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
     Report(fmt::format("on, {}x{} with {} depth samples, at {:.1f} {:.1f} {:.1f} from the camera, "
-                       "range {}, mode {}, {} shadow casters",
+                       "range {}, mode {}, {} shadow casters, {} unusable",
                        width, height, depth_samples, position[0], position[1], position[2],
-                       settings->range, settings->mode, shadow.Count()));
+                       settings->range, settings->mode, shadow.Count(), unusable_casters));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

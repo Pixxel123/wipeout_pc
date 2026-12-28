@@ -73,6 +73,10 @@ public:
     void OnCaster(const PhotoShadow::Caster& caster) {
         shadow.Add(caster);
     }
+    /// One this can't draw, for the log.
+    void OnUnusableCaster() noexcept {
+        ++unusable_casters;
+    }
     /// A finished frame is copied to the display.
     void OnFrame(bool paused);
 
@@ -101,6 +105,7 @@ private:
     std::optional<Settings> shown; ///< the light in the game's current picture
     Photo::Mode mode;
     PhotoShadow shadow;
+    u32 unusable_casters = 0; ///< this frame's
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's
     std::optional<Photo::Camera> opening; ///< the first one since photo mode opened

@@ -1156,7 +1156,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (!bound) {
         return;
     }
-    if (is_indexed && photo_light->WantsCasters() && !pipeline->GetGraphicsKey().mrt_mask) {
+    if (is_indexed && photo_light->WantsCasters()) {
         RecordPhotoCaster(pipeline, index_offset);
     }
     const auto state = BeginRendering(pipeline);
@@ -2327,21 +2327,27 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
 
 void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_offset) {
     const auto& vs = pipeline->GetStage(Shader::SwStage::Vertex);
+    if (vs.pgm_hash != Photo::WorldCaster && vs.pgm_hash != Photo::PlainCaster &&
+        vs.pgm_hash != Photo::ModelCaster) {
+        return;
+    }
+    const auto model = std::exchange(photo_model, std::nullopt);
     const auto& fetch = pipeline->GetFetchShader();
-    if ((vs.pgm_hash != Photo::WorldCaster && vs.pgm_hash != Photo::PlainCaster &&
-         vs.pgm_hash != Photo::ModelCaster) ||
-        !fetch) {
+    if (!fetch || (vs.pgm_hash == Photo::ModelCaster && !model)) {
+        photo_light->OnUnusableCaster();
         return;
     }
     const auto& regs = Regs();
     const auto topology = LiverpoolToVK::PrimitiveType(pipeline->GetGraphicsKey().prim_type);
     if (topology != vk::PrimitiveTopology::eTriangleList &&
         topology != vk::PrimitiveTopology::eTriangleStrip) {
+        photo_light->OnUnusableCaster();
         return;
     }
     const auto position = std::ranges::find(fetch->attributes, 0,
                                             [](const auto& attrib) { return int(attrib.semantic); });
     if (position == fetch->attributes.end()) {
+        photo_light->OnUnusableCaster();
         return;
     }
     const auto vertices = position->GetSharp(vs);
@@ -2349,9 +2355,10 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
     const VAddr indices =
         regs.index_base_address.Address<VAddr>() + VAddr(index_offset) * (index16 ? 2 : 4);
     if (!vertices.base_address || !vertices.GetSize() || !indices || !regs.num_indices) {
+        photo_light->OnUnusableCaster();
         return;
     }
-    PhotoShadow::Caster caster{
+    photo_light->OnCaster({
         .vertices = vertices.base_address,
         .vertex_size = u32(memory->ClampRangeSize(vertices.base_address, vertices.GetSize())),
         .stride = vertices.GetStride(),
@@ -2361,15 +2368,8 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
         .index_type = index16 ? vk::IndexType::eUint16 : vk::IndexType::eUint32,
         .first_vertex = s32(GetDrawOffsets(regs, vs, fetch).first),
         .topology = topology,
-    };
-    if (vs.pgm_hash == Photo::ModelCaster) {
-        if (!photo_model) {
-            return;
-        }
-        caster.model = *photo_model;
-        photo_model.reset();
-    }
-    photo_light->OnCaster(caster);
+        .model = model.value_or(Photo::Unmoved),
+    });
 }
 
 void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
