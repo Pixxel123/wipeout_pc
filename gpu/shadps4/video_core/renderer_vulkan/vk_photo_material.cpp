@@ -78,6 +78,9 @@ void PhotoMaterial::Attach(RenderState& state, u32 samples) {
     attachment.image_layout = vk::ImageLayout::eColorAttachmentOptimal;
     if (!written || current != vk::ImageLayout::eColorAttachmentOptimal) {
         scheduler.EndRendering();
+        if (!written) {
+            current = vk::ImageLayout::eUndefined; // the last frame's are not needed
+        }
         const auto barrier = To(vk::ImageLayout::eColorAttachmentOptimal,
                                 vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                                 vk::AccessFlagBits2::eColorAttachmentWrite |
@@ -106,7 +109,8 @@ vk::ImageView PhotoMaterial::PrepareRead(u32 width, u32 height, u32 samples) {
             cmd.clearColorImage(target, layout, vk::ClearColorValue{}, Whole);
         });
     }
-    record(To(vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
+    // Not eGeneral: AMD's driver would unpack the compressed samples, 66 MB a frame.
+    record(To(vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eComputeShader,
               vk::AccessFlagBits2::eShaderRead));
     return *view;
 }

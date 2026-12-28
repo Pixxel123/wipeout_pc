@@ -281,8 +281,8 @@ void PhotoLight::Apply() {
     const vk::ImageView color_view = view(color, vk::ImageAspectFlagBits::eColor);
 
     scheduler.EndRendering();
-    runtime.Transit(&depth, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
-                    vk::AccessFlagBits2::eShaderRead);
+    runtime.Transit(&depth, vk::ImageLayout::eShaderReadOnlyOptimal,
+                    vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead);
     runtime.Transit(&color, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
                     vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
     runtime.FlushBarriers();
@@ -299,11 +299,11 @@ void PhotoLight::Apply() {
                                                   : *pipeline](vk::CommandBuffer cmdbuf) {
         const vk::DescriptorBufferInfo buffer_info{uniforms, offset, sizeof(Constants)};
         const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
-                                                 .imageLayout = vk::ImageLayout::eGeneral};
+                                                 .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal};
         const vk::DescriptorImageInfo color_info{.imageView = color_view,
                                                  .imageLayout = vk::ImageLayout::eGeneral};
         const vk::DescriptorImageInfo material_info{.imageView = material_view,
-                                                    .imageLayout = vk::ImageLayout::eGeneral};
+                                                    .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal};
         const std::array<vk::WriteDescriptorSet, 5> writes = {{
             {.dstBinding = 0,
              .descriptorCount = 1,
