@@ -66,8 +66,8 @@ namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
 // gow3: FragCoord takes push constant scene_size as native / reduced ratios (#211)
 static constexpr u32 ShaderBinaryVersion = 15u;
-// gow3: HwFragmentRuntimeInfo::per_sample_shading
-static constexpr u32 ShaderMetaVersion = 8u;
+// wipeout: HwFragmentRuntimeInfo::photo_material
+static constexpr u32 ShaderMetaVersion = 9u;
 static constexpr u32 PipelineKeyVersion = 6u; // gow3: GraphicsPipelineKey::ps_iter_samples
 } // namespace Serialization
 
