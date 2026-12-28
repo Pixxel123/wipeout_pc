@@ -68,6 +68,11 @@ struct Camera {
                near(up, other.up, 2e-4f) && std::abs(scale_x - other.scale_x) < 1e-3f;
     }
 
+    /// Around its forward axis in degrees, 0 with a level horizon.
+    [[nodiscard]] float Roll() const noexcept {
+        return std::atan2(right[1], up[1]) * 57.29578f;
+    }
+
     /// (right, up, forward) from the camera to a world position, and back.
     [[nodiscard]] Vec3 ToView(const Vec3& world) const noexcept {
         const Vec3 d{world[0] - position[0], world[1] - position[1], world[2] - position[2]};

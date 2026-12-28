@@ -36,6 +36,7 @@ int __wrap_runtime_memory_region(uintptr_t address, uintptr_t *start, uintptr_t 
 int runtime_wipeout_paused(void) { return 0; }
 void runtime_wipeout_restart_photo(void) {}
 void runtime_wipeout_show_live(void) {}
+void runtime_wipeout_set_photo_roll(float) {}
 int runtime_wipeout_photo_frames(int*) { return -1; }
 void runtime_memory_set_gpu_hooks(void (*map)(uintptr_t, uint64_t),
                                   void (*unmap)(uintptr_t, uint64_t),

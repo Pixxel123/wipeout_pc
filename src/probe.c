@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <inttypes.h>
 #include "runtime_online.h"
@@ -80,6 +81,21 @@ void runtime_wipeout_restart_photo(void) {
     *(volatile float *)(void *)(image+0x103ec3c)=0.0f;
     ((volatile unsigned char *)image)[0x1047e21]=1;
     ((volatile unsigned char *)image)[0x1047e25]=1;
+}
+/* Turns the photo camera around its own forward axis, 0 degrees with a level horizon. The game keeps
+ * its right, up and forward axes, four floats each, and moves them on from there. Only when the
+ * store of the first at 0x582120 is where expected. */
+void runtime_wipeout_set_photo_roll(float degrees) {
+    static const unsigned char store[]={0xc5,0xf8,0x11,0x15,0xc8,0xbe,0x91,0x00}; /* vmovups %xmm2, 0xe9dff0 */
+    if (!photo_state_known() || memcmp(image+0x582120,store,sizeof(store))) return;
+    float *right=(float *)(void *)(image+0xe9dff0), *up=right+4;
+    const float *f=right+8;
+    const float flat=sqrtf(f[0]*f[0]+f[2]*f[2]), length=sqrtf(flat*flat+f[1]*f[1]);
+    if (!(flat>0.01f && length>0.99f && length<1.01f)) return; /* no camera, or straight up or down */
+    const float r[3]={f[2]/flat,0,-f[0]/flat};
+    const float u[3]={f[1]*r[2],f[2]*r[0]-f[0]*r[2],-f[1]*r[0]};
+    const float s=sinf(degrees*3.14159265f/180), c=cosf(degrees*3.14159265f/180);
+    for (int i=0;i<3;++i) { right[i]=r[i]*c+u[i]*s; up[i]=u[i]*c-r[i]*s; }
 }
 /* Shows the frames as they are, as the game does while its photo camera turns: cheaper than starting
  * the picture again every frame. The bytes are those its camera code writes then. */

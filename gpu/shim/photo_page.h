@@ -10,6 +10,7 @@
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
 
 struct ImDrawList;
+struct ImFont;
 
 namespace PhotoPage {
 
@@ -17,9 +18,13 @@ namespace PhotoPage {
 void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
 /// GPU thread: the lamps in the world.
 [[nodiscard]] Vulkan::Photo::Lighting Lighting();
+/// GPU thread: the camera's roll in degrees when the page has just changed it, once each.
+[[nodiscard]] std::optional<int> TakeRoll();
 /// GPU thread: the pause ended, the lamps go.
 void Clear();
 
+/// Present thread, once: the bold font.
+void SetFont(ImFont* bold);
 /// Present thread: where the game's picture is on the screen.
 void SetPicture(float x, float y, float width, float height);
 [[nodiscard]] bool Visible();

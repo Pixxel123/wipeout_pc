@@ -24,6 +24,7 @@ std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 struct Picture {
     float x = 0, y = 0, width = 0, height = 0;
 } picture; // present thread
+ImFont* font = nullptr;
 
 constexpr ImU32 White = IM_COL32(255, 255, 255, 255);
 constexpr ImU32 Grey = IM_COL32(150, 150, 150, 255);
@@ -43,13 +44,11 @@ struct Canvas {
         draw->AddRectFilled(At(x0, y0), At(x1, y1), color);
     }
     [[nodiscard]] float Width(const char* text, float size = 17.0f) const {
-        return ImGui::GetFont()->CalcTextSizeA(size * scale, FLT_MAX, 0.0f, text).x / scale;
+        return font->CalcTextSizeA(size * scale, FLT_MAX, 0.0f, text).x / scale;
     }
-    /// Twice, a little apart: the font has no bold, which the game's menus are in.
+    /// `y`: the middle of its line.
     void Text(float x, float y, ImU32 color, const char* text, float size = 17.0f) const {
-        for (const float shift : {0.0f, 0.7f}) {
-            draw->AddText(ImGui::GetFont(), size * scale, At(x + shift, y - size * 0.58f), color, text);
-        }
+        draw->AddText(font, size * scale, At(x, y - size * 0.58f), color, text);
     }
     void Arrows(float x, float y, ImU32 color) const {
         draw->AddTriangleFilled(At(x - 2, y - 6), At(x - 9, y), At(x - 2, y + 6), color);
@@ -97,7 +96,6 @@ std::string Percent(int value) {
 }
 
 void DrawTabs(const Canvas& c) {
-    const bool lighting = page.CurrentTab() == Page::Tab::Lighting;
     c.Box(ListLeft, 70, ListRight + 40, 100, Black);
     c.Text(ListLeft + 25, 85, Grey, "L1");
     float x = ListLeft + 62;
@@ -109,8 +107,9 @@ void DrawTabs(const Canvas& c) {
         c.Text(x + 12, 85, current ? White : Grey, name);
         x += width + 8;
     };
-    tab("PHOTO MODE", !lighting);
-    tab("LIGHTING", lighting);
+    tab("PHOTO MODE", page.CurrentTab() == Page::Tab::Game);
+    tab("CAMERA", page.CurrentTab() == Page::Tab::Camera);
+    tab("LIGHTING", page.CurrentTab() == Page::Tab::Lighting);
     c.Text(x + 6, 85, Grey, "R1");
 }
 
@@ -120,7 +119,6 @@ void DrawList(const Canvas& c) {
         DrawRow(c, line, r, page.Row() == line);
         ++line;
     };
-    row({.name = "SHIP"});
     for (int i = 0; i < MaxLamps; ++i) {
         const auto& light = page.Slots()[i];
         if (light) {
@@ -159,30 +157,80 @@ void DrawLight(const Canvas& c) {
                   : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
 }
 
-/// The buttons, at the right edge above the game's own.
-void DrawPrompts(const Canvas& c) {
-    struct Prompt {
-        const char *name, *button;
+/// A button of the pad around the middle `x`, `y`.
+void DrawButton(const Canvas& c, float x, float y, std::uint32_t button) {
+    const auto line = [&](float x0, float y0, float x1, float y1) {
+        c.draw->AddLine(c.At(x + x0, y + y0), c.At(x + x1, y + y1), White, 2.0f * c.scale);
     };
-    static constexpr Prompt list[] = {
-        {"SELECT", "CROSS"}, {"DELETE LIGHT", "SQUARE"}, {"BACK", "CIRCLE"}};
-    static constexpr Prompt light[] = {{"IN / OUT", "L2 R2"},       {"MOVE LIGHT", "L"},
-                                       {"ROTATE CAMERA", "R"},      {"LIGHT / CAMERA", "R1"},
-                                       {"SNAP TO CAMERA", "R3"},    {"RESTORE DEFAULT", "SQUARE"},
-                                       {"BACK", "CIRCLE"}};
-    static constexpr Prompt view[] = {{"TILT CAMERA", "L2 R2"}, {"ROTATE CAMERA", "L"},
-                                      {"ZOOM CAMERA", "R"},     {"LIGHT / CAMERA", "R1"},
-                                      {"SNAP TO CAMERA", "R3"}, {"RESTORE DEFAULT", "SQUARE"},
-                                      {"BACK", "CIRCLE"}};
-    const auto prompts = page.Slot() < 0      ? std::span<const Prompt>(list)
-                         : page.MovesCamera() ? std::span<const Prompt>(view)
-                                              : std::span<const Prompt>(light);
-    float y = 645 - 27 * float(prompts.size());
-    for (const auto& prompt : prompts) {
-        c.Box(1000, y - 12, 1254, y + 12, IM_COL32(0, 0, 0, 150));
-        c.Text(1160 - c.Width(prompt.name, 15), y, White, prompt.name, 15);
-        c.Text(1174, y, Grey, prompt.button, 15);
-        y += 27;
+    const auto key = [&](const char* text, float half) {
+        c.draw->AddRect(c.At(x - half, y - 10), c.At(x + half, y + 10), White, 4.0f * c.scale, 0,
+                        2.0f * c.scale);
+        c.Text(x - c.Width(text, 14) / 2, y, White, text, 14);
+    };
+    if (button & (Cross | Square)) {
+        c.draw->AddCircle(c.At(x, y), 11.0f * c.scale, White, 0, 2.0f * c.scale);
+    }
+    switch (button) {
+    case Cross:
+        line(-4.5f, -4.5f, 4.5f, 4.5f);
+        line(-4.5f, 4.5f, 4.5f, -4.5f);
+        break;
+    case Square:
+        c.draw->AddRect(c.At(x - 5, y - 5), c.At(x + 5, y + 5), White, 0.0f, 0, 2.0f * c.scale);
+        break;
+    case L2:
+        key("L2", 17);
+        break;
+    case R2:
+        key("R2", 17);
+        break;
+    case R1:
+        key("R1", 17);
+        break;
+    case L3:
+        key("L", 12);
+        break;
+    case R3:
+        key("R", 12);
+        break;
+    }
+}
+
+/// In place of the game's own help, whose buttons do other things on the page.
+void DrawHelp(const Canvas& c) {
+    struct Help {
+        const char* name;
+        std::uint32_t button, second = 0;
+        const char* press = "";
+    };
+    // L3 and R3 stand for the sticks.
+    static constexpr Help list[] = {{"SELECT", Cross}, {"DELETE LIGHT", Square}};
+    static constexpr Help light[] = {{"MOVE LIGHT", L3},          {"MOVE LIGHT IN / OUT", R2, L2},
+                                     {"ROTATE CAMERA", R3},       {"LIGHT / CAMERA", R1},
+                                     {"LIGHT TO CAMERA", R3, 0, "PRESS"}, {"RESTORE DEFAULT", Square}};
+    static constexpr Help view[] = {{"ROTATE CAMERA", L3},       {"TILT CAMERA", L2, R2},
+                                    {"ZOOM CAMERA", R3},         {"LIGHT / CAMERA", R1},
+                                    {"LIGHT TO CAMERA", R3, 0, "PRESS"}, {"RESTORE DEFAULT", Square}};
+    std::span<const Help> rows;
+    if (page.Slot() >= 0) {
+        rows = page.MovesCamera() ? std::span<const Help>(view) : std::span<const Help>(light);
+    } else if (page.CurrentTab() == Page::Tab::Lighting) {
+        rows = list;
+    } else if (page.Row() == Page::Roll) {
+        rows = std::span<const Help>(light).last(1);
+    }
+    c.Box(ListLeft, 480, 617, 692, IM_COL32(0, 0, 0, 245));
+    float y = 505;
+    for (const Help& row : rows) {
+        if (row.second) {
+            DrawButton(c, 78, y, row.button);
+            DrawButton(c, 122, y, row.second);
+        } else {
+            DrawButton(c, row.press[0] ? 130 : 100, y, row.button);
+            c.Text(52, y, Grey, row.press, 14);
+        }
+        c.Text(182, y, White, row.name, 18);
+        y += 33.4f;
     }
 }
 
@@ -217,8 +265,8 @@ void DrawMarker(ImDrawList* draw, const Light& light, int number, bool current, 
     draw->AddConvexPolyFilled(diamond, 4, color);
     draw->AddPolyline(diamond, 4, shade, ImDrawFlags_Closed, 1.5f * unit);
     const std::string name = std::to_string(number);
-    draw->AddText(ImGui::GetFont(), 14 * unit, {p.x + r + 5 * unit, p.y - 9 * unit}, shade, name.c_str());
-    draw->AddText(ImGui::GetFont(), 14 * unit, {p.x + r + 4 * unit, p.y - 10 * unit}, White, name.c_str());
+    draw->AddText(font, 14 * unit, {p.x + r + 5 * unit, p.y - 9 * unit}, shade, name.c_str());
+    draw->AddText(font, 14 * unit, {p.x + r + 4 * unit, p.y - 10 * unit}, White, name.c_str());
 }
 
 } // namespace
@@ -238,10 +286,25 @@ Vulkan::Photo::Lighting Lighting() {
     return page.ToLighting();
 }
 
+std::optional<int> TakeRoll() {
+    static std::optional<int> taken;
+    std::scoped_lock lock{mutex};
+    const auto wanted = page.WantedRoll();
+    if (wanted == taken) {
+        return {};
+    }
+    taken = wanted;
+    return wanted;
+}
+
 void Clear() {
     std::scoped_lock lock{mutex};
     camera.reset();
     page.Clear();
+}
+
+void SetFont(ImFont* bold) {
+    font = bold;
 }
 
 void SetPicture(float x, float y, float width, float height) {
@@ -255,7 +318,7 @@ bool Visible() {
 
 void Draw(ImDrawList* draw) {
     std::scoped_lock lock{mutex};
-    if (!page.Open() || picture.height <= 0.0f) {
+    if (!font || !page.Open() || picture.height <= 0.0f) {
         return;
     }
     const float scale = std::min(picture.width / 1280.0f, picture.height / 720.0f);
@@ -271,17 +334,22 @@ void Draw(ImDrawList* draw) {
     }
     for (int i = 0; i < MaxLamps; ++i) {
         if (const auto& light = page.Slots()[i]) {
-            const bool current = page.Slot() == i || (page.Slot() < 0 && page.Row() == Page::FirstSlot + i);
+            const bool in_list = page.Slot() < 0 && page.CurrentTab() == Page::Tab::Lighting;
+            const bool current = page.Slot() == i || (in_list && page.Row() == Page::FirstSlot + i);
             DrawMarker(draw, *light, i + 1, current, scale);
         }
     }
     canvas.Box(ListLeft, 100, ListRight + 40, 374, IM_COL32(0, 0, 0, 255));
-    if (page.Slot() < 0) {
+    if (page.Slot() >= 0) {
+        DrawLight(canvas);
+    } else if (page.CurrentTab() == Page::Tab::Lighting) {
         DrawList(canvas);
     } else {
-        DrawLight(canvas);
+        DrawRow(canvas, 0, {.name = "SHIP"}, page.Row() == Page::Ship);
+        DrawRow(canvas, 1, {.name = "ROLL", .value = std::to_string(page.ShownRoll(camera)) + "°"},
+                page.Row() == Page::Roll);
     }
-    DrawPrompts(canvas);
+    DrawHelp(canvas);
 }
 
 } // namespace PhotoPage

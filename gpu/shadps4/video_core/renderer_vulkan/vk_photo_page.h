@@ -70,8 +70,10 @@ struct Light {
 
 class Page {
 public:
-    enum class Tab { Game, Lighting };
-    enum ListRow : int { Ship = 0, FirstSlot = 1, SceneLight = FirstSlot + MaxLamps, ListRows };
+    enum class Tab : int { Game, Camera, Lighting };
+    static constexpr int Tabs = 3;
+    enum CameraRow : int { Ship, Roll, CameraRows };
+    enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
         Visibility, Brightness, Hue, Saturation, Range, Softness, Shadows, Lights, LightRows
     };
@@ -83,9 +85,13 @@ public:
         const float seconds =
             last_time && time_us > last_time ? std::min(float(time_us - last_time) / 1e6f, 0.05f) : 0;
         last_time = time_us;
+        // Held for a moment, as the camera here is a few frames old.
+        if (roll && time_us > roll_until) {
+            roll.reset();
+        }
         const std::uint32_t pressed = Pressed(raw.buttons, time_us);
         // The page takes the buttons that leave photo mode, so it stays without a sign of it.
-        photo |= open && tab == Tab::Lighting;
+        photo |= open && tab != Tab::Game;
         if (!photo) {
             open = false;
         } else if (pressed & Options) {
@@ -102,7 +108,7 @@ public:
         }
         Hide(pad, raw, photo);
         if (time_us < ship_until) {
-            pad.buttons |= ship_button;
+            pad.buttons |= ship_button; // the game's SELECT SHIP
         }
     }
 
@@ -112,9 +118,16 @@ public:
     [[nodiscard]] Tab CurrentTab() const noexcept {
         return tab;
     }
-    /// The row of the slot list, or of the open light.
+    /// The row of the camera tab, the slot list or the open light.
     [[nodiscard]] int Row() const noexcept {
-        return slot >= 0 ? light_row : list_row;
+        return slot >= 0 ? light_row : tab == Tab::Camera ? camera_row : list_row;
+    }
+    /// The camera's roll in degrees that is still to be set.
+    [[nodiscard]] std::optional<int> WantedRoll() const noexcept {
+        return roll;
+    }
+    [[nodiscard]] int ShownRoll(const std::optional<Camera>& camera) const noexcept {
+        return roll ? *roll : camera ? int(std::lround(camera->Roll())) : 0;
     }
     /// The open light, -1 for the list.
     [[nodiscard]] int Slot() const noexcept {
@@ -165,7 +178,7 @@ private:
 
     void OnList(std::uint32_t pressed, std::uint64_t now, const std::optional<Camera>& camera) {
         if (pressed & (L1 | R1)) {
-            tab = tab == Tab::Game ? Tab::Lighting : Tab::Game;
+            tab = Tab((int(tab) + (pressed & R1 ? 1 : Tabs - 1)) % Tabs);
             return;
         }
         if (tab == Tab::Game) {
@@ -176,16 +189,26 @@ private:
             open = false;
             return;
         }
-        Step(list_row, pressed, ListRows);
-        const int side = Side(pressed);
-        if (list_row == Ship) {
-            if (side && now >= ship_next) {
+        if (tab == Tab::Camera) {
+            const int side = Side(pressed);
+            Step(camera_row, pressed, CameraRows);
+            if (camera_row == Roll) {
+                if (camera && (side || (pressed & Square))) {
+                    int degrees = pressed & Square ? 0 : ShownRoll(camera) + side;
+                    degrees += degrees <= -180 ? 360 : degrees > 180 ? -360 : 0;
+                    roll = degrees;
+                    roll_until = now + 500'000;
+                }
+            } else if (side && now >= ship_next) {
                 ship_button = side < 0 ? L1 : R1;
                 ship_until = now + 50'000;
                 ship_next = now + 100'000;
             }
-        } else if (list_row == SceneLight) {
-            scene = pressed & Square ? 100 : std::clamp(scene + side * 5, 0, 200);
+            return;
+        }
+        Step(list_row, pressed, ListRows);
+        if (list_row == SceneLight) {
+            scene = pressed & Square ? 100 : std::clamp(scene + Side(pressed) * 5, 0, 200);
         } else {
             auto& light = slots[list_row - FirstSlot];
             if (pressed & Square) {
@@ -327,10 +350,12 @@ private:
 
     bool open = false;
     Tab tab = Tab::Lighting;
-    int list_row = FirstSlot, light_row = Brightness, slot = -1;
+    int camera_row = Ship, list_row = FirstSlot, light_row = Brightness, slot = -1;
     bool moves_camera = false;
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
+    std::optional<int> roll;
+    std::uint64_t roll_until = 0;
     std::uint32_t last_buttons = 0, hidden = 0, ship_button = 0;
     bool hide_l2 = false, hide_r2 = false;
     std::uint64_t last_time = 0, repeat_at = 0, ship_until = 0, ship_next = 0;

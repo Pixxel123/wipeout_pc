@@ -24,6 +24,7 @@
 // src/probe.c
 extern "C" void runtime_wipeout_restart_photo(void);
 extern "C" void runtime_wipeout_show_live(void);
+extern "C" void runtime_wipeout_set_photo_roll(float degrees);
 extern "C" int runtime_wipeout_photo_frames(int* all);
 
 namespace Vulkan {
@@ -153,6 +154,10 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
         PhotoPage::Clear();
     }
     PhotoPage::SetScene(mode.Shown(), camera);
+    if (const auto roll = PhotoPage::TakeRoll(); roll && mode.Shown()) {
+        runtime_wipeout_set_photo_roll(float(*roll));
+        runtime_wipeout_restart_photo();
+    }
     // The picture's first frames were lit without some surfaces: take it again.
     const bool known = surfaces > 0 && pending == 0;
     if (known && !surfaces_known) {

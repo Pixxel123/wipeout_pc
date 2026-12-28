@@ -93,21 +93,36 @@ int main() {
     { // The game's own tab: its list works, Circle leaves photo mode and the page with it.
         Player p;
         p.Press(Options);
+        p.Press(L1);
+        assert(p.page.CurrentTab() == Page::Tab::Camera);
         assert(p.Press(L1) == 0 && p.page.CurrentTab() == Page::Tab::Game);
         assert(p.Press(Down) == Down && p.Press(Cross) == Cross && p.Press(R1) == 0);
+        p.Press(R1);
         assert(p.page.CurrentTab() == Page::Tab::Lighting);
-        p.Press(L1);
+        p.Press(R1);
         assert(p.Press(Circle) == Circle && !p.page.Open());
     }
     { // The ship row passes one short press on.
         Player p;
         p.Press(Options);
-        p.Press(Up); // from the first slot
-        assert(p.page.Row() == Page::Ship);
+        p.Press(L1);
         assert(p.Hold({.buttons = Right}).buttons == R1);
         assert(p.Hold({.buttons = Right}, 80).buttons == 0);
         p.Hold({}, 100);
         assert(p.Hold({.buttons = Left}).buttons == L1);
+        p.Hold({}, 100);
+        p.Hold({}, 100);
+        // Roll: from the camera's own, one degree a press.
+        p.Press(Down);
+        assert(p.page.Row() == Page::Roll && p.page.ShownRoll(TestCamera()) == 0);
+        assert(p.Press(Left) == 0 && p.page.WantedRoll() == -1);
+        p.Press(Left);
+        assert(p.page.WantedRoll() == -2 && p.page.ShownRoll(TestCamera()) == -2);
+        p.Press(Square);
+        assert(p.page.WantedRoll() == 0);
+        p.Hold({}, 1000);
+        assert(!p.page.WantedRoll());
+        assert(p.Press(Circle) == 0 && !p.page.Open());
     }
     { // A lamp: added in front of the camera, changed, deleted.
         Player p;
@@ -176,7 +191,6 @@ int main() {
     { // The game's own light.
         Player p;
         p.Press(Options);
-        p.Press(Up);
         p.Press(Up);
         assert(p.page.Row() == Page::SceneLight);
         p.Press(Left);
