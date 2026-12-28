@@ -569,6 +569,9 @@ add_executable(scene-signature-test EXCLUDE_FROM_ALL ../tests/test_scene_signatu
 target_compile_options(scene-signature-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_include_directories(scene-signature-test PRIVATE shim shadps4)
 target_link_libraries(scene-signature-test PRIVATE Vulkan::Headers)
+add_executable(photo-camera-test EXCLUDE_FROM_ALL ../tests/test_photo_camera.cpp)
+target_compile_options(photo-camera-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(photo-camera-test PRIVATE shadps4)
 
 add_executable(resident-slab-test EXCLUDE_FROM_ALL ../tests/test_resident_slab.cpp)
 target_compile_options(resident-slab-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
