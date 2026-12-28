@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: the lamps placed in the game's photo mode and the level of the game's own light
 // (photo_light.comp). GOW3_PHOTO_LIGHT=<file> turns it on: its lines (vk_photo_lamps.h) are read
-// again every frame while photo mode is open. The lamps stand where the camera that photo mode opened
-// with had them and stay there while the camera moves. A change starts the game's picture again.
+// again every frame while photo mode is open. The lamps stay where they were placed while the camera
+// moves. A change starts the game's picture again.
 // The file is temporary, until the game's page has the lamps.
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 
@@ -117,7 +118,8 @@ private:
     int finished_frames = 0;  ///< since the game's picture was complete
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's
-    std::optional<Photo::Camera> opening; ///< the first one since photo mode opened
+    /// Where the lamps were placed from; the first is the camera photo mode opened with.
+    std::array<std::optional<Photo::Camera>, Photo::MaxLamps> places;
     vk::UniqueDescriptorSetLayout desc_layout;
     vk::UniquePipelineLayout pipeline_layout;
     vk::UniquePipeline pipeline;

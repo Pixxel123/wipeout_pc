@@ -29,6 +29,10 @@ int main() {
     assert(all.lamps[0].lights == Lamp::Ships && !all.lamps[0].shadows);
     assert(all.lamps[1].lights == Lamp::Track && all.lamps[1].shadows);
 
+    const auto placed = ParseLighting("1 0 0 1 1 1 5\nhere 2\n2 0 0 1 1 1 5\nhere 9\n3 0 0 1 1 1 5");
+    assert(placed.count == 3 && placed.lamps[0].place == 0 && placed.lamps[1].place == 2 &&
+           placed.lamps[2].place == 0);
+
     assert(ParseLighting("scene 0").Changes() && ParseLighting("scene 0").count == 0);
     assert(ParseLighting("scene -1").scene == 1.0f);
     assert(ParseLighting("1 2 3 4 5 6 7") == ParseLighting("1 2 3 4 5 6 7 0.3"));

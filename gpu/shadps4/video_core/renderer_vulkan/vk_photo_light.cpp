@@ -135,7 +135,7 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     mode.OnFrame(paused);
     if (mode.Active() != was_active) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
-        opening.reset();
+        places = {};
     }
     // The picture's first frames were lit without some surfaces: take it again.
     const bool known = surfaces > 0 && pending == 0;
@@ -159,8 +159,8 @@ void PhotoLight::Apply() {
         Report(!color_id || !depth_id ? "off, no scene pass" : "off, no camera");
         return;
     }
-    if (!opening) {
-        opening = camera;
+    if (!places[0]) {
+        places[0] = camera;
     }
     if (const auto wanted = ReadLighting(); wanted != shown) {
         shown = wanted;
@@ -212,7 +212,11 @@ void PhotoLight::Apply() {
     std::array<std::optional<PhotoShadow::View>, Photo::MaxLamps> views;
     for (int n = 0; n < shown.count; ++n) {
         const Photo::Lamp& lamp = shown.lamps[n];
-        auto position = opening->ToWorld(lamp.position);
+        auto& place = places[lamp.place];
+        if (!place) {
+            place = camera;
+        }
+        auto position = place->ToWorld(lamp.position);
         auto& out = constants.lamps[n];
         for (int i = 0; i < 3; ++i) {
             position[i] += lamp.size * inside[i];
@@ -229,7 +233,8 @@ void PhotoLight::Apply() {
     }
     shadow.Render(std::span{views}.first(shown.count));
     if (++lit_frames == 300) {
-        std::printf("Photo light: %u shadow maps drawn in 300 frames\n", shadow.TakeDrawn());
+        std::printf("Photo light: %u shadow maps of %zu casters drawn in 300 frames\n",
+                    shadow.TakeDrawn(), shadow.Count());
         lit_frames = 0;
     }
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
@@ -295,9 +300,9 @@ void PhotoLight::Apply() {
         cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
     });
     Report(fmt::format("on, {}x{} with {} depth samples, {} lamps, the game's light at {}, show {}, "
-                       "{} shadow casters, {} unusable",
+                       "{} unusable casters",
                        width, height, depth_samples, shown.count, shown.scene, shown.show,
-                       shadow.Count(), unusable_casters));
+                       unusable_casters));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

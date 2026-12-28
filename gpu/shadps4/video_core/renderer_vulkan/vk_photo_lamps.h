@@ -4,8 +4,10 @@
 //
 // GOW3_PHOTO_LIGHT=<file> sets them until the game's page has them. A line for each lamp:
 //   x y z red green blue range [size [shine [lights [shadows]]]]
-// and one for the picture, if wanted:
-//   scene <level> [paint [show]]
+// and if wanted
+//   scene <level> [paint [show]]   for the picture
+//   here <1-4>                     the lamps below stand where the camera has them that is on the
+//                                  screen when the number first appears
 #pragma once
 
 #include <algorithm>
@@ -20,7 +22,8 @@ inline constexpr int MaxLamps = 5;
 struct Lamp {
     enum Lights : int { Everything = 0, Ships = 1, Track = 2 };
 
-    std::array<float, 3> position{}; ///< right, up and forward of the camera photo mode opened with
+    std::array<float, 3> position{}; ///< right, up and forward of the camera of `place`
+    int place = 0;                   ///< 0: the camera photo mode opened with
     std::array<float, 3> color{};
     float range = 12.0f;
     float size = 0.3f;  ///< its radius: soft shadows
@@ -49,6 +52,7 @@ struct Lighting {
 /// Lines that make no sense are left out, and lamps past the last.
 [[nodiscard]] inline Lighting ParseLighting(const std::string& text) {
     Lighting out;
+    int place = 0;
     for (std::size_t start = 0; start < text.size();) {
         const std::size_t end = std::min(text.find('\n', start), text.size());
         const std::string line = text.substr(start, end - start);
@@ -63,7 +67,12 @@ struct Lighting {
             }
             continue;
         }
+        if (int n = 0; std::sscanf(line.c_str(), " here %d", &n) == 1) {
+            place = n > 0 && n < MaxLamps ? n : 0;
+            continue;
+        }
         Lamp lamp;
+        lamp.place = place;
         int shadows = 1;
         const int fields = std::sscanf(
             line.c_str(), "%f %f %f %f %f %f %f %f %f %d %d", &lamp.position[0], &lamp.position[1],
