@@ -24,6 +24,7 @@ layout(push_constant) uniform Constants {
     vec2 depth_param; // depth = x + y / distance
     ivec2 size;
     int mode;          // 0: light, 1: show the normals, 2: show what the light reaches
+    float shine;       // how much of Shine() the surfaces have
     vec2 shadow_param; // shadow map depth = x + y / distance along the face's axis
 };
 
@@ -51,6 +52,21 @@ float Reached(vec3 centre, vec3 normal) {
     const vec3 along = abs(ray);
     const float axis = max(along.x, max(along.y, along.z));
     return texture(shadow_map, vec4(ray, shadow_param.x + shadow_param.y / axis));
+}
+
+// The shine of a painted or polished surface (GGX, clear coat: 4% straight on, all of it at a
+// glancing angle), against a white matt one. The game keeps no gloss, so it is the same for all.
+float Shine(vec3 normal, vec3 to_light, vec3 to_eye) {
+    const float alpha2 = 0.0081; // roughness 0.3
+    const vec3 middle = normalize(to_light + to_eye);
+    const float nl = max(dot(normal, to_light), 0.0);
+    const float nv = max(dot(normal, to_eye), 1e-3);
+    const float nm = max(dot(normal, middle), 0.0);
+    const float d = nm * nm * (alpha2 - 1.0) + 1.0;
+    const float masking = nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2) +
+                          nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2);
+    const float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(to_eye, middle), 0.0), 5.0);
+    return alpha2 / (d * d) * 0.5 / max(masking, 1e-4) * fresnel;
 }
 
 void main() {
@@ -96,6 +112,7 @@ void main() {
     const float window = (1.0 - edge * edge) * (1.0 - edge * edge);
     const vec3 scene = imageLoad(color_img, pixel).rgb;
     const vec3 surface = scene / (max(scene.r, max(scene.g, scene.b)) + color.w);
+    const float gloss = shine * Shine(normal, normalize(to_light), normalize(-centre));
     const vec3 light = color.rgb * (reached * facing * window / (dist2 + 1.0));
-    imageStore(color_img, pixel, vec4(scene + surface * light, 0.0));
+    imageStore(color_img, pixel, vec4(scene + (surface + gloss) * light, 0.0));
 }

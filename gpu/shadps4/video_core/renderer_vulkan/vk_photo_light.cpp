@@ -31,7 +31,7 @@ struct PushConstants {
     std::array<float, 2> depth_param;
     std::array<s32, 2> size;
     s32 mode;
-    s32 pad = 0;
+    float shine;
     std::array<float, 2> shadow_param;
 };
 
@@ -55,12 +55,12 @@ std::optional<PhotoLight::Settings> PhotoLight::ReadSettings() const {
         return std::nullopt;
     }
     Settings s;
-    const int fields = std::fscanf(f, "%f %f %f %f %f %f %f %f %d %f", &s.position[0], &s.position[1],
+    const int fields = std::fscanf(f, "%f %f %f %f %f %f %f %f %d %f %f", &s.position[0], &s.position[1],
                                    &s.position[2], &s.color[0], &s.color[1], &s.color[2], &s.range,
-                                   &s.half, &s.mode, &s.size);
+                                   &s.half, &s.mode, &s.size, &s.shine);
     std::fclose(f);
     if (fields < 8 || !(s.range > 0.0f) || !(s.half > 0.0f) ||
-        !(s.size >= 0.0f)) {
+        !(s.size >= 0.0f) || !(s.shine >= 0.0f)) {
         return std::nullopt;
     }
     return s;
@@ -211,6 +211,7 @@ void PhotoLight::Apply() {
         .depth_param = {camera->depth_scale, camera->depth_offset},
         .size = {s32(width), s32(height)},
         .mode = settings->mode,
+        .shine = settings->shine,
         .shadow_param = shadow_param,
     };
     const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
