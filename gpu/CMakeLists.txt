@@ -137,6 +137,7 @@ add_host_shader(camera_motion.comp camera_motion_comp)
 add_host_shader(upscale_merge.comp upscale_merge_comp)
 add_host_shader(upscale_merge.comp upscale_merge_r11_comp SCENE_R11G11B10=1)
 add_host_shader(game_motion.comp game_motion_comp)
+add_host_shader(photo_light.comp photo_light_comp)
 add_host_shader(upscale_reactive.comp upscale_reactive_comp)
 add_host_shader(taa.comp taa_comp)
 # taa.comp while every A/B switch is off (vk_temporal_upscaler.cpp RecordTaa).

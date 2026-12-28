@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "video_core/renderer_vulkan/vk_photo_light.h"
+
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+
+#include "video_core/host_shaders/photo_light_comp.h"
+#include "video_core/renderer_vulkan/vk_instance.h"
+#include "video_core/renderer_vulkan/vk_runtime.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_shader_util.h"
+#include "video_core/texture_cache/texture_cache.h"
+
+namespace Vulkan {
+
+namespace {
+
+struct PushConstants {
+    std::array<float, 4> position;
+    std::array<float, 4> color;
+    std::array<float, 2> view_scale;
+    std::array<float, 2> depth_param;
+    std::array<s32, 2> size;
+    s32 mode;
+};
+
+struct Settings {
+    Photo::Vec3 position{};
+    std::array<float, 3> color{};
+    float range = 0.0f;
+    float half = 0.0f;
+    int mode = 0;
+};
+
+std::optional<Settings> ReadSettings(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) {
+        return std::nullopt;
+    }
+    Settings s;
+    const int fields = std::fscanf(f, "%f %f %f %f %f %f %f %f %d", &s.position[0], &s.position[1],
+                                   &s.position[2], &s.color[0], &s.color[1], &s.color[2], &s.range,
+                                   &s.half, &s.mode);
+    std::fclose(f);
+    if (fields < 8 || !(s.range > 0.0f) || !(s.half > 0.0f)) {
+        return std::nullopt;
+    }
+    return s;
+}
+
+} // namespace
+
+PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
+                       VideoCore::TextureCache& texture_cache_, Runtime& runtime_)
+    : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_}, runtime{runtime_} {
+    if (const char* path = std::getenv("GOW3_PHOTO_LIGHT")) {
+        file = path;
+    }
+}
+
+PhotoLight::~PhotoLight() = default;
+
+void PhotoLight::CreatePipeline() {
+    const auto device = instance.GetDevice();
+    const std::array<vk::DescriptorSetLayoutBinding, 2> bindings = {{
+        {.binding = 0,
+         .descriptorType = vk::DescriptorType::eSampledImage,
+         .descriptorCount = 1,
+         .stageFlags = vk::ShaderStageFlagBits::eCompute},
+        {.binding = 1,
+         .descriptorType = vk::DescriptorType::eStorageImage,
+         .descriptorCount = 1,
+         .stageFlags = vk::ShaderStageFlagBits::eCompute},
+    }};
+    desc_layout = Check(device.createDescriptorSetLayoutUnique({
+        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+        .bindingCount = static_cast<u32>(bindings.size()),
+        .pBindings = bindings.data(),
+    }));
+    const vk::PushConstantRange range{.stageFlags = vk::ShaderStageFlagBits::eCompute,
+                                      .offset = 0,
+                                      .size = sizeof(PushConstants)};
+    pipeline_layout = Check(device.createPipelineLayoutUnique({
+        .setLayoutCount = 1,
+        .pSetLayouts = &*desc_layout,
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &range,
+    }));
+    const auto module = CompileSPV(PHOTO_LIGHT_COMP, device);
+    pipeline = Check(device.createComputePipelineUnique(
+        {}, vk::ComputePipelineCreateInfo{
+                .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
+                          .module = module,
+                          .pName = "main"},
+                .layout = *pipeline_layout,
+            }));
+    device.destroyShaderModule(module);
+}
+
+void PhotoLight::OnFrame(bool paused) {
+    const bool was_active = mode.Active();
+    mode.OnFrame(paused);
+    if (mode.Active() != was_active) {
+        std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
+        opening.reset();
+    }
+    camera.reset();
+}
+
+void PhotoLight::Apply(VideoCore::ImageId color_id, VideoCore::ImageId depth_id) {
+    if (!mode.Active() || !camera || !color_id || !depth_id) {
+        return;
+    }
+    if (!opening) {
+        opening = camera;
+        std::printf("Photo light: camera at %g %g %g\n", camera->position[0], camera->position[1],
+                    camera->position[2]);
+    }
+    const auto settings = ReadSettings(file);
+    if (!settings) {
+        return;
+    }
+    auto& color = texture_cache.GetImage(color_id);
+    auto& depth = texture_cache.GetImage(depth_id);
+    const u32 width = color.info.size.width, height = color.info.size.height;
+    if (color.info.pixel_format != vk::Format::eB10G11R11UfloatPack32 ||
+        depth.info.pixel_format != vk::Format::eD32Sfloat || depth.info.size.width != width ||
+        depth.info.size.height != height ||
+        !(color.usage_flags & vk::ImageUsageFlagBits::eStorage)) {
+        static bool printed = false;
+        if (!printed) {
+            printed = true;
+            std::printf("Photo light: scene %s %ux%u, depth %s %ux%u: not usable\n",
+                        vk::to_string(color.info.pixel_format).c_str(), width, height,
+                        vk::to_string(depth.info.pixel_format).c_str(), depth.info.size.width,
+                        depth.info.size.height);
+        }
+        return;
+    }
+    if (!pipeline) {
+        CreatePipeline();
+    }
+    const auto device = instance.GetDevice();
+    const auto view = [&](const VideoCore::Image& image, vk::ImageAspectFlags aspect) {
+        return Check(device.createImageView({
+            .image = image.GetImage(),
+            .viewType = vk::ImageViewType::e2D,
+            .format = image.info.pixel_format,
+            .subresourceRange = {aspect, 0, 1, 0, 1},
+        }));
+    };
+    const vk::ImageView depth_view = view(depth, vk::ImageAspectFlagBits::eDepth);
+    const vk::ImageView color_view = view(color, vk::ImageAspectFlagBits::eColor);
+
+    scheduler.EndRendering();
+    runtime.Transit(&depth, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
+                    vk::AccessFlagBits2::eShaderRead);
+    runtime.Transit(&color, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
+                    vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
+    runtime.FlushBarriers();
+
+    const auto position = camera->ToView(opening->ToWorld(settings->position));
+    const PushConstants push{
+        .position = {position[0], position[1], position[2], settings->range},
+        .color = {settings->color[0], settings->color[1], settings->color[2], settings->half},
+        .view_scale = {1.0f / camera->scale_x, 1.0f / camera->scale_y},
+        .depth_param = {camera->depth_scale, camera->depth_offset},
+        .size = {s32(width), s32(height)},
+        .mode = settings->mode,
+    };
+    const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
+                                             .imageLayout = vk::ImageLayout::eGeneral};
+    const vk::DescriptorImageInfo color_info{.imageView = color_view,
+                                             .imageLayout = vk::ImageLayout::eGeneral};
+    const std::array<vk::WriteDescriptorSet, 2> writes = {{
+        {.dstBinding = 0,
+         .descriptorCount = 1,
+         .descriptorType = vk::DescriptorType::eSampledImage,
+         .pImageInfo = &depth_info},
+        {.dstBinding = 1,
+         .descriptorCount = 1,
+         .descriptorType = vk::DescriptorType::eStorageImage,
+         .pImageInfo = &color_info},
+    }};
+    const auto cmdbuf = scheduler.CommandBuffer();
+    cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
+    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *pipeline_layout, 0, writes);
+    cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(push),
+                         &push);
+    cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    scheduler.DeferOperation([device, depth_view, color_view] {
+        device.destroyImageView(depth_view);
+        device.destroyImageView(color_view);
+    });
+}
+
+} // namespace Vulkan

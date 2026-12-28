@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: one round light placed in photo mode, added to the finished linear scene colour before
+// the game's exposure and bloom. The game keeps no normals or surface colours: the normal comes
+// from the depth of the neighbouring pixels, the surface colour is guessed from the lit one.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform texture2D depth_tex;
+layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
+
+layout(push_constant) uniform Constants {
+    vec4 position; // camera space (right, up, forward); w: range
+    vec4 color;    // w: scene brightness at which a surface counts as half white
+    vec2 view_scale;  // camera x and y at distance 1 for clip 1
+    vec2 depth_param; // depth = x + y / distance
+    ivec2 size;
+    int mode; // 0: light, 1: show the normals
+};
+
+vec3 ViewPosition(ivec2 pixel) {
+    pixel = clamp(pixel, ivec2(0), size - 1);
+    const float depth = texelFetch(depth_tex, pixel, 0).r;
+    const float distance_ = depth_param.y / min(depth - depth_param.x, -1e-7);
+    const vec2 clip = (vec2(pixel) + 0.5) / vec2(size) * 2.0 - 1.0;
+    return vec3(clip.x * view_scale.x, -clip.y * view_scale.y, 1.0) * distance_;
+}
+
+// Along each axis the neighbour closer in depth: the other may lie on another surface.
+vec3 Slope(ivec2 pixel, vec3 centre, ivec2 step_) {
+    const vec3 next = ViewPosition(pixel + step_) - centre;
+    const vec3 last = centre - ViewPosition(pixel - step_);
+    return abs(next.z) < abs(last.z) ? next : last;
+}
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    const vec3 centre = ViewPosition(pixel);
+    const vec3 to_light = position.xyz - centre;
+    const float dist2 = dot(to_light, to_light);
+    const float range2 = position.w * position.w;
+    if (mode == 0 && dist2 >= range2) {
+        return;
+    }
+    // At the frame's edge both neighbours can be the pixel itself.
+    const bvec2 low = lessThan(pixel, ivec2(1)), high = greaterThanEqual(pixel, size - 1);
+    const vec3 dx = low.x ? ViewPosition(pixel + ivec2(1, 0)) - centre
+                  : high.x ? centre - ViewPosition(pixel - ivec2(1, 0))
+                           : Slope(pixel, centre, ivec2(1, 0));
+    const vec3 dy = low.y ? ViewPosition(pixel + ivec2(0, 1)) - centre
+                  : high.y ? centre - ViewPosition(pixel - ivec2(0, 1))
+                           : Slope(pixel, centre, ivec2(0, 1));
+    vec3 normal = cross(dx, dy);
+    normal *= inversesqrt(max(dot(normal, normal), 1e-20));
+    if (dot(normal, centre) > 0.0) {
+        normal = -normal; // towards the camera
+    }
+    if (mode == 1) {
+        imageStore(color_img, pixel, vec4(normal * 0.5 + 0.5, 0.0));
+        return;
+    }
+    const float facing = dot(normal, to_light) * inversesqrt(max(dist2, 1e-6));
+    if (facing <= 0.0) {
+        return;
+    }
+    const float edge = dist2 / range2;
+    const float window = (1.0 - edge * edge) * (1.0 - edge * edge);
+    const vec3 scene = imageLoad(color_img, pixel).rgb;
+    const vec3 surface = scene / (max(scene.r, max(scene.g, scene.b)) + color.w);
+    const vec3 light = color.rgb * (facing * window / (dist2 + 1.0));
+    imageStore(color_img, pixel, vec4(scene + surface * light, 0.0));
+}

@@ -10,6 +10,7 @@
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/vk_bind_helper.h"
 #include "video_core/renderer_vulkan/vk_camera_motion.h"
+#include "video_core/renderer_vulkan/vk_photo_light.h"
 #include "video_core/renderer_vulkan/vk_constant_ring.h"
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
 #include "video_core/renderer_vulkan/vk_object_motion.h"
@@ -247,6 +248,9 @@ private:
     AmdGpu::CbDbExtent CbExtent(u32 index) const;
     AmdGpu::CbDbExtent DbExtent() const;
 
+    /// wipeout: this binding holds the camera of the main scene and photo mode wants it.
+    [[nodiscard]] bool PhotoCameraBuffer(const Shader::Info& stage, u32 buffer_index,
+                                         u64 size) const;
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                      Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data, u32& write_index);
@@ -337,6 +341,8 @@ private:
     PipelineCache pipeline_cache;
     std::unique_ptr<DrawPreparation> draw_prep;
     std::unique_ptr<CameraMotion> camera_motion; // gow3: motion vectors (docs/upscaler.md)
+    std::unique_ptr<PhotoLight> photo_light; // wipeout: a light placed in photo mode
+    VideoCore::ImageId photo_scene_color{};  ///< this frame's main scene colour
     std::unique_ptr<SceneTargets> scene_targets;
     bool scene_started = false;
     bool scene_native_seen = false; ///< #211: WipEout's scene pass gave the scene size

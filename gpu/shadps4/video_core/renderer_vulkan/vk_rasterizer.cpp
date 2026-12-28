@@ -36,6 +36,8 @@
 #include "video_core/texture_cache/texture_cache.h"
 #include "video_core/texture_cache/trace_range.h"
 
+extern "C" int runtime_wipeout_paused(void); // src/probe.c
+
 namespace Vulkan {
 
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
@@ -68,6 +70,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     object_motion = std::make_unique<ObjectMotion>(instance, scheduler);
     camera_motion = std::make_unique<CameraMotion>(instance, scheduler, texture_cache, runtime);
     camera_motion->SetObjectMotion(object_motion.get());
+    photo_light = std::make_unique<PhotoLight>(instance, scheduler, texture_cache, runtime);
     upscaler = std::make_unique<TemporalUpscaler>(instance, scheduler, texture_cache, runtime,
                                                   *camera_motion, *scene_targets);
     if (!EmulatorSettings.IsNullGPU()) {
@@ -360,6 +363,7 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
         camera_motion->OnGBufferPass(db_desc.first);
         camera_motion->OnGameMotion(cb_descs[2].first);
         upscaler->OnSceneColor(cb_descs[0].first);
+        photo_scene_color = cb_descs[0].first;
         // #211: the scene is 1920x1080, or what the render resolution patch or PS4 Pro mode
         // makes it (3840x2160); the presets divide that. The largest scene pass seen, so two
         // sizes in one session cannot make it switch back and forth.
@@ -1095,6 +1099,10 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (new_display_frame && camera_motion->Enabled()) {
         scene_started = false;
         camera_motion->OnDisplayPass(cb_descs[0].first);
+        if (photo_light->Enabled()) {
+            photo_light->OnFrame(runtime_wipeout_paused() != 0);
+            photo_scene_color = {};
+        }
         if (upscaler->OnFrameStart()) {
             object_motion->InvalidateHistory();
             camera_motion->InvalidateHistory();
@@ -1122,7 +1130,16 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (upscaler->Enabled() && std::popcount(pipeline->GetGraphicsKey().mrt_mask) == 1) {
         // wipeout: before the first pass reading the finished scene (a color target means a
         // pixel shader).
-        upscaler->OnPixelShader(pipeline->GetStage(Shader::SwStage::Fragment).pgm_hash);
+        const u64 ps_hash = pipeline->GetStage(Shader::SwStage::Fragment).pgm_hash;
+        if (photo_light->Enabled()) {
+            photo_light->OnPixelShader(ps_hash);
+            // Before the upscaler, which smooths the lit scene with the rest. Not with a reduced
+            // scene: its pixels are in another image.
+            if (upscaler->ReadsFinishedScene(ps_hash) && !scene_targets->Reduced()) {
+                photo_light->Apply(photo_scene_color, camera_motion->Depth());
+            }
+        }
+        upscaler->OnPixelShader(ps_hash);
         const auto& viewport = Regs().viewports[0];
         upscaler->OnDraw(pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash,
                          cb_descs[0].first, db_desc.first,
@@ -2305,6 +2322,13 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
     return true;
 }
 
+bool Rasterizer::PhotoCameraBuffer(const Shader::Info& stage, u32 buffer_index,
+                                   u64 size) const {
+    return size == Photo::CameraBufferSize && buffer_index == 0 && photo_light->WantsCamera() &&
+           stage.sw_stage == Shader::SwStage::Vertex && db_desc.first &&
+           db_desc.first == camera_motion->Depth();
+}
+
 void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                              Shader::Backend::Bindings& binding,
                              Shader::PushData& push_data, u32& write_index) {
@@ -2323,6 +2347,11 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                      constant_ring->Data(ring->offset), ring->size);
             }
             if (!desc.IsSpecial()) {
+                if (PhotoCameraBuffer(stage, buffer_index, ring->size)) {
+                    photo_light->OnCamera(
+                        reinterpret_cast<const float*>(constant_ring->Data(ring->offset)) +
+                        Photo::CameraBufferOffset);
+                }
                 if (ring->size == 864 && gbuffer_draw &&
                     memory->IsValidGpuMapping(ring->address, 0)) {
                     camera_motion->OnConstants(reinterpret_cast<const float*>(ring->address));
@@ -2384,6 +2413,11 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
+            if (PhotoCameraBuffer(stage, buffer_index, vsharp.GetSize()) &&
+                memory->IsValidGpuMapping(vsharp.base_address, vsharp.GetSize())) {
+                photo_light->OnCamera(reinterpret_cast<const float*>(vsharp.base_address) +
+                                      Photo::CameraBufferOffset);
+            }
             if (vsharp.GetSize() == 864 && gbuffer_draw &&
                 memory->IsValidGpuMapping(vsharp.base_address, 0)) {
                 camera_motion->OnConstants(reinterpret_cast<const float*>(vsharp.base_address));
