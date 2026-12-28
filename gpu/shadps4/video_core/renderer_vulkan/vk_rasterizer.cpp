@@ -70,7 +70,8 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     object_motion = std::make_unique<ObjectMotion>(instance, scheduler);
     camera_motion = std::make_unique<CameraMotion>(instance, scheduler, texture_cache, runtime);
     camera_motion->SetObjectMotion(object_motion.get());
-    photo_light = std::make_unique<PhotoLight>(instance, scheduler, texture_cache, runtime);
+    photo_light = std::make_unique<PhotoLight>(instance, scheduler, texture_cache, buffer_cache,
+                                               runtime);
     upscaler = std::make_unique<TemporalUpscaler>(instance, scheduler, texture_cache, runtime,
                                                   *camera_motion, *scene_targets);
     if (!EmulatorSettings.IsNullGPU()) {
@@ -1154,6 +1155,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     draw_inputs.pending = false;
     if (!bound) {
         return;
+    }
+    if (is_indexed && photo_light->WantsCasters() && !pipeline->GetGraphicsKey().mrt_mask) {
+        RecordPhotoCaster(pipeline, index_offset);
     }
     const auto state = BeginRendering(pipeline);
 
@@ -2321,6 +2325,63 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
     return true;
 }
 
+void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_offset) {
+    const auto& vs = pipeline->GetStage(Shader::SwStage::Vertex);
+    const auto& fetch = pipeline->GetFetchShader();
+    if ((vs.pgm_hash != Photo::WorldCaster && vs.pgm_hash != Photo::PlainCaster &&
+         vs.pgm_hash != Photo::ModelCaster) ||
+        !fetch) {
+        return;
+    }
+    const auto& regs = Regs();
+    const auto topology = LiverpoolToVK::PrimitiveType(pipeline->GetGraphicsKey().prim_type);
+    if (topology != vk::PrimitiveTopology::eTriangleList &&
+        topology != vk::PrimitiveTopology::eTriangleStrip) {
+        return;
+    }
+    const auto position = std::ranges::find(fetch->attributes, 0,
+                                            [](const auto& attrib) { return int(attrib.semantic); });
+    if (position == fetch->attributes.end()) {
+        return;
+    }
+    const auto vertices = position->GetSharp(vs);
+    const bool index16 = regs.index_buffer_type.index_type == AmdGpu::IndexType::Index16;
+    const VAddr indices =
+        regs.index_base_address.Address<VAddr>() + VAddr(index_offset) * (index16 ? 2 : 4);
+    if (!vertices.base_address || !vertices.GetSize() || !indices || !regs.num_indices) {
+        return;
+    }
+    PhotoShadow::Caster caster{
+        .vertices = vertices.base_address,
+        .vertex_size = u32(memory->ClampRangeSize(vertices.base_address, vertices.GetSize())),
+        .stride = vertices.GetStride(),
+        .format = LiverpoolToVK::SurfaceFormat(vertices.GetDataFmt(), vertices.GetNumberFmt()),
+        .indices = indices,
+        .index_count = regs.num_indices,
+        .index_type = index16 ? vk::IndexType::eUint16 : vk::IndexType::eUint32,
+        .first_vertex = s32(GetDrawOffsets(regs, vs, fetch).first),
+        .topology = topology,
+    };
+    if (vs.pgm_hash == Photo::ModelCaster) {
+        if (!photo_model) {
+            return;
+        }
+        caster.model = *photo_model;
+        photo_model.reset();
+    }
+    photo_light->OnCaster(caster);
+}
+
+void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
+                                    u64 size) {
+    if (PhotoCameraBuffer(stage, buffer_index, size)) {
+        photo_light->OnCamera(static_cast<const float*>(data) + Photo::CameraBufferOffset);
+    } else if (size == Photo::ModelBufferSize && buffer_index == 0 &&
+               stage.pgm_hash == Photo::ModelCaster && photo_light->WantsCasters()) {
+        std::memcpy(photo_model.emplace().data(), data, sizeof(Photo::Model));
+    }
+}
+
 bool Rasterizer::PhotoCameraBuffer(const Shader::Info& stage, u32 buffer_index,
                                    u64 size) const {
     return size == Photo::CameraBufferSize && buffer_index == 0 && photo_light->WantsCamera() &&
@@ -2346,11 +2407,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                      constant_ring->Data(ring->offset), ring->size);
             }
             if (!desc.IsSpecial()) {
-                if (PhotoCameraBuffer(stage, buffer_index, ring->size)) {
-                    photo_light->OnCamera(
-                        reinterpret_cast<const float*>(constant_ring->Data(ring->offset)) +
-                        Photo::CameraBufferOffset);
-                }
+                ReadPhotoConstants(stage, buffer_index, constant_ring->Data(ring->offset),
+                                   ring->size);
                 if (ring->size == 864 && gbuffer_draw &&
                     memory->IsValidGpuMapping(ring->address, 0)) {
                     camera_motion->OnConstants(reinterpret_cast<const float*>(ring->address));
@@ -2412,10 +2470,11 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
-            if (PhotoCameraBuffer(stage, buffer_index, vsharp.GetSize()) &&
+            if (photo_light->WantsCasters() && vsharp.base_address != 0 &&
                 memory->IsValidGpuMapping(vsharp.base_address, vsharp.GetSize())) {
-                photo_light->OnCamera(reinterpret_cast<const float*>(vsharp.base_address) +
-                                      Photo::CameraBufferOffset);
+                ReadPhotoConstants(stage, buffer_index,
+                                   reinterpret_cast<const void*>(vsharp.base_address),
+                                   vsharp.GetSize());
             }
             if (vsharp.GetSize() == 864 && gbuffer_draw &&
                 memory->IsValidGpuMapping(vsharp.base_address, 0)) {

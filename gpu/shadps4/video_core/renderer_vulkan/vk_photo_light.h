@@ -3,7 +3,7 @@
 // GOW3_PHOTO_LIGHT=<file> turns it on: "x y z red green blue range half [mode]", read again every
 // frame while photo mode is open. x y z are right, up and forward of the camera photo mode opened
 // with; the light stays there while the camera moves. A changed line starts the game's picture
-// again. Temporary, until the game's page has it.
+// again. Mode 1 shows the normals, mode 2 what the light reaches. Temporary, until the game's page has it.
 #pragma once
 
 #include <array>
@@ -12,6 +12,7 @@
 
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_shadow.h"
 #include "video_core/texture_cache/image.h"
 
 namespace VideoCore {
@@ -27,7 +28,8 @@ class Runtime;
 class PhotoLight {
 public:
     PhotoLight(const Instance& instance, Scheduler& scheduler,
-               VideoCore::TextureCache& texture_cache, Runtime& runtime);
+               VideoCore::TextureCache& texture_cache, VideoCore::BufferCache& buffer_cache,
+               Runtime& runtime);
     ~PhotoLight();
 
     [[nodiscard]] bool Enabled() const noexcept {
@@ -64,6 +66,13 @@ public:
     void OnCamera(const float* world_to_clip) {
         camera = Photo::ReadCamera(world_to_clip);
     }
+    /// The game's shadow casters are wanted: photo mode is open.
+    [[nodiscard]] bool WantsCasters() const noexcept {
+        return mode.Active();
+    }
+    void OnCaster(const PhotoShadow::Caster& caster) {
+        shadow.Add(caster);
+    }
     /// A finished frame is copied to the display.
     void OnFrame(bool paused);
 
@@ -91,6 +100,7 @@ private:
     std::string reported;
     std::optional<Settings> shown; ///< the light in the game's current picture
     Photo::Mode mode;
+    PhotoShadow shadow;
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's
     std::optional<Photo::Camera> opening; ///< the first one since photo mode opened

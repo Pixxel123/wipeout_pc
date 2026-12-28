@@ -29,13 +29,17 @@ struct PushConstants {
     std::array<float, 2> depth_param;
     std::array<s32, 2> size;
     s32 mode;
+    s32 pad = 0;
+    std::array<float, 2> shadow_param;
 };
 
 } // namespace
 
 PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
-                       VideoCore::TextureCache& texture_cache_, Runtime& runtime_)
-    : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_}, runtime{runtime_} {
+                       VideoCore::TextureCache& texture_cache_,
+                       VideoCore::BufferCache& buffer_cache, Runtime& runtime_)
+    : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_}, runtime{runtime_},
+      shadow{instance_, scheduler_, buffer_cache, runtime_} {
     if (const char* path = std::getenv("GOW3_PHOTO_LIGHT")) {
         file = path;
     }
@@ -61,13 +65,17 @@ std::optional<PhotoLight::Settings> PhotoLight::ReadSettings() const {
 
 void PhotoLight::CreatePipelines() {
     const auto device = instance.GetDevice();
-    const std::array<vk::DescriptorSetLayoutBinding, 2> bindings = {{
+    const std::array<vk::DescriptorSetLayoutBinding, 3> bindings = {{
         {.binding = 0,
          .descriptorType = vk::DescriptorType::eSampledImage,
          .descriptorCount = 1,
          .stageFlags = vk::ShaderStageFlagBits::eCompute},
         {.binding = 1,
          .descriptorType = vk::DescriptorType::eStorageImage,
+         .descriptorCount = 1,
+         .stageFlags = vk::ShaderStageFlagBits::eCompute},
+        {.binding = 2,
+         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
          .descriptorCount = 1,
          .stageFlags = vk::ShaderStageFlagBits::eCompute},
     }};
@@ -116,6 +124,7 @@ void PhotoLight::OnFrame(bool paused) {
     }
     camera.reset();
     color_id = depth_id = {};
+    shadow.Clear();
 }
 
 void PhotoLight::Apply() {
@@ -154,6 +163,8 @@ void PhotoLight::Apply() {
     if (!pipeline) {
         CreatePipelines();
     }
+    const auto lamp = opening->ToWorld(settings->position);
+    const auto shadow_param = shadow.Render(*camera, lamp, settings->range);
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
     runtime.SetBackingSamples(&color, 1);
     const u32 depth_samples = depth.backing->num_samples;
@@ -176,7 +187,7 @@ void PhotoLight::Apply() {
                     vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
     runtime.FlushBarriers();
 
-    const auto position = camera->ToView(opening->ToWorld(settings->position));
+    const auto position = camera->ToView(lamp);
     const PushConstants push{
         .position = {position[0], position[1], position[2], settings->range},
         .color = {settings->color[0], settings->color[1], settings->color[2], settings->half},
@@ -184,12 +195,14 @@ void PhotoLight::Apply() {
         .depth_param = {camera->depth_scale, camera->depth_offset},
         .size = {s32(width), s32(height)},
         .mode = settings->mode,
+        .shadow_param = shadow_param,
     };
     const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
                                              .imageLayout = vk::ImageLayout::eGeneral};
     const vk::DescriptorImageInfo color_info{.imageView = color_view,
                                              .imageLayout = vk::ImageLayout::eGeneral};
-    const std::array<vk::WriteDescriptorSet, 2> writes = {{
+    const vk::DescriptorImageInfo shadow_info = shadow.Map();
+    const std::array<vk::WriteDescriptorSet, 3> writes = {{
         {.dstBinding = 0,
          .descriptorCount = 1,
          .descriptorType = vk::DescriptorType::eSampledImage,
@@ -198,6 +211,10 @@ void PhotoLight::Apply() {
          .descriptorCount = 1,
          .descriptorType = vk::DescriptorType::eStorageImage,
          .pImageInfo = &color_info},
+        {.dstBinding = 2,
+         .descriptorCount = 1,
+         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+         .pImageInfo = &shadow_info},
     }};
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute,
@@ -207,9 +224,9 @@ void PhotoLight::Apply() {
                          &push);
     cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
     Report(fmt::format("on, {}x{} with {} depth samples, at {:.1f} {:.1f} {:.1f} from the camera, "
-                       "range {}, mode {}",
+                       "range {}, mode {}, {} shadow casters",
                        width, height, depth_samples, position[0], position[1], position[2],
-                       settings->range, settings->mode));
+                       settings->range, settings->mode, shadow.Count()));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

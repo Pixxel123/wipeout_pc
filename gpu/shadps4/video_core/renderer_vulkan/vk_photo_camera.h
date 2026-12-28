@@ -104,4 +104,30 @@ inline constexpr unsigned CameraBufferOffset = 16;
     return camera;
 }
 
+/// The vertex shaders of the game's sun shadow passes. All take the position from attribute 0.
+inline constexpr unsigned long long WorldCaster = 0xc9bff4fc; ///< world space (it can bend them)
+inline constexpr unsigned long long PlainCaster = 0x6395b93b; ///< world space
+inline constexpr unsigned long long ModelCaster = 0x0a19d2ab; ///< a model matrix in buffer 0
+inline constexpr unsigned ModelBufferSize = 64;
+
+/// Model to world as the game stores it: the x, y and z axes and the position, four floats each.
+using Model = std::array<float, 16>;
+inline constexpr Model Unmoved{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+/// Rows taking a vertex to (right, up, forward) of the camera's axes, measured from the lamp.
+[[nodiscard]] inline std::array<std::array<float, 4>, 3> ToLamp(const Camera& camera,
+                                                               const Vec3& lamp,
+                                                               const Model& m) noexcept {
+    const std::array<Vec3, 3> axes{camera.right, camera.up, camera.forward};
+    const Vec3 offset{m[12] - lamp[0], m[13] - lamp[1], m[14] - lamp[2]};
+    std::array<std::array<float, 4>, 3> rows;
+    for (int i = 0; i < 3; ++i) {
+        for (int c = 0; c < 3; ++c) {
+            rows[i][c] = Dot(axes[i], {m[c * 4], m[c * 4 + 1], m[c * 4 + 2]});
+        }
+        rows[i][3] = Dot(axes[i], offset);
+    }
+    return rows;
+}
+
 } // namespace Vulkan::Photo
