@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: a light placed in the game's photo mode (photo_light.comp).
-// GOW3_PHOTO_LIGHT=<file> turns it on: "x y z red green blue range half [mode [size [shine]]]", read
-// again every frame while photo mode is open. x y z are right, up and forward of the camera photo
+// GOW3_PHOTO_LIGHT=<file> turns it on: "x y z red green blue range half [mode [size [shine [paint]]]]",
+// read again every frame while photo mode is open. x y z are right, up and forward of the camera photo
 // mode opened with; the light stays there while the camera moves. A changed line starts the game's
-// picture again. Mode 1 shows the normals, mode 2 what the light reaches. Temporary, until the
-// game's page has it.
+// picture again. Mode 1 shows the normals, mode 2 what the light reaches, mode 3 the
+// surfaces (blue the world, red the ships, green their shine). Temporary, until the game's page
+// has it.
 #pragma once
 
 #include <array>
@@ -13,6 +14,7 @@
 
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_material.h"
 #include "video_core/renderer_vulkan/vk_photo_shadow.h"
 #include "video_core/texture_cache/image.h"
 
@@ -82,8 +84,16 @@ public:
     void OnUnusableCaster() noexcept {
         ++unusable_casters;
     }
-    /// A finished frame is copied to the display.
-    void OnFrame(bool paused);
+    /// The scene's draws are to write their surfaces: a lamp is lit in photo mode.
+    [[nodiscard]] bool WantsMaterials() const noexcept {
+        return mode.Active() && shown;
+    }
+    [[nodiscard]] PhotoMaterial& Materials() noexcept {
+        return material;
+    }
+    /// A finished frame is copied to the display. Of its scene draws `surfaces` wrote their
+    /// surface, `pending` could not yet.
+    void OnFrame(bool paused, u32 surfaces, u32 pending);
 
 private:
     /// One line of the file.
@@ -94,7 +104,8 @@ private:
         float half = 0.0f;
         int mode = 0;
         float size = 0.3f;  ///< the lamp's radius: soft shadows
-        float shine = 0.5f; ///< of all surfaces, 1: polished paint
+        float shine = 0.5f; ///< of the surfaces that shine in the game, 1: polished paint
+        float paint = 0.5f; ///< of the ships' hulls, most of them matt in the game
         bool operator==(const Settings&) const = default;
     };
     [[nodiscard]] std::optional<Settings> ReadSettings() const;
@@ -112,6 +123,8 @@ private:
     std::optional<Settings> shown; ///< the light in the game's current picture
     Photo::Mode mode;
     PhotoShadow shadow;
+    PhotoMaterial material;
+    bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     u32 unusable_casters = 0; ///< this frame's
     int finished_frames = 0;  ///< since the game's picture was complete
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
