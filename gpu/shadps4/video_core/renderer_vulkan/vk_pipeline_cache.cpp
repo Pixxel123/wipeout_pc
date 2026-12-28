@@ -704,6 +704,7 @@ bool PipelineCache::PrepareGraphicsPipeline(PipelineSelection& worker_sel) {
     if (worker_sel.regs->stage_enable.hs_en) {
         return false;
     }
+    worker_sel.photo_material = photo_materials.load(std::memory_order_relaxed);
     return RefreshGraphicsKey(worker_sel) && !worker_sel.worker->failed;
 }
 
@@ -742,19 +743,23 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
                                                            const PreparedDraw* prepared) {
-    if (!photo_materials.load(std::memory_order_relaxed)) {
+    const bool photo = photo_materials.load(std::memory_order_relaxed);
+    if (prepared && prepared->photo_material != photo) {
+        prepared = nullptr; // from before the lamps came or went
+    }
+    if (!photo) {
         return SelectGraphicsPipeline(params, prepared);
     }
-    // The draw-preparation workers select the ordinary pipelines, so theirs are not used here.
     sel.photo_material = true;
-    const auto* pipeline = SelectGraphicsPipeline(params, nullptr);
+    const auto* pipeline = SelectGraphicsPipeline(params, prepared);
     sel.photo_material = false;
-    if (!sel.graphics_key.photo_material) {
+    if (pipeline) {
+        photo_drawn.fetch_add(pipeline->GetGraphicsKey().photo_material,
+                              std::memory_order_relaxed);
         return pipeline;
     }
-    if (pipeline) {
-        photo_drawn.fetch_add(1, std::memory_order_relaxed);
-        return pipeline;
+    if (!sel.graphics_key.photo_material) {
+        return nullptr;
     }
     photo_pending.fetch_add(1, std::memory_order_relaxed);
     return SelectGraphicsPipeline(params, nullptr);
