@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: the lighting page in the game's photo mode (vk_photo_page.h) between the threads that
-// use it: the pad gives it input, the GPU thread takes its lamps, the presenter draws it over the
-// game's own list.
+// use it: the pad gives it input, the GPU thread takes its lamps, the presenter draws it in
+// place of the game's own list.
 #pragma once
 
 #include <optional>
@@ -22,6 +22,12 @@ void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
 [[nodiscard]] std::optional<int> TakeRoll();
 /// GPU thread: the pause ended, the lamps go.
 void Clear();
+
+/// GPU thread: the game's own list and help are left out, the page is in their place.
+[[nodiscard]] bool HidesMenu();
+
+/// GPU thread: but the race HUD stays, as the photo has it.
+[[nodiscard]] bool ShowsHud();
 
 /// Present thread, once: the bold font.
 void SetFont(ImFont* bold);

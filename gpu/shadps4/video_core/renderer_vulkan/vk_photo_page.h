@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wipeout: the lighting page the port adds to the game's photo mode: its state, and what it does
-// with the pad. No Vulkan here, so tests/test_photo_page.cpp runs without a device.
+// wipeout: the page the port draws in place of the game's photo mode list: its state, and what it
+// does with the pad. No Vulkan here, so tests/test_photo_page.cpp runs without a device.
 //
-// The game's own list stays alive below the page, so every button the page uses is hidden from the
-// game, and stays hidden until it is let go.
+// The game's own list stays alive below the page. On the PHOTO MODE tab the page moves the game's
+// selection along with its own, one press for each row, and the game changes its values itself.
+// Every button the page uses is hidden from the game, and stays hidden until it is let go.
 #pragma once
 
 #include <algorithm>
@@ -85,16 +86,58 @@ struct Light {
     }
 };
 
+/// The settings of the game's own list.
+struct GameSettings {
+    enum Kind : int { Close, Track, Internal, Kinds };
+    int camera = Close;
+    bool hud = false, motion_blur = true, depth_of_field = true;
+    int exposure = 50, shutter = 70, aperture = 40, focus = 5; ///< percent
+
+    /// From what the game works with (runtime_wipeout_photo_settings).
+    [[nodiscard]] static GameSettings From(const float (&values)[5], const int (&choices)[4]) noexcept {
+        const auto percent = [](float part) {
+            return int(std::lround(std::clamp(part, 0.0f, 1.0f) * 100.0f));
+        };
+        GameSettings out;
+        out.camera = std::clamp(choices[0], 0, Kinds - 1);
+        out.hud = choices[1] != 0;
+        out.motion_blur = choices[2] != 0;
+        out.depth_of_field = choices[3] != 0;
+        out.exposure = percent((values[4] - 0.25f) / 1.5f);
+        out.shutter = percent(values[3]);
+        // From all the way open to closed, for each camera.
+        constexpr float open_at[] = {7.5f, 2.0f, 2.25f}, closed_at[] = {0.5f, 0.1f, 0.4f};
+        out.aperture = percent((values[0] - open_at[out.camera]) / (closed_at[out.camera] - open_at[out.camera]));
+        // The distance grows evenly, and from the middle on with the third power as well.
+        const auto distance = [](int p) {
+            const float past = std::max(float(p - 50) / 50.0f, 0.0f);
+            return 6.0f + 0.8f * float(p) + 900.0f * past * past * past;
+        };
+        for (out.focus = 0; out.focus < 100 && distance(out.focus) + 0.1f < values[1];) {
+            ++out.focus;
+        }
+        return out;
+    }
+};
+
 class Page {
 public:
-    enum class Tab : int { Game, Camera, Lighting };
-    static constexpr int Tabs = 3;
-    enum CameraRow : int { Ship, Roll, CameraRows };
+    enum class Tab : int { Game, Lighting };
+    /// The game's rows, then the page's own.
+    enum GameRow : int {
+        CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, Ship, Roll, GameRows
+    };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
         Type, Visibility, Brightness, InnerBeam, OuterBeam, Hue, Saturation, Range, Softness, Shadows,
         Lights, LightRows
     };
+    /// The game leaves out the rows of what is switched off.
+    [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
+        return row == Shutter                      ? game.motion_blur
+               : row == Aperture || row == Focus ? game.depth_of_field
+                                                 : row != Roll || game.camera != GameSettings::Internal;
+    }
     /// A bulb has no beam.
     [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
         return light.type == Light::Stage || (row != InnerBeam && row != OuterBeam);
@@ -102,35 +145,52 @@ public:
 
     /// For each sample of the pad: takes what is the page's and leaves the game the rest.
     /// `photo`: photo mode is open. `camera`: the last frame's.
-    void OnPad(Pad& pad, std::uint64_t time_us, bool photo, const std::optional<Camera>& camera) {
+    void OnPad(Pad& pad, std::uint64_t time_us, bool photo, const std::optional<Camera>& camera,
+               const GameSettings& game) {
         const Pad raw = pad;
+        // Shown for a moment, as the camera here is a few frames old.
+        if (time_us > roll_until) {
+            roll.reset();
+        }
         const float seconds =
             last_time && time_us > last_time ? std::min(float(time_us - last_time) / 1e6f, 0.05f) : 0;
         last_time = time_us;
-        // Held for a moment, as the camera here is a few frames old.
-        if (roll && time_us > roll_until) {
-            roll.reset();
-        }
-        const std::uint32_t pressed = Pressed(raw.buttons, time_us);
+        std::uint32_t pressed = Pressed(raw.buttons, time_us);
         // The page takes the buttons that leave photo mode, so it stays without a sign of it.
         photo |= open && tab != Tab::Game;
         if (!photo) {
             open = false;
-        } else if (pressed & Options) {
-            open = !open;
-            tab = Tab::Lighting;
+            reopen_at = 0;
+            game_row = 0; // where the game's list starts, too
+        } else if (!open && time_us >= reopen_at) {
+            open = true;
+            tab = Tab::Game;
             slot = -1;
-            moves_camera = false;
-        } else if (open) {
+            bare = false;
+            pressed = 0;
+        }
+        if (open) {
+            if (pressed & Triangle) {
+                bare = !bare;
+            } else if (bare) {
+                bare = !(pressed & Circle);
+                pressed = 0;
+            }
+            if (pressed & L3) {
+                Pulse(Triangle, time_us); // the game's RESET CAMERA
+                roll.reset();
+            }
             if (slot >= 0) {
                 OnLight(pressed, raw, seconds, camera);
+            } else if (tab == Tab::Lighting) {
+                OnList(pressed, camera);
             } else {
-                OnList(pressed, time_us, camera);
+                OnGame(pressed, time_us, camera, game);
             }
         }
-        Hide(pad, raw, photo);
-        if (time_us < ship_until) {
-            pad.buttons |= ship_button; // the game's SELECT SHIP
+        Hide(pad, raw);
+        if (time_us < pulse_until) {
+            pad.buttons |= pulse;
         }
     }
 
@@ -140,11 +200,15 @@ public:
     [[nodiscard]] Tab CurrentTab() const noexcept {
         return tab;
     }
-    /// The row of the camera tab, the slot list or the open light.
-    [[nodiscard]] int Row() const noexcept {
-        return slot >= 0 ? light_row : tab == Tab::Camera ? camera_row : list_row;
+    /// Hidden with Triangle: nothing of it shows, nor of the game's menu.
+    [[nodiscard]] bool Bare() const noexcept {
+        return bare;
     }
-    /// The camera's roll in degrees that is still to be set.
+    /// The row of the game's list, the slot list or the open light.
+    [[nodiscard]] int Row() const noexcept {
+        return slot >= 0 ? light_row : tab == Tab::Game ? game_row : list_row;
+    }
+    /// The roll in degrees the camera is to have, while it is new.
     [[nodiscard]] std::optional<int> WantedRoll() const noexcept {
         return roll;
     }
@@ -191,41 +255,67 @@ private:
         const std::uint32_t held = buttons & Directions;
         if (pressed & Directions) {
             repeat_at = now + 350'000;
+            repeats = 0;
         } else if (held && now >= repeat_at) {
             pressed |= held;
             repeat_at = now + 70'000;
+            ++repeats;
         }
         return pressed;
     }
 
-    void OnList(std::uint32_t pressed, std::uint64_t now, const std::optional<Camera>& camera) {
+    /// One short press for the game. False while the last one is on its way.
+    bool Pulse(std::uint32_t button, std::uint64_t now) noexcept {
+        if (now < pulse_next) {
+            return false;
+        }
+        pulse = button;
+        pulse_until = now + 50'000;
+        pulse_next = now + 100'000;
+        return true;
+    }
+
+    void SwitchTab(Tab to) noexcept {
+        tab = to;
+        roll.reset();
+    }
+
+    void OnGame(std::uint32_t pressed, std::uint64_t now, const std::optional<Camera>& camera,
+                const GameSettings& game) {
         if (pressed & (L1 | R1)) {
-            tab = Tab((int(tab) + (pressed & R1 ? 1 : Tabs - 1)) % Tabs);
+            SwitchTab(Tab::Lighting);
             return;
         }
-        if (tab == Tab::Game) {
-            open = !(pressed & Circle); // the game leaves photo mode
-            return;
-        }
-        if (pressed & Circle) {
+        if (pressed & Circle) { // the game leaves photo mode
             open = false;
+            reopen_at = now + 1'000'000;
             return;
         }
-        if (tab == Tab::Camera) {
-            const int side = Side(pressed);
-            Step(camera_row, pressed, CameraRows);
-            if (camera_row == Roll) {
-                if (camera && (side || (pressed & Square))) {
-                    int degrees = pressed & Square ? 0 : ShownRoll(camera) + side;
-                    degrees += degrees <= -180 ? 360 : degrees > 180 ? -360 : 0;
-                    roll = degrees;
-                    roll_until = now + 500'000;
-                }
-            } else if (side && now >= ship_next) {
-                ship_button = side < 0 ? L1 : R1;
-                ship_until = now + 50'000;
-                ship_next = now + 100'000;
+        // The game's selection is on the same row, or on its last one while the page's own are.
+        const auto of_game = [&game](int row) { return row < Ship ? row : game.depth_of_field ? Focus : DepthOfField; };
+        if (pressed & (Up | Down)) {
+            int next = game_row;
+            do {
+                Step(next, pressed, GameRows);
+            } while (!HasRow(game, next));
+            if (of_game(next) == of_game(game_row) || Pulse(pressed & (Up | Down), now)) {
+                game_row = next;
             }
+        }
+        const int side = Side(pressed);
+        if (side && game_row == Ship) {
+            Pulse(side < 0 ? L1 : R1, now); // the game's SELECT SHIP
+        } else if (side && game_row == Roll && camera) {
+            int degrees = ShownRoll(camera) + side * (repeats > 12 ? 5 : 1);
+            degrees += degrees <= -180 ? 360 : degrees > 180 ? -360 : 0;
+            roll = degrees;
+            roll_until = now + 500'000;
+        }
+    }
+
+    void OnList(std::uint32_t pressed, const std::optional<Camera>& camera) {
+        if (pressed & (L1 | R1 | Circle)) {
+            SwitchTab(Tab::Game);
             return;
         }
         Step(list_row, pressed, ListRows);
@@ -269,7 +359,7 @@ private:
         do {
             Step(light_row, pressed, LightRows);
         } while (!HasRow(light, light_row));
-        const bool restore = pressed & Square;
+        const bool restore = (pressed & Square) && !moves_camera; // the camera pans with it
         const int side = Side(pressed);
         const Light standard;
         const auto change = [&](int& value, int usual, int step, int low, int high) {
@@ -347,12 +437,15 @@ private:
         light.position = camera.ToWorld(view);
     }
 
-    void Hide(Pad& pad, const Pad& raw, bool photo) noexcept {
-        std::uint32_t mask = photo ? std::uint32_t(Options) : 0;
+    void Hide(Pad& pad, const Pad& raw) noexcept {
+        std::uint32_t mask = 0;
         if (open && tab == Tab::Game) {
-            mask |= L1 | R1;
+            mask = Up | Down | L1 | R1 | L3 | Triangle;
+            mask |= bare             ? Left | Right | Circle | Cross
+                    : game_row >= Ship ? Left | Right | Cross
+                                       : 0;
         } else if (open) {
-            mask = slot < 0 ? All & ~(L2 | R2 | L3 | R3) : moves_camera ? All & ~(L2 | R2) : All;
+            mask = slot < 0 ? All & ~(L2 | R2 | R3) : moves_camera ? All & ~(L2 | R2 | Square) : All;
         }
         hidden = (hidden | mask) & (raw.buttons | mask);
         pad.buttons &= ~hidden;
@@ -396,16 +489,18 @@ private:
     static constexpr float Nearest = 0.5f, Farthest = 60.0f;
 
     bool open = false;
-    Tab tab = Tab::Lighting;
-    int camera_row = Ship, list_row = FirstSlot, light_row = Brightness, slot = -1;
+    bool bare = false;
+    Tab tab = Tab::Game;
+    int game_row = CameraKind, list_row = FirstSlot, light_row = Brightness, slot = -1;
     bool moves_camera = false;
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
     std::optional<int> roll;
     std::uint64_t roll_until = 0;
-    std::uint32_t last_buttons = 0, hidden = 0, ship_button = 0;
+    std::uint32_t last_buttons = 0, hidden = 0, pulse = 0;
+    int repeats = 0;
     bool hide_l2 = false, hide_r2 = false;
-    std::uint64_t last_time = 0, repeat_at = 0, ship_until = 0, ship_next = 0;
+    std::uint64_t last_time = 0, repeat_at = 0, reopen_at = 0, pulse_until = 0, pulse_next = 0;
 };
 
 } // namespace Vulkan::Photo

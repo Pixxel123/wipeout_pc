@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The lighting page of photo mode: what it takes from the pad, and what reaches the game.
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdio>
 
@@ -20,8 +22,14 @@ Camera TestCamera() {
     return c;
 }
 
+/// The game behind the page: its list, and a camera that turns with its triggers.
 struct Player {
     Page page;
+    GameSettings game;
+    int row = 0, ship = 0, resets = 0;
+    float roll = 0;
+    std::uint32_t last = 0;
+    std::array<float, 8> late{}; ///< the camera the page sees is some samples old
     std::uint64_t now = 1'000'000;
     bool photo = true;
 
@@ -30,9 +38,36 @@ struct Player {
         for (int t = 0; t < milliseconds; t += 8) {
             now += 8'000;
             out = pad;
-            page.OnPad(out, now, photo, TestCamera());
+            page.OnPad(out, now, photo, Seen(), game);
+            const std::uint32_t pressed = out.buttons & ~last;
+            last = out.buttons;
+            for (const int way : {pressed & Down ? 1 : 0, pressed & Up ? -1 : 0}) {
+                for (bool on = way != 0; on; on = !Page::HasRow(game, row)) {
+                    row = (row + way + Page::Ship) % Page::Ship;
+                }
+            }
+            ship += (pressed & R1 ? 1 : 0) - (pressed & L1 ? 1 : 0);
+            resets += pressed & Triangle ? 1 : 0;
+            if (page.WantedRoll()) {
+                roll = float(*page.WantedRoll());
+            }
+            std::move(late.begin() + 1, late.end(), late.begin());
+            late.back() = roll;
         }
         return out;
+    }
+    [[nodiscard]] Camera Seen() const {
+        Camera c = TestCamera();
+        const float s = std::sin(late[0] / 57.29578f), k = std::cos(late[0] / 57.29578f);
+        c.right = {k, s, 0};
+        c.up = {-s, k, 0};
+        return c;
+    }
+    /// Photo mode has just been opened: to the page's other tab.
+    void ToLighting() {
+        Hold({});
+        Press(R1);
+        assert(page.CurrentTab() == Page::Tab::Lighting);
     }
     /// What the game gets while the button is down.
     std::uint32_t Press(std::uint32_t button) {
@@ -59,74 +94,115 @@ int main() {
         }
         assert(!p.page.Open());
     }
-    { // Closed: only Options is taken, and it opens the page.
+    { // The page opens with photo mode, and Circle leaves both.
         Player p;
-        for (const auto b : every) {
-            if (b != Options) {
-                assert(p.Press(b) == b);
-            }
-        }
-        assert(!p.page.Open() && p.Press(Options) == 0 && p.page.Open());
-        assert(p.Press(Options) == 0 && !p.page.Open());
+        p.Hold({});
+        assert(p.page.Open() && p.page.CurrentTab() == Page::Tab::Game && p.page.Row() == 0);
+        assert(p.Press(Circle) == Circle && !p.page.Open());
+        p.photo = false;
+        p.Hold({}, 100);
+        p.photo = true;
+        p.Hold({});
+        assert(p.page.Open());
+        // Photo mode stayed open after all: so does the page.
+        p.Press(Circle);
+        p.Hold({}, 1100);
+        assert(p.page.Open());
     }
-    { // The slot list hides its buttons; sticks and triggers stay the game's.
-        Player p;
-        p.Press(Options);
-        for (const auto b : {Up, Down, Triangle, Square, Cross, Left}) {
-            if (p.page.Slot() >= 0) {
-                p.Press(Circle);
+    { // The game's selection goes along, past the rows it leaves out, and waits below the page's own.
+        for (const bool on : {true, false}) {
+            Player p;
+            p.game.motion_blur = p.game.depth_of_field = on;
+            p.Hold({});
+            for (int i = 0; i < 40; ++i) {
+                p.Press(i < 23 ? Down : Up);
+                p.Hold({}, 60);
+                const int row = p.page.Row();
+                assert(Page::HasRow(p.game, row));
+                assert(p.row == (row < Page::Ship ? row : on ? int(Page::Focus) : int(Page::DepthOfField)));
             }
+            p.Hold({.buttons = Down}, 3000); // held
+            p.Hold({}, 200);
+            assert(p.page.Row() >= Page::Ship || p.row == p.page.Row());
+        }
+    }
+    { // On the game's rows it changes the values itself; sticks, triggers and pan stay its own.
+        Player p;
+        p.Hold({});
+        assert(p.Press(Right) == Right && p.Press(Left) == Left && p.Press(Cross) == Cross && p.Press(Square) == Square);
+        assert(p.Press(Options) == Options);
+        const Pad sticks{.left_x = 200, .left_y = 10, .right_x = 3, .right_y = 90, .l2 = 80, .r2 = 0};
+        assert(p.Hold(sticks) == sticks);
+        assert(p.ship == 0 && p.resets == 0);
+        p.Press(L3);
+        assert(p.resets == 1);
+    }
+    { // SHIP and ROLL.
+        Player p;
+        p.Hold({});
+        p.Press(Up);
+        p.Press(Up);
+        assert(p.page.Row() == Page::Ship);
+        p.Press(Right);
+        p.Hold({}, 100);
+        assert(p.ship == 1 && p.Press(Cross) == 0);
+        p.Press(Left);
+        p.Hold({}, 100);
+        p.Press(Left);
+        assert(p.ship == -1);
+        p.Press(Down);
+        assert(p.page.Row() == Page::Roll);
+        const int ship = p.ship;
+        for (const int side : {1, 1, 1, -1}) {
+            p.Press(side > 0 ? Right : Left);
+        }
+        p.Hold({}, 1000);
+        assert(p.roll == 2 && !p.page.WantedRoll() && p.page.ShownRoll(p.Seen()) == 2 && p.ship == ship);
+        p.Hold({.buttons = Right}, 3000); // faster when held
+        assert(p.roll > 60);
+        p.Hold({.buttons = Right}, 3000); // and round
+        p.Hold({}, 1000);
+        assert(p.page.ShownRoll(p.Seen()) == int(p.roll) && p.roll > -180 && p.roll <= 180);
+        p.game.camera = GameSettings::Internal; // which cannot roll
+        p.Press(Up);
+        p.Press(Down);
+        assert(p.page.Row() == 0 && p.row == 0);
+    }
+    { // The game's settings, as measured.
+        const auto from = [](float aperture, float focus, int camera) {
+            return GameSettings::From({aperture, focus, 65, 0.71f, 1.36f}, {camera, 0, 1, 1});
+        };
+        const GameSettings close = from(3.02f, 29.2f, 0);
+        assert(close.aperture == 64 && close.focus == 29 && close.shutter == 71 && close.exposure == 74);
+        assert(from(4.7f, 10, 0).aperture == 40 && from(4.7f, 10, 0).focus == 5 && from(4.7f, 10.8f, 0).focus == 6);
+        assert(from(7.5f, 152, 0).focus == 73 && from(0.5f, 986, 0).focus == 100 && from(0.5f, 6, 0).focus == 0);
+        assert(from(1.24f, 10, 1).aperture == 40 && from(2, 10, 1).aperture == 0 && from(2.25f, 10, 2).aperture == 0);
+    }
+    { // Hidden: Triangle brings it back, and nothing changes meanwhile.
+        Player p;
+        p.Hold({});
+        assert(p.Press(Triangle) == 0 && p.page.Bare() && p.page.Open());
+        for (const auto b : {Down, Right, R1, Cross}) {
             assert(p.Press(b) == 0);
         }
-        const Pad sticks{.left_x = 200, .left_y = 10, .right_x = 3, .right_y = 90, .l2 = 80, .r2 = 0};
-        Player q;
-        q.Press(Options);
-        assert(q.Hold(sticks) == sticks);
+        assert(p.page.Row() == 0 && p.page.CurrentTab() == Page::Tab::Game);
+        assert(p.Press(Triangle) == 0 && !p.page.Bare() && p.resets == 0);
+        p.Press(Triangle);
+        assert(p.Press(Circle) == 0 && !p.page.Bare() && p.page.Open());
     }
-    { // Circle closes the page and does not reach the game, however long it is held.
+    { // The slot list hides its buttons; Circle goes back to the first tab.
         Player p;
-        p.Press(Options);
-        assert(p.Hold({.buttons = Circle}, 600).buttons == 0 && !p.page.Open());
-        p.Hold({});
-        assert(p.Press(Circle) == Circle);
-    }
-    { // The game's own tab: its list works, Circle leaves photo mode and the page with it.
-        Player p;
-        p.Press(Options);
-        p.Press(L1);
-        assert(p.page.CurrentTab() == Page::Tab::Camera);
-        assert(p.Press(L1) == 0 && p.page.CurrentTab() == Page::Tab::Game);
-        assert(p.Press(Down) == Down && p.Press(Cross) == Cross && p.Press(R1) == 0);
-        p.Press(R1);
-        assert(p.page.CurrentTab() == Page::Tab::Lighting);
-        p.Press(R1);
-        assert(p.Press(Circle) == Circle && !p.page.Open());
-    }
-    { // The ship row passes one short press on.
-        Player p;
-        p.Press(Options);
-        p.Press(L1);
-        assert(p.Hold({.buttons = Right}).buttons == R1);
-        assert(p.Hold({.buttons = Right}, 80).buttons == 0);
-        p.Hold({}, 100);
-        assert(p.Hold({.buttons = Left}).buttons == L1);
-        p.Hold({}, 100);
-        p.Hold({}, 100);
-        // Roll: from the camera's own, one degree a press.
-        p.Press(Down);
-        assert(p.page.Row() == Page::Roll && p.page.ShownRoll(TestCamera()) == 0);
-        assert(p.Press(Left) == 0 && p.page.WantedRoll() == -1);
-        p.Press(Left);
-        assert(p.page.WantedRoll() == -2 && p.page.ShownRoll(TestCamera()) == -2);
-        p.Press(Square);
-        assert(p.page.WantedRoll() == 0);
-        p.Hold({}, 1000);
-        assert(!p.page.WantedRoll());
-        assert(p.Press(Circle) == 0 && !p.page.Open());
+        p.ToLighting();
+        for (const auto b : {Up, Down, Square, Left, Options, Cross}) {
+            assert(p.Press(b) == 0);
+        }
+        p.Press(Circle);
+        assert(p.page.Slot() < 0 && p.page.CurrentTab() == Page::Tab::Lighting);
+        assert(p.Hold({.buttons = Circle}, 600).buttons == 0 && p.page.CurrentTab() == Page::Tab::Game && p.page.Open());
     }
     { // A lamp: added in front of the camera, changed, deleted.
         Player p;
-        p.Press(Options);
+        p.ToLighting();
         assert(!p.page.ToLighting().Changes());
         assert(p.Press(Cross) == 0 && p.page.Slot() == 0);
         auto lighting = p.page.ToLighting();
@@ -178,7 +254,7 @@ int main() {
     }
     { // Moving it: left stick on the screen, triggers in and out, right stick to the game's camera.
         Player p;
-        p.Press(Options);
+        p.ToLighting();
         p.Press(Cross);
         const auto at = [&] { return TestCamera().ToView(p.page.Slots()[0]->position); };
         const auto length = [](const Vec3& v) { return std::sqrt(Dot(v, v)); };
@@ -209,7 +285,7 @@ int main() {
     }
     { // R1 gives the sticks to the camera, R3 brings the lamp there.
         Player p;
-        p.Press(Options);
+        p.ToLighting();
         p.Press(Cross);
         const Vec3 start = p.page.Slots()[0]->position;
         assert(p.Press(R1) == 0 && p.page.MovesCamera());
@@ -220,7 +296,7 @@ int main() {
     }
     { // The game's own light.
         Player p;
-        p.Press(Options);
+        p.ToLighting();
         p.Press(Up);
         assert(p.page.Row() == Page::SceneLight);
         p.Press(Left);

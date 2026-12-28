@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -16,11 +18,21 @@
 
 using namespace Vulkan::Photo;
 
+// src/probe.c
+extern "C" int runtime_wipeout_photo_settings(float values[5], int choices[4]);
+
 namespace {
+
+GameSettings Game() {
+    float values[5];
+    int choices[4];
+    return runtime_wipeout_photo_settings(values, choices) ? GameSettings::From(values, choices) : GameSettings{};
+}
 
 std::mutex mutex;
 Page page;                    // all under mutex
 bool photo_open = false;
+std::atomic<bool> page_open{false}; // read for every draw
 std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 
 struct Picture {
@@ -29,9 +41,10 @@ struct Picture {
 ImFont* font = nullptr;
 
 constexpr ImU32 White = IM_COL32(255, 255, 255, 255);
-constexpr ImU32 Grey = IM_COL32(150, 150, 150, 255);
-constexpr ImU32 Black = IM_COL32(0, 0, 0, 225);
-constexpr ImU32 Red = IM_COL32(226, 0, 0, 255);
+constexpr ImU32 Dim = IM_COL32(255, 255, 255, 130);
+constexpr ImU32 Off = IM_COL32(172, 172, 172, 255);
+constexpr ImU32 Black = IM_COL32(0, 0, 0, 255);
+constexpr ImU32 Red = IM_COL32(240, 0, 0, 255);
 
 /// Draws in the 1280x720 the game lays its menus out in: the middle 16:9 of the picture.
 struct Canvas {
@@ -52,14 +65,40 @@ struct Canvas {
     void Text(float x, float y, ImU32 color, const char* text, float size = 17.0f) const {
         draw->AddText(font, size * scale, At(x, y - size * 0.58f), color, text);
     }
-    void Arrows(float x, float y, ImU32 color) const {
-        draw->AddTriangleFilled(At(x - 2, y - 6), At(x - 9, y), At(x - 2, y + 6), color);
-        draw->AddTriangleFilled(At(x + 2, y - 6), At(x + 2, y + 6), At(x + 9, y), color);
+    /// The game's bar: `step` is where its upper edge comes down, from the right end.
+    void Bar(float x0, float x1, float y, float step, ImU32 color, bool filled = true) const {
+        const float low = step > 6 ? y - 6.5f : y - 12.5f + step;
+        const ImVec2 shape[] = {At(x0, y - 12.5f), At(std::max(x1 - step, x0), y - 12.5f),
+                                At(std::max(x1 - step + 6, x0), low), At(x1, low), At(x1, y + 12.5f),
+                                At(x0, y + 12.5f)};
+        if (filled) {
+            // Not convex: in two parts.
+            draw->AddRectFilled(shape[0], At(std::max(x1 - step, x0), y + 12.5f), color);
+            const ImVec2 rest[] = {shape[1], shape[2], shape[3], shape[4],
+                                   At(std::max(x1 - step, x0), y + 12.5f)};
+            draw->AddConcavePolyFilled(rest, 5, color);
+        } else {
+            draw->AddPolyline(shape, 6, color, ImDrawFlags_Closed, scale);
+        }
+    }
+    /// Dim on the side where there is nothing more.
+    void Arrows(float x, float y, bool less, bool more) const {
+        for (const float side : {-1.0f, 1.0f}) {
+            const ImVec2 shape[] = {At(x + side, y - 5.5f), At(x + side * 6, y - 5.5f), At(x + side * 12, y),
+                                    At(x + side * 6, y + 5.5f), At(x + side, y + 5.5f)};
+            draw->AddConvexPolyFilled(shape, 5, (side < 0 ? less : more) ? White : Dim);
+        }
+    }
+    /// More rows above (-1) or below (1).
+    void More(float x, float y, float way) const {
+        const ImVec2 shape[] = {At(x - 10, y - 5 * way), At(x, y + 5 * way), At(x + 10, y - 5 * way)};
+        draw->AddTriangleFilled(shape[0], shape[1], shape[2], White);
+        draw->AddPolyline(shape, 3, Black, ImDrawFlags_Closed, 2.0f * scale);
     }
 };
 
 // Where the game's own list is.
-constexpr float ListLeft = 31, Values = 384, ListRight = 569, FirstRow = 124, Pitch = 33.1f;
+constexpr float ListLeft = 31, Values = 384, ListRight = 569, FirstRow = 125.5f, Pitch = 33.3f;
 constexpr int ListLines = 8;
 
 ImU32 Color(const Vec3& tint, int alpha = 255) {
@@ -72,26 +111,46 @@ struct Row {
     float level = -1.0f; ///< 0 to 1: a bar
     bool arrows = true;
     std::optional<Vec3> tint;
+    bool less = true, more = true; ///< there is a value on that side
+    bool wraps = false;            ///< from the end back to the start
+    bool enabled = true;
 };
 
+/// As the game draws its rows: a bar for the name, one for the value, the selected ones red.
 void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
     const float y = FirstRow + Pitch * float(line);
-    c.Box(ListLeft, y - 12, selected ? ListRight + 40 : ListRight, y + 12, selected ? Red : Black);
-    c.Text(ListLeft + 25, y, White, row.name.c_str());
+    const ImU32 color = selected ? Red : row.enabled ? Black : Off;
+    const ImU32 text = row.enabled ? White : IM_COL32(205, 205, 205, 255);
+    c.Bar(ListLeft, 376, y, 6, color);
+    c.Text(ListLeft + 25, y, text, row.name.c_str(), 18);
     if (row.arrows) {
-        c.Arrows(Values - 25, y, White);
+        c.Arrows(361, y, row.enabled && row.less && (row.wraps || row.level != 0.0f),
+                 row.enabled && row.more && (row.wraps || row.level < 1.0f));
     }
-    if (row.level >= 0.0f && !selected) {
-        c.Box(Values + 60, y - 6, ListRight - 6, y + 6, IM_COL32(60, 60, 60, 255));
-        c.Box(Values + 60, y - 6, Values + 60 + (ListRight - 66 - Values) * row.level, y + 6, White);
-    } else if (row.level >= 0.0f) {
-        c.Box(Values + 60, y - 6, ListRight - 6, y + 6, IM_COL32(120, 0, 0, 255));
-        c.Box(Values + 60, y - 6, Values + 60 + (ListRight - 66 - Values) * row.level, y + 6, White);
+    if (row.value.empty()) {
+        return;
     }
-    c.Text(Values + 7, y, White, row.value.c_str());
+    const float right = selected ? ListRight + 40 : ListRight;
+    if (row.level < 0.0f || !row.enabled) {
+        c.Bar(Values, right, y, 18, color);
+    } else {
+        c.Bar(Values, right, y, 18, color, false);
+        c.Bar(Values, Values + (right - Values) * std::clamp(row.level, 0.0f, 1.0f), y, 18, color);
+    }
+    c.Text(Values + 8, y, text, row.value.c_str(), 18);
     if (row.tint) {
-        c.Box(ListRight + 8, y - 8, ListRight + 32, y + 8, Color(*row.tint));
+        c.Box(right - 34, y - 4, right - 6, y + 9, Color(*row.tint));
     }
+}
+
+/// The heading of the game's menus.
+void DrawHeading(const Canvas& c, const char* text) {
+    c.draw->PathArcTo(c.At(38, 58), 10 * c.scale, -1.5708f, 1.5708f);
+    c.draw->PathLineTo(c.At(34, 68));
+    c.draw->PathLineTo(c.At(34, 48));
+    c.draw->PathFillConvex(White);
+    c.Text(58, 58, White, text, 27);
+    c.Box(33, 72, 615, 75, White);
 }
 
 std::string Percent(int value) {
@@ -99,21 +158,57 @@ std::string Percent(int value) {
 }
 
 void DrawTabs(const Canvas& c) {
-    c.Box(ListLeft, 70, ListRight + 40, 100, Black);
-    c.Text(ListLeft + 25, 85, Grey, "L1");
-    float x = ListLeft + 62;
-    const auto tab = [&](const char* name, bool current) {
-        const float width = c.Width(name) + 24;
-        if (current) {
-            c.Box(x, 72, x + width, 98, Red);
-        }
-        c.Text(x + 12, 85, current ? White : Grey, name);
+    float x = 33;
+    const auto key = [&](const char* name) {
+        c.draw->AddRect(c.At(x, 18), c.At(x + 34, 38), White, 3.0f * c.scale, 0, 2.0f * c.scale);
+        c.Text(x + 17 - c.Width(name, 14) / 2, 28, White, name, 14);
+        x += 42;
+    };
+    const auto tab = [&](const char* name, Page::Tab which) {
+        const float width = c.Width(name, 14) + 26;
+        c.Bar(x, x + width, 28, 6, page.CurrentTab() == which ? Red : Black);
+        c.Text(x + 11, 28, White, name, 14);
         x += width + 8;
     };
-    tab("PHOTO MODE", page.CurrentTab() == Page::Tab::Game);
-    tab("CAMERA", page.CurrentTab() == Page::Tab::Camera);
-    tab("LIGHTING", page.CurrentTab() == Page::Tab::Lighting);
-    c.Text(x + 6, 85, Grey, "R1");
+    key("L1");
+    tab("PHOTO MODE", Page::Tab::Game);
+    tab("LIGHTING", Page::Tab::Lighting);
+    key("R1");
+}
+
+void DrawGame(const Canvas& c) {
+    const GameSettings game = Game();
+    char roll[16];
+    const int degrees = page.ShownRoll(camera);
+    std::snprintf(roll, sizeof(roll), "%d°", degrees);
+    const auto percent = [](const char* name, int value) {
+        return Row{.name = name, .value = Percent(value), .level = float(value) / 100};
+    };
+    // As the game orders them: HUD DISPLAY starts with OFF, the others with ON.
+    const auto choice = [](const char* name, bool on, bool first) {
+        return Row{.name = name, .value = on ? "ON" : "OFF", .less = on != first, .more = on == first};
+    };
+    static constexpr const char* cameras[] = {"CLOSE", "TRACK", "INTERNAL"};
+    static_assert(std::size(cameras) == GameSettings::Kinds);
+    const Row rows[] = {
+        {.name = "CAMERA", .value = cameras[game.camera],
+         .less = game.camera > 0, .more = game.camera + 1 < GameSettings::Kinds},
+        choice("HUD DISPLAY", game.hud, false),
+        percent("EXPOSURE", game.exposure),
+        choice("MOTION BLUR", game.motion_blur, true),
+        percent("SHUTTER SPEED", game.shutter),
+        choice("DEPTH OF FIELD", game.depth_of_field, true),
+        percent("APERTURE", game.aperture),
+        percent("FOCUS", game.focus),
+        {.name = "SHIP", .value = "SWITCH"},
+        {.name = "ROLL", .value = roll, .level = float(degrees + 180) / 360, .wraps = true},
+    };
+    static_assert(std::size(rows) == Page::GameRows);
+    for (int i = 0; i < Page::GameRows; ++i) {
+        Row row = rows[i];
+        row.enabled = Page::HasRow(game, i);
+        DrawRow(c, i, row, page.Row() == i);
+    }
 }
 
 void DrawList(const Canvas& c) {
@@ -140,19 +235,24 @@ void DrawList(const Canvas& c) {
 
 void DrawLight(const Canvas& c) {
     const Light& light = *page.Slots()[page.Slot()];
-    c.Box(ListLeft, 70, ListRight + 40, 100, Black);
-    c.Text(ListLeft + 25, 85, White, ("LIGHT " + std::to_string(page.Slot() + 1)).c_str());
     char text[32];
-    // Eight rows fit in the place of the game's list; the others follow as it scrolls.
-    auto row = [&, index = 0, line = 0](const Row& r) mutable {
+    // Eight rows fit in the place of the game's list. It scrolls when the selection leaves them.
+    static int first = 0;
+    const auto place = [&](int row) {
+        return row - (light.type == Light::Bulb && row > Page::OuterBeam ? 2 : 0);
+    };
+    const int count = place(Page::LightRows - 1) + 1, selected = place(page.Row());
+    first = std::clamp(std::clamp(first, selected - (ListLines - 1), selected), 0, std::max(count - ListLines, 0));
+    if (first > 0) {
+        c.More(203, FirstRow - 24, -1);
+    }
+    if (first + ListLines < count) {
+        c.More(203, FirstRow + Pitch * ListLines - 9, 1);
+    }
+    auto row = [&, index = 0](const Row& r) mutable {
         const int current = index++;
-        if (!Page::HasRow(light, current)) {
-            return;
-        }
-        const int before = light.type == Light::Bulb && page.Row() > Page::OuterBeam ? 2 : 0;
-        const int first = std::max(page.Row() - before - (ListLines - 1), 0);
-        const int at = line++ - first;
-        if (at >= 0 && at < ListLines) {
+        const int at = place(current) - first;
+        if (Page::HasRow(light, current) && at >= 0 && at < ListLines) {
             DrawRow(c, at, r, page.Row() == current);
         }
     };
@@ -164,9 +264,9 @@ void DrawLight(const Canvas& c) {
         row({.name = name, .value = text, .level = float(width) / 140});
     }
     std::snprintf(text, sizeof(text), "%d°", light.hue);
-    row({.name = "HUE", .value = text, .level = float(light.hue) / 360, .tint = light.Tint()});
+    row({.name = "HUE", .value = text, .level = float(light.hue) / 360, .tint = light.Tint(), .wraps = true});
     row({.name = "SATURATION", .value = Percent(light.saturation), .level = float(light.saturation) / 100});
-    row({.name = "RANGE", .value = std::to_string(light.range), .level = float(light.range) / 60});
+    row({.name = "RANGE", .value = std::to_string(light.range) + " M", .level = float(light.range) / 60});
     std::snprintf(text, sizeof(text), "%.1f", float(light.softness) / 10.0f);
     row({.name = "SOFTNESS", .value = text, .level = float(light.softness) / 20});
     row({.name = "SHADOWS", .value = light.shadows ? "ON" : "OFF"});
@@ -174,6 +274,9 @@ void DrawLight(const Canvas& c) {
          .value = light.lights == Lamp::Ships ? "SHIPS"
                   : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
 }
+
+// Beside the buttons of the pad.
+constexpr std::uint32_t LeftStick = 1u << 30, RightStick = 1u << 31;
 
 /// A button of the pad around the middle `x`, `y`.
 void DrawButton(const Canvas& c, float x, float y, std::uint32_t button) {
@@ -185,13 +288,19 @@ void DrawButton(const Canvas& c, float x, float y, std::uint32_t button) {
                         2.0f * c.scale);
         c.Text(x - c.Width(text, 14) / 2, y, White, text, 14);
     };
-    if (button & (Cross | Square)) {
+    if (button & (Cross | Circle | Square | Triangle)) {
         c.draw->AddCircle(c.At(x, y), 11.0f * c.scale, White, 0, 2.0f * c.scale);
     }
     switch (button) {
     case Cross:
         line(-4.5f, -4.5f, 4.5f, 4.5f);
         line(-4.5f, 4.5f, 4.5f, -4.5f);
+        break;
+    case Circle:
+        c.draw->AddCircle(c.At(x, y), 5.5f * c.scale, White, 0, 2.0f * c.scale);
+        break;
+    case Triangle:
+        c.draw->AddTriangle(c.At(x, y - 6.5f), c.At(x + 6, y + 4), c.At(x - 6, y + 4), White, 2.0f * c.scale);
         break;
     case Square:
         c.draw->AddRect(c.At(x - 5, y - 5), c.At(x + 5, y + 5), White, 0.0f, 0, 2.0f * c.scale);
@@ -205,11 +314,19 @@ void DrawButton(const Canvas& c, float x, float y, std::uint32_t button) {
     case R1:
         key("R1", 17);
         break;
+    case L1:
+        key("L1", 17);
+        break;
     case L3:
-        key("L", 12);
+        key("L3", 17);
         break;
     case R3:
-        key("R", 12);
+        key("R3", 17);
+        break;
+    case LeftStick:
+    case RightStick:
+        c.draw->AddCircle(c.At(x, y), 11.0f * c.scale, White, 0, 2.0f * c.scale);
+        c.Text(x - c.Width(button == LeftStick ? "L" : "R", 14) / 2, y, White, button == LeftStick ? "L" : "R", 14);
         break;
     }
 }
@@ -219,41 +336,55 @@ void DrawHelp(const Canvas& c) {
     struct Help {
         const char* name;
         std::uint32_t button, second = 0;
-        const char* press = "";
     };
-    // L3 and R3 stand for the sticks.
-    static constexpr Help list[] = {{"SELECT", Cross}, {"DELETE LIGHT", Square}};
-    static constexpr Help light[] = {{"MOVE LIGHT", L3},          {"MOVE LIGHT IN / OUT", R2, L2},
-                                     {"ROTATE CAMERA", R3},       {"LIGHT / CAMERA", R1},
-                                     {"LIGHT TO CAMERA", R3, 0, "PRESS"}, {"RESTORE DEFAULT", Square}};
-    static constexpr Help stage[] = {{"MOVE LIGHT", L3},          {"MOVE LIGHT IN / OUT", R2, L2},
-                                     {"AIM LIGHT", R3},           {"LIGHT / CAMERA", R1},
-                                     {"LIGHT TO CAMERA", R3, 0, "PRESS"}, {"RESTORE DEFAULT", Square}};
-    static constexpr Help view[] = {{"ROTATE CAMERA", L3},       {"TILT CAMERA", L2, R2},
-                                    {"ZOOM CAMERA", R3},         {"LIGHT / CAMERA", R1},
-                                    {"LIGHT TO CAMERA", R3, 0, "PRESS"}, {"RESTORE DEFAULT", Square}};
-    std::span<const Help> rows;
+    static constexpr Help game[] = {{"ROTATE CAMERA", LeftStick}, {"PAN CAMERA", LeftStick, Square},
+                                    {"ZOOM CAMERA", RightStick},  {"TILT CAMERA", L2, R2},
+                                    {"RESET CAMERA", L3},         {"SWITCH TAB", L1, R1}};
+    static constexpr Help used[] = {{"ADJUST LIGHT", Cross}, {"DELETE LIGHT", Square}, {"SWITCH TAB", L1, R1}};
+    static constexpr Help empty[] = {{"ADD LIGHT", Cross}, {"SWITCH TAB", L1, R1}};
+    static constexpr Help bulb[] = {{"MOVE LIGHT", LeftStick},     {"ROTATE CAMERA", RightStick},
+                                    {"NEARER / FURTHER", L2, R2},  {"MOVE THE CAMERA", R1},
+                                    {"LIGHT TO CAMERA", R3},       {"RESTORE DEFAULT", Square}};
+    static constexpr Help stage[] = {{"MOVE LIGHT", LeftStick},    {"AIM LIGHT", RightStick},
+                                     {"NEARER / FURTHER", L2, R2}, {"MOVE THE CAMERA", R1},
+                                     {"LIGHT TO CAMERA", R3},      {"RESTORE DEFAULT", Square}};
+    static constexpr Help view[] = {{"ROTATE CAMERA", LeftStick}, {"PAN CAMERA", LeftStick, Square},
+                                    {"ZOOM CAMERA", RightStick},  {"TILT CAMERA", L2, R2},
+                                    {"RESET CAMERA", L3},         {"MOVE THE LIGHT", R1}};
+    // The track camera stays in its place, the internal one in its ship.
+    const int kind = Game().camera;
+    std::span<const Help> rows = std::span<const Help>(game).subspan(kind == GameSettings::Close   ? 0
+                                                                     : kind == GameSettings::Track ? 2
+                                                                                                   : 5);
     if (page.Slot() >= 0) {
         rows = page.MovesCamera()                                 ? std::span<const Help>(view)
                : page.Slots()[page.Slot()]->type == Light::Stage ? std::span<const Help>(stage)
-                                                                 : std::span<const Help>(light);
+                                                                 : std::span<const Help>(bulb);
     } else if (page.CurrentTab() == Page::Tab::Lighting) {
-        rows = list;
-    } else if (page.Row() == Page::Roll) {
-        rows = std::span<const Help>(light).last(1);
+        const int row = page.Row();
+        rows = row == Page::SceneLight ? std::span<const Help>(empty).last(1)
+               : page.Slots()[row]     ? std::span<const Help>(used)
+                                       : std::span<const Help>(empty);
     }
-    c.Box(ListLeft, 480, 617, 692, IM_COL32(0, 0, 0, 245));
-    float y = 505;
+    DrawButton(c, 1031, 672, Triangle);
+    c.Text(1050, 672, White, "HIDE UI", 24);
+    DrawButton(c, 1168, 672, Circle);
+    c.Text(1189, 672, White, "BACK", 24);
+    // At the bottom like the game's, whose rows these are.
+    constexpr ImU32 Shade = IM_COL32(50, 50, 50, 150);
+    float y = 673.5f - 33.3f * float(rows.size() - 1);
+    c.Box(33, y - 24, 615, y - 21, White);
     for (const Help& row : rows) {
+        c.Box(33, y - 15, 167, y + 15, Shade);
+        c.Box(170, y - 15, 615, y + 15, Shade);
         if (row.second) {
             DrawButton(c, 78, y, row.button);
             DrawButton(c, 122, y, row.second);
         } else {
-            DrawButton(c, row.press[0] ? 130 : 100, y, row.button);
-            c.Text(52, y, Grey, row.press, 14);
+            DrawButton(c, 100, y, row.button);
         }
-        c.Text(182, y, White, row.name, 18);
-        y += 33.4f;
+        c.Text(182, y, White, row.name, 21);
+        y += 33.3f;
     }
 }
 
@@ -306,13 +437,13 @@ struct Scene {
 
 /// Shows where a light stands, and a stage light's beam: its housing with four flaps, the inner and
 /// the outer width as rings, and a line to where it points.
-void DrawIcon(ImDrawList* draw, const Light& light, bool current, float unit) {
+void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     if (!camera) {
         return;
     }
     const Vec3 view = camera->ToView(light.position);
     const int alpha = light.visible ? 255 : 110;
-    const ImU32 edge = Color(light.Tint(), alpha), fill = Color(light.Tint(), current ? 80 : 40);
+    const ImU32 edge = Color(light.Tint(), alpha), fill = Color(light.Tint(), 80);
     const float depth = std::max(std::abs(view[2]), 0.05f);
     ImVec2 at{view[0] * camera->scale_x / depth, view[1] * camera->scale_y / depth};
     const float past = std::max(std::abs(at.x), std::abs(at.y));
@@ -350,10 +481,12 @@ void DrawIcon(ImDrawList* draw, const Light& light, bool current, float unit) {
         }
         return;
     }
-    // The beam leaves the housing at the light's position.
+    // The beam leaves the housing at the light's position. Around the camera it would only be in the
+    // way.
+    const bool housing = Dot(view, view) > 9.0f * size * size;
     const float back = -size * 2.2f, flap = size * 1.1f, open = size * 1.7f;
     const int corner_x[] = {-1, 1, 1, -1}, corner_y[] = {-1, -1, 1, 1};
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; housing && i < 4; ++i) {
         const int j = (i + 1) % 4;
         const float x0 = corner_x[i] * size, y0 = corner_y[i] * size;
         const float x1 = corner_x[j] * size, y1 = corner_y[j] * size;
@@ -366,12 +499,11 @@ void DrawIcon(ImDrawList* draw, const Light& light, bool current, float unit) {
         };
         scene.Face(std::array{point(x0, y0, 0), point(x1, y1, 0), outside(x1, y1), outside(x0, y0)}, fill, edge);
     }
-    if (!current) {
-        scene.Line(light.position, point(0, 0, size * 5), edge, 1.2f);
-        return;
-    }
-    const float reach = size * 8;
-    scene.Line(light.position, point(0, 0, reach * 2), edge, 1.2f);
+    // The line is as long as the light reaches, and the rings stand on it.
+    const float range = float(light.range), reach = std::min(size * 8, range), cross = size * 0.6f;
+    scene.Line(light.position, point(0, 0, range), edge, 1.2f);
+    scene.Line(point(-cross, 0, range), point(cross, 0, range), edge, 1.6f);
+    scene.Line(point(0, -cross, range), point(0, cross, range), edge, 1.6f);
     constexpr int Parts = 48;
     for (const int width : {light.inner, light.outer}) {
         const float radius = reach * std::tan(float(width) * 0.00872665f);
@@ -379,6 +511,11 @@ void DrawIcon(ImDrawList* draw, const Light& light, bool current, float unit) {
         for (int i = 1; i <= Parts; ++i) {
             const float angle = 6.2831853f * float(i) / Parts;
             const Vec3 next = point(radius * std::cos(angle), radius * std::sin(angle), reach);
+            // The inner beam in dots.
+            if (width == light.inner && light.inner != light.outer && i % 2) {
+                last = next;
+                continue;
+            }
             scene.Line(last, next, edge, 1.6f);
             if (width == light.outer && i % (Parts / 4) == 0) {
                 scene.Line(light.position, next, Color(light.Tint(), alpha / 2), 1.0f);
@@ -409,17 +546,14 @@ std::optional<int> TakeRoll() {
     static std::optional<int> taken;
     std::scoped_lock lock{mutex};
     const auto wanted = page.WantedRoll();
-    if (wanted == taken) {
-        return {};
-    }
-    taken = wanted;
-    return wanted;
+    return std::exchange(taken, wanted) == wanted ? std::nullopt : wanted;
 }
 
 void Clear() {
     std::scoped_lock lock{mutex};
     camera.reset();
     page.Clear();
+    page_open.store(false, std::memory_order_relaxed);
 }
 
 void SetFont(ImFont* bold) {
@@ -430,6 +564,14 @@ void SetPicture(float x, float y, float width, float height) {
     picture = {x, y, width, height};
 }
 
+bool HidesMenu() {
+    return page_open.load(std::memory_order_relaxed);
+}
+
+bool ShowsHud() {
+    return Game().hud;
+}
+
 bool Visible() {
     std::scoped_lock lock{mutex};
     return page.Open();
@@ -437,7 +579,7 @@ bool Visible() {
 
 void Draw(ImDrawList* draw) {
     std::scoped_lock lock{mutex};
-    if (!font || !page.Open() || picture.height <= 0.0f) {
+    if (!font || !page.Open() || page.Bare() || picture.height <= 0.0f) {
         return;
     }
     const float scale = std::min(picture.width / 1280.0f, picture.height / 720.0f);
@@ -445,28 +587,20 @@ void Draw(ImDrawList* draw) {
                         {picture.x + (picture.width - 1280.0f * scale) * 0.5f,
                          picture.y + (picture.height - 720.0f * scale) * 0.5f},
                         scale};
-    if (page.Slot() < 0) {
-        DrawTabs(canvas);
-        if (page.CurrentTab() == Page::Tab::Game) {
-            return; // the game's own list shows
-        }
+    const bool lighting = page.CurrentTab() == Page::Tab::Lighting;
+    if (const int at = page.Slot() >= 0 ? page.Slot() : page.Row(); lighting && at < MaxLamps && page.Slots()[at]) {
+        DrawIcon(draw, *page.Slots()[at], scale);
     }
-    for (int i = 0; i < MaxLamps; ++i) {
-        if (const auto& light = page.Slots()[i]) {
-            const bool in_list = page.Slot() < 0 && page.CurrentTab() == Page::Tab::Lighting;
-            const bool current = page.Slot() == i || (in_list && page.Row() == Page::FirstSlot + i);
-            DrawIcon(draw, *light, current, scale);
-        }
-    }
-    canvas.Box(ListLeft, 100, ListRight + 40, 374, IM_COL32(0, 0, 0, 255));
+    DrawTabs(canvas);
+    DrawHeading(canvas, page.Slot() >= 0 ? ("LIGHT " + std::to_string(page.Slot() + 1)).c_str()
+                        : lighting       ? "LIGHTING"
+                                         : "PHOTO MODE");
     if (page.Slot() >= 0) {
         DrawLight(canvas);
-    } else if (page.CurrentTab() == Page::Tab::Lighting) {
+    } else if (lighting) {
         DrawList(canvas);
     } else {
-        DrawRow(canvas, 0, {.name = "SHIP"}, page.Row() == Page::Ship);
-        DrawRow(canvas, 1, {.name = "ROLL", .value = std::to_string(page.ShownRoll(camera)) + "°"},
-                page.Row() == Page::Roll);
+        DrawGame(canvas);
     }
     DrawHelp(canvas);
 }
@@ -479,7 +613,8 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
     Pad pad{*buttons, axes[0], axes[1], axes[2], axes[3], triggers[0], triggers[1]};
     {
         std::scoped_lock lock{mutex};
-        page.OnPad(pad, time_us, photo_open, camera);
+        page.OnPad(pad, time_us, photo_open, camera, Game());
+        page_open.store(page.Open(), std::memory_order_relaxed);
     }
     *buttons = pad.buttons;
     axes[0] = pad.left_x;
