@@ -2361,12 +2361,12 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
         return;
     }
     photo_light->OnCaster({
+        .indices = indices,
+        .index_count = regs.num_indices,
         .vertices = vertices.base_address,
         .vertex_size = u32(memory->ClampRangeSize(vertices.base_address, vertices.GetSize())),
         .stride = vertices.GetStride(),
         .format = LiverpoolToVK::SurfaceFormat(vertices.GetDataFmt(), vertices.GetNumberFmt()),
-        .indices = indices,
-        .index_count = regs.num_indices,
         .index_type = index16 ? vk::IndexType::eUint16 : vk::IndexType::eUint32,
         .first_vertex = s32(GetDrawOffsets(regs, vs, fetch).first),
         .topology = topology,

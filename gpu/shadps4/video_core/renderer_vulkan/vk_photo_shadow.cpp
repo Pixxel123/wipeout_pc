@@ -178,6 +178,9 @@ void PhotoShadow::Render(std::span<const std::optional<View>> views) {
         drawn[i] = views[i];
         ++count;
     }
+    if (casters.empty()) {
+        drawn = {}; // none were wanted yet when this frame drew them
+    }
     const bool first_time = !image;
     if (first_time) {
         Create();

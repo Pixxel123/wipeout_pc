@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <optional>
 #include <string>
 
@@ -72,9 +73,9 @@ public:
             camera->ApplyViewport(z_scale, z_offset);
         }
     }
-    /// The game's shadow casters are wanted: photo mode is open.
+    /// The game's shadow casters are wanted: a lamp in photo mode casts shadows.
     [[nodiscard]] bool WantsCasters() const noexcept {
-        return mode.Active();
+        return mode.Active() && shown.CastsShadows();
     }
     void OnCaster(const PhotoShadow::Caster& caster) {
         shadow.Add(caster);
@@ -97,6 +98,9 @@ public:
 private:
     [[nodiscard]] Photo::Lighting ReadLighting() const;
     void Apply();
+    /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
+    /// the shadow maps of those that stand still are kept.
+    bool Moving(int frame, int all);
     void CreatePipelines();
     /// Prints what the light did in this frame when it differs from the frame before.
     void Report(std::string state);
@@ -116,6 +120,8 @@ private:
     u32 unusable_casters = 0; ///< this frame's
     int lit_frames = 0;       ///< for the log, with the shadow maps drawn in them
     int last_frame = 0;       ///< of the picture
+    bool preview = false;     ///< what Moving() last gave
+    std::chrono::steady_clock::time_point last_move{}, settled{};
     int finished_frames = 0;  ///< since the game's picture was complete
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's

@@ -43,6 +43,10 @@ struct Lighting {
     int show = Picture;
     bool operator==(const Lighting&) const = default;
 
+    [[nodiscard]] bool CastsShadows() const noexcept {
+        return std::any_of(lamps.begin(), lamps.begin() + count,
+                           [](const Lamp& lamp) { return lamp.shadows; });
+    }
     /// Whether the picture differs from the game's own.
     [[nodiscard]] bool Changes() const noexcept {
         return count > 0 || scene != 1.0f;

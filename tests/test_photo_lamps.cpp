@@ -35,6 +35,7 @@ int main() {
 
     assert(ParseLighting("scene 0").Changes() && ParseLighting("scene 0").count == 0);
     assert(ParseLighting("scene -1").scene == 1.0f);
+    assert(one.CastsShadows() && !ParseLighting("1 2 3 4 5 6 7 0.3 0.5 0 0").CastsShadows());
     assert(ParseLighting("1 2 3 4 5 6 7") == ParseLighting("1 2 3 4 5 6 7 0.3"));
     std::puts("photo lamps: ok");
 }

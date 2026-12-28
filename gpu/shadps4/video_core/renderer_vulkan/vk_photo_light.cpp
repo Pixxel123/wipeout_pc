@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -137,6 +138,7 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     if (mode.Active() != was_active) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
         places = {};
+        shadow.Forget();
     }
     // The picture's first frames were lit without some surfaces: take it again.
     const bool known = surfaces > 0 && pending == 0;
@@ -150,6 +152,25 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     color_id = depth_id = {};
     shadow.Clear();
     unusable_casters = 0;
+}
+
+bool PhotoLight::Moving(int frame, int all) {
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::now();
+    // While a lamp or the camera moves, the picture keeps starting again. The restart below is
+    // no move; the game needs a few frames to show it.
+    if (frame <= last_frame && frame < all && now - settled > 100ms) {
+        last_move = now;
+        preview = true;
+    }
+    last_frame = frame;
+    // For a moment longer, as the picture can get a few frames further between two moves.
+    if (preview && now - last_move > 250ms) {
+        preview = false;
+        settled = now;
+        runtime_wipeout_restart_photo(); // all of the photo's frames in full quality
+    }
+    return preview;
 }
 
 void PhotoLight::Apply() {
@@ -209,10 +230,7 @@ void PhotoLight::Apply() {
     for (int i = 0; i < 3; ++i) {
         constants.axes[i] = {axes[i][0], axes[i][1], axes[i][2], 0.0f};
     }
-    // Something moves: the picture starts again before it gets any further. Its lamps are points,
-    // so that the shadow maps of those that stand still can be kept.
-    const bool moving = frame <= last_frame && frame < all;
-    last_frame = frame;
+    const bool moving = Moving(frame, all);
     const auto inside = Photo::InsideLamp(moving ? 0 : frame);
     std::array<std::optional<PhotoShadow::View>, Photo::MaxLamps> views;
     for (int n = 0; n < shown.count; ++n) {

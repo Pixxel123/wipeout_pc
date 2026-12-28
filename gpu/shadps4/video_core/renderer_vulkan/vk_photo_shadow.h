@@ -29,12 +29,12 @@ class PhotoShadow {
 public:
     /// An indexed draw of the game: a position first in each vertex, and where the object is.
     struct Caster {
+        VAddr indices = 0; ///< these two first: they tell most casters apart in Add
+        u32 index_count = 0;
         VAddr vertices = 0;
         u32 vertex_size = 0;
         u32 stride = 0;
         vk::Format format{};
-        VAddr indices = 0;
-        u32 index_count = 0;
         vk::IndexType index_type{};
         s32 first_vertex = 0;
         vk::PrimitiveTopology topology{};
@@ -76,6 +76,10 @@ public:
     }
     [[nodiscard]] vk::DescriptorImageInfo Maps() const noexcept {
         return {*sampler, *cubes_view, vk::ImageLayout::eShaderReadOnlyOptimal};
+    }
+    /// Draws every map again, whatever it shows.
+    void Forget() noexcept {
+        drawn = {};
     }
     /// Maps drawn since the last call, for the log.
     [[nodiscard]] u32 TakeDrawn() noexcept {
