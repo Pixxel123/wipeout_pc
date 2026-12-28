@@ -16,7 +16,9 @@
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/texture_cache/texture_cache.h"
 
-extern "C" void runtime_wipeout_restart_photo(void); // src/probe.c
+// src/probe.c
+extern "C" void runtime_wipeout_restart_photo(void);
+extern "C" int runtime_wipeout_photo_frames(int* all);
 
 namespace Vulkan {
 
@@ -53,11 +55,12 @@ std::optional<PhotoLight::Settings> PhotoLight::ReadSettings() const {
         return std::nullopt;
     }
     Settings s;
-    const int fields = std::fscanf(f, "%f %f %f %f %f %f %f %f %d", &s.position[0], &s.position[1],
+    const int fields = std::fscanf(f, "%f %f %f %f %f %f %f %f %d %f", &s.position[0], &s.position[1],
                                    &s.position[2], &s.color[0], &s.color[1], &s.color[2], &s.range,
-                                   &s.half, &s.mode);
+                                   &s.half, &s.mode, &s.size);
     std::fclose(f);
-    if (fields < 8 || !(s.range > 0.0f) || !(s.half > 0.0f)) {
+    if (fields < 8 || !(s.range > 0.0f) || !(s.half > 0.0f) ||
+        !(s.size >= 0.0f)) {
         return std::nullopt;
     }
     return s;
@@ -148,6 +151,8 @@ void PhotoLight::Apply() {
         Report("off, no light in the file");
         return;
     }
+    int all = 0;
+    const int frame = runtime_wipeout_photo_frames(&all);
     auto& color = texture_cache.GetImage(color_id);
     auto& depth = texture_cache.GetImage(depth_id);
     const u32 width = color.info.size.width, height = color.info.size.height;
@@ -164,7 +169,11 @@ void PhotoLight::Apply() {
     if (!pipeline) {
         CreatePipelines();
     }
-    const auto lamp = opening->ToWorld(settings->position);
+    auto lamp = opening->ToWorld(settings->position);
+    const auto inside = Photo::InsideLamp(frame);
+    for (int i = 0; i < 3; ++i) {
+        lamp[i] += settings->size * inside[i];
+    }
     const auto shadow_param = shadow.Render(*camera, lamp, settings->range);
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
     runtime.SetBackingSamples(&color, 1);
@@ -224,10 +233,10 @@ void PhotoLight::Apply() {
     cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(push),
                          &push);
     cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
-    Report(fmt::format("on, {}x{} with {} depth samples, at {:.1f} {:.1f} {:.1f} from the camera, "
+    Report(fmt::format("on, {}x{} with {} depth samples, at {:.1f} {:.1f} {:.1f} from the first camera, "
                        "range {}, mode {}, {} shadow casters, {} unusable",
-                       width, height, depth_samples, position[0], position[1], position[2],
-                       settings->range, settings->mode, shadow.Count(), unusable_casters));
+                       width, height, depth_samples, settings->position[0], settings->position[1],
+                       settings->position[2], settings->range, settings->mode, shadow.Count(), unusable_casters));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

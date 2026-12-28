@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: a light placed in the game's photo mode (photo_light.comp).
-// GOW3_PHOTO_LIGHT=<file> turns it on: "x y z red green blue range half [mode]", read again every
-// frame while photo mode is open. x y z are right, up and forward of the camera photo mode opened
-// with; the light stays there while the camera moves. A changed line starts the game's picture
-// again. Mode 1 shows the normals, mode 2 what the light reaches. Temporary, until the game's page has it.
+// GOW3_PHOTO_LIGHT=<file> turns it on: "x y z red green blue range half [mode [size]]", read
+// again every frame while photo mode is open. x y z are right, up and forward of the camera photo
+// mode opened with; the light stays there while the camera moves. A changed line starts the game's
+// picture again. Mode 1 shows the normals, mode 2 what the light reaches. Temporary, until the
+// game's page has it.
 #pragma once
 
 #include <array>
@@ -92,6 +93,7 @@ private:
         float range = 0.0f;
         float half = 0.0f;
         int mode = 0;
+        float size = 0.3f;  ///< the lamp's radius: soft shadows
         bool operator==(const Settings&) const = default;
     };
     [[nodiscard]] std::optional<Settings> ReadSettings() const;

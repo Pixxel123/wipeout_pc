@@ -65,18 +65,28 @@ int runtime_wipeout_paused(void) {
  * setting changes. Starts the picture again with the values the game's own reset (0x659bf0) stores:
  * the frame count, the place in the shutter time, "first frame" and "building". Only when the
  * reset's store of the count at 0x65a0cb is where expected. Call it in photo mode only. */
-void runtime_wipeout_restart_photo(void) {
+static int photo_state_known(void) {
     static const unsigned char store[]={0xc6,0x05,0x6e,0x4b,0x9e,0x00,0x00}; /* movb $0, 0x103ec40 */
     static int known=-1;
     if (known<0) {
-        if (!image) return;
+        if (!image) return 0;
         known=image_size>0x1047e25 && !memcmp(image+0x65a0cb,store,sizeof(store));
     }
-    if (!known) return;
+    return known;
+}
+void runtime_wipeout_restart_photo(void) {
+    if (!photo_state_known()) return;
     ((volatile unsigned char *)image)[0x103ec40]=0;
     *(volatile float *)(void *)(image+0x103ec3c)=0.0f;
     ((volatile unsigned char *)image)[0x1047e21]=1;
     ((volatile unsigned char *)image)[0x1047e25]=1;
+}
+/* The frames blended into that picture so far, and in `all` how many it takes (0x103ecec); -1 when
+ * not known. */
+int runtime_wipeout_photo_frames(int *all) {
+    if (!photo_state_known()) return -1;
+    *all=((volatile unsigned char *)image)[0x103ecec];
+    return ((volatile unsigned char *)image)[0x103ec40];
 }
 static size_t page_size;
 typedef struct { uint64_t base, size, init, tls_address, tls_memsz, tls_filesz, tls_module; } LinkedModule;

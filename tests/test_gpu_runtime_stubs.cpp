@@ -26,6 +26,7 @@ void runtime_music_step(int) { std::abort(); }
 int runtime_music_in_race(void) { return 1; }
 int runtime_wipeout_paused(void) { return 0; }
 void runtime_wipeout_restart_photo(void) {}
+int runtime_wipeout_photo_frames(int*) { return -1; }
 void runtime_set_target_fps(double) {}
 void runtime_restart() { std::abort(); }
 void runtime_report() {}
