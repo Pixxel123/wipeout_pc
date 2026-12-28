@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <unordered_map>
@@ -160,15 +161,16 @@ public:
     /// wipeout: while photo mode has lamps, the scene's opaque draws also write their surface
     /// (vk_photo_material.h). Until its variant is built a draw keeps the ordinary pipeline.
     void WantPhotoMaterials(bool wanted) noexcept {
-        photo_materials = wanted;
+        photo_materials.store(wanted, std::memory_order_relaxed);
     }
     struct PhotoDraws {
         u32 drawn = 0;   ///< with their surface
         u32 pending = 0; ///< without, the variant is not built yet
     };
-    /// Since the last call.
+    /// Since the last call. The recording thread asks, the GPU thread counts.
     [[nodiscard]] PhotoDraws TakePhotoDraws() noexcept {
-        return std::exchange(photo_draws, {});
+        return {photo_drawn.exchange(0, std::memory_order_relaxed),
+                photo_pending.exchange(0, std::memory_order_relaxed)};
     }
 
     /// gow3: worker side of draw preparation: selects the pipeline key for `sel.regs` without
@@ -266,8 +268,8 @@ private:
     std::shared_mutex programs_mutex;
     u64 prepared_hits = 0, prepared_misses = 0;
     const PreparedDraw* used_prepared = nullptr;
-    bool photo_materials = false;
-    PhotoDraws photo_draws{};
+    std::atomic<bool> photo_materials{false};
+    std::atomic<u32> photo_drawn{0}, photo_pending{0};
     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
     PipelineSelection sel{}; ///< GPU thread selection state

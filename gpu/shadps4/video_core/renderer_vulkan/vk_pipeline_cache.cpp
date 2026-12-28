@@ -742,7 +742,7 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
                                                            const PreparedDraw* prepared) {
-    if (!photo_materials) {
+    if (!photo_materials.load(std::memory_order_relaxed)) {
         return SelectGraphicsPipeline(params, prepared);
     }
     // The draw-preparation workers select the ordinary pipelines, so theirs are not used here.
@@ -753,10 +753,10 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         return pipeline;
     }
     if (pipeline) {
-        ++photo_draws.drawn;
+        photo_drawn.fetch_add(1, std::memory_order_relaxed);
         return pipeline;
     }
-    ++photo_draws.pending;
+    photo_pending.fetch_add(1, std::memory_order_relaxed);
     return SelectGraphicsPipeline(params, nullptr);
 }
 
@@ -776,7 +776,9 @@ const GraphicsPipeline* PipelineCache::SelectGraphicsPipeline(const DrawIndirect
     }
     sel.draw_indirect_params = params;
     bool refreshed = RefreshGraphicsKey(sel);
-    if (!refreshed && sel.compilation_pending && !pending_programs.empty()) {
+    // wipeout: a variant for photo mode is not waited for, the draw has its ordinary pipeline.
+    if (!refreshed && sel.compilation_pending && !pending_programs.empty() &&
+        !sel.graphics_key.photo_material) {
         // gow3 (#154): the shaders this draw waits for are among the pending ones.
         bool ready = true;
         for (const auto* program : pending_programs) {
@@ -835,7 +837,8 @@ const GraphicsPipeline* PipelineCache::SelectGraphicsPipeline(const DrawIndirect
             }
         }
         if (const auto pending = pending_graphics.find(sel.graphics_key);
-            pending != pending_graphics.end() && GraceWait(pending->second->job)) {
+            pending != pending_graphics.end() && !sel.graphics_key.photo_material &&
+            GraceWait(pending->second->job)) {
             PublishGraphics(); // #154: built within the grace wait, drawn now
             if (const auto found = graphics_pipelines.find(sel.graphics_key);
                 found != graphics_pipelines.end()) {
@@ -971,8 +974,9 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
 
     // wipeout: the opaque draws of the main scene (vk_scene_signature.h) write their surface too.
     constexpr u32 photo_slot = Shader::PhotoMaterial::Output;
-    if (sel.photo_material && !skip_cb_binding && !regs.color_buffers[photo_slot] &&
-        regs.depth_buffer.DepthValid() && !regs.blend_control[0].enable &&
+    if (sel.photo_material && !skip_cb_binding &&
+        !(regs.color_buffers[photo_slot] && regs.color_target_mask.GetMask(photo_slot)) &&
+        key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid && !regs.blend_control[0].enable &&
         regs.stage_enable.raw == AmdGpu::ShaderStageEnable::VgtStages::Vs &&
         key.color_buffers[0].data_format == AmdGpu::DataFormat::Format10_11_11 &&
         key.color_buffers[1].data_format == AmdGpu::DataFormat::Format16_16 &&
