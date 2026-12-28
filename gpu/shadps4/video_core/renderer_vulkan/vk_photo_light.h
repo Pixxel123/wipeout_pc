@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: the lamps placed in the game's photo mode and the level of the game's own light
-// (photo_light.comp). GOW3_PHOTO_LIGHT=<file> turns it on: its lines (vk_photo_lamps.h) are read
-// again every frame while photo mode is open. The lamps stay where they were placed while the camera
-// moves. A change starts the game's picture again.
-// The file is temporary, until the game's page has the lamps.
+// (photo_light.comp). They come from the lighting page (shim/photo_page.h). For scripted tests
+// GOW3_PHOTO_LIGHT=<file> takes its place: its lines (vk_photo_lamps.h) are read again every frame
+// while photo mode is open. The lamps stay where they were placed while the camera moves. A change
+// starts the game's picture again.
 #pragma once
 
 #include <array>
@@ -35,9 +35,8 @@ public:
                Runtime& runtime);
     ~PhotoLight();
 
-    [[nodiscard]] bool Enabled() const noexcept {
-        return !file.empty();
-    }
+    /// The game is the version whose photo mode this knows.
+    [[nodiscard]] bool Enabled() noexcept;
     /// The main scene pass draws into these.
     [[nodiscard]] bool WantsScene() const noexcept {
         return mode.Active() && !color_id;
@@ -100,7 +99,7 @@ private:
     void Apply();
     /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
     /// the shadow maps of those that stand still are kept. Counts finished_frames.
-    bool Moving(int frame, int all);
+    bool Moving(int frame, int all, bool changed);
     void CreatePipelines();
     /// Prints what the light did in this frame when it differs from the frame before.
     void Report(std::string state);
@@ -110,6 +109,7 @@ private:
     VideoCore::TextureCache& texture_cache;
     VideoCore::BufferCache& buffer_cache;
     Runtime& runtime;
+    bool known = false; ///< what Enabled() found
     std::string file;
     std::string reported;
     Photo::Lighting shown; ///< what the game's current picture is lit with

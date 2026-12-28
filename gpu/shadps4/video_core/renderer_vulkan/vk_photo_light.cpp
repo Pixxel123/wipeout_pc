@@ -10,6 +10,7 @@
 
 #include <fmt/format.h>
 
+#include "photo_page.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_light_comp.h"
 #include "video_core/host_shaders/photo_light_ms_comp.h"
@@ -22,6 +23,7 @@
 
 // src/probe.c
 extern "C" void runtime_wipeout_restart_photo(void);
+extern "C" void runtime_wipeout_show_live(void);
 extern "C" int runtime_wipeout_photo_frames(int* all);
 
 namespace Vulkan {
@@ -66,7 +68,16 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
 
 PhotoLight::~PhotoLight() = default;
 
+bool PhotoLight::Enabled() noexcept {
+    // Not in the constructor: the game may not be loaded then.
+    int all = 0;
+    return known || (known = runtime_wipeout_photo_frames(&all) >= 0);
+}
+
 Photo::Lighting PhotoLight::ReadLighting() const {
+    if (file.empty()) {
+        return PhotoPage::Lighting();
+    }
     std::string text(4096, '\0');
     FILE* f = std::fopen(file.c_str(), "r");
     if (!f) {
@@ -139,7 +150,9 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
         places = {};
         shadow.Forget();
+        PhotoPage::Clear();
     }
+    PhotoPage::SetScene(mode.Shown(), camera);
     // The picture's first frames were lit without some surfaces: take it again.
     const bool known = surfaces > 0 && pending == 0;
     if (known && !surfaces_known) {
@@ -154,16 +167,16 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     unusable_casters = 0;
 }
 
-bool PhotoLight::Moving(int frame, int all) {
+bool PhotoLight::Moving(int frame, int all, bool changed) {
     using namespace std::chrono_literals;
     const auto now = std::chrono::steady_clock::now();
-    // While a lamp moves, the picture keeps starting again. While the camera moves, the game shows
-    // its frames as they are, and the count of a finished picture stays full. The restart below
-    // is no move; the game needs a few frames to show it.
+    // While a lamp or the camera moves, the game shows its frames as they are, and the count of a
+    // finished picture stays full. The restart below is no move; the game needs a few frames to
+    // show it.
     const bool finished = frame > 0 && frame >= all;
     const bool turned = finished && !camera->IsNear(last_camera);
     const bool restarted = frame <= last_frame && frame < all && now - settled > 100ms;
-    if (turned || restarted) {
+    if (changed || turned || restarted) {
         last_move = now;
         preview = true;
     }
@@ -192,17 +205,21 @@ void PhotoLight::Apply() {
     if (!places[0]) {
         places[0] = camera;
     }
-    if (const auto wanted = ReadLighting(); wanted != shown) {
+    const auto wanted = ReadLighting();
+    const bool changed = wanted != shown;
+    if (changed) {
         shown = wanted;
-        runtime_wipeout_restart_photo();
+        // Moving() starts the picture again once this ends.
+        shown.Changes() ? runtime_wipeout_show_live() : runtime_wipeout_restart_photo();
     }
     if (!shown.Changes()) {
-        Report("off, no light in the file");
+        preview = false;
+        Report("off, no lamp");
         return;
     }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
-    const bool moving = Moving(frame, all);
+    const bool moving = Moving(frame, all, changed);
     if (finished_frames > 4) {
         return;
     }
@@ -240,11 +257,14 @@ void PhotoLight::Apply() {
     std::array<std::optional<PhotoShadow::Source>, Photo::MaxLamps> views;
     for (int n = 0; n < shown.count; ++n) {
         const Photo::Lamp& lamp = shown.lamps[n];
-        auto& place = places[lamp.place];
-        if (!place) {
-            place = camera;
+        auto position = lamp.position;
+        if (lamp.place != Photo::Lamp::World) {
+            auto& place = places[lamp.place];
+            if (!place) {
+                place = camera;
+            }
+            position = place->ToWorld(lamp.position);
         }
-        auto position = place->ToWorld(lamp.position);
         auto& out = constants.lamps[n];
         for (int i = 0; i < 3; ++i) {
             position[i] += lamp.size * inside[i];

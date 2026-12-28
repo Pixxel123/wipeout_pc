@@ -873,6 +873,7 @@ static void sample(PadData *d) {
         if (d->buttons) d->buttons=0;
         else hold_after_capture=0;
     }
+    gow3gpu_photo_page_input(&d->buttons,&d->left_x,&d->l2,d->timestamp);
 }
 
 static void sample_second(PadData *d) {

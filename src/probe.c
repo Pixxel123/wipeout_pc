@@ -81,6 +81,14 @@ void runtime_wipeout_restart_photo(void) {
     ((volatile unsigned char *)image)[0x1047e21]=1;
     ((volatile unsigned char *)image)[0x1047e25]=1;
 }
+/* Shows the frames as they are, as the game does while its photo camera turns: cheaper than starting
+ * the picture again every frame. The bytes are those its camera code writes then. */
+void runtime_wipeout_show_live(void) {
+    if (!photo_state_known()) return;
+    ((volatile unsigned char *)image)[0x1047e25]=0;
+    ((volatile unsigned char *)image)[0x1047e21]=0;
+    ((volatile unsigned char *)image)[0x1047e22]=1;
+}
 /* The frames blended into that picture so far, and in `all` how many it takes (0x103ecec); -1 when
  * not known. */
 int runtime_wipeout_photo_frames(int *all) {

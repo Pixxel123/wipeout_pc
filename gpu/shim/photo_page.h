@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: the lighting page in the game's photo mode (vk_photo_page.h) between the threads that
+// use it: the pad gives it input, the GPU thread takes its lamps, the presenter draws it over the
+// game's own list.
+#pragma once
+
+#include <optional>
+
+#include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_lamps.h"
+
+struct ImDrawList;
+
+namespace PhotoPage {
+
+/// GPU thread, once a frame: whether photo mode is open, and the camera of its last frame.
+void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
+/// GPU thread: the lamps in the world.
+[[nodiscard]] Vulkan::Photo::Lighting Lighting();
+/// GPU thread: the pause ended, the lamps go.
+void Clear();
+
+/// Present thread: where the game's picture is on the screen.
+void SetPicture(float x, float y, float width, float height);
+[[nodiscard]] bool Visible();
+void Draw(ImDrawList* draw);
+
+} // namespace PhotoPage

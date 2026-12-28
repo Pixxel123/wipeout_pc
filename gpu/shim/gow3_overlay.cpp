@@ -18,6 +18,7 @@
 #include "gow3_actors.h"
 #include "gow3_graphics.h"
 #include "gow3_perf_stats.h"
+#include "photo_page.h"
 #include "../../src/actor_hook.h"
 
 extern Gow3ActorSlot gow3_actor_slots[2];
@@ -1306,7 +1307,7 @@ bool HandleEvent(const SDL_Event& event) {
         // R3+L2 opens the menu: L3+R3 is a game action in God of War III.
         if (button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
             r3_down = down;
-            if (down && l2_down) {
+            if (down && l2_down && (is_open || !PhotoPage::Visible())) {
                 SetOpen(!is_open);
                 return true;
             }
@@ -1322,7 +1323,7 @@ bool HandleEvent(const SDL_Event& event) {
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
             const bool down = event.gaxis.value > 16000;
-            if (down && !l2_down && r3_down) {
+            if (down && !l2_down && r3_down && (is_open || !PhotoPage::Visible())) {
                 l2_down = true;
                 SetOpen(!is_open);
                 return true;
@@ -1401,7 +1402,7 @@ bool Visible() {
     const auto& s = Gow3Settings::Get();
     return initialized && (loading || background_total || menu_open || text_entry_active || choice_active ||
                            choice_retiring || s.show_fps || NoticeActive() || !TestLabel().empty() ||
-                           (s.actor_watch_supported && s.enemy_health_bar));
+                           (s.actor_watch_supported && s.enemy_health_bar) || PhotoPage::Visible());
 }
 
 bool CapturesInput() {
@@ -1476,6 +1477,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
         TestLabelWindow();
     }
     if (!loading && !menu_open) {
+        PhotoPage::Draw(ImGui::GetBackgroundDrawList());
         HealthDisplay();
     }
     if (background_total && !loading && !menu_open) {

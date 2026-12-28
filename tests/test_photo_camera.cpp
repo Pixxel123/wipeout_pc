@@ -23,9 +23,16 @@ static void TestMode() {
     assert(!mode.Active());
     mode.OnPixelShader(Mode::FlareShader); // photo mode
     mode.OnFrame(true);
-    assert(mode.Active());
+    assert(mode.Active() && mode.Shown());
     mode.OnFrame(true); // a frame without the flare
-    assert(mode.Active());
+    assert(mode.Active() && mode.Shown());
+    for (int i = 0; i < 10; ++i) {
+        mode.OnFrame(true); // back in the pause menu
+    }
+    assert(mode.Active() && !mode.Shown());
+    mode.OnPixelShader(Mode::FlareShader); // photo mode again
+    mode.OnFrame(true);
+    assert(mode.Shown());
     mode.OnFrame(false); // back in the race
     assert(!mode.Active());
     mode.OnFrame(true); // paused again

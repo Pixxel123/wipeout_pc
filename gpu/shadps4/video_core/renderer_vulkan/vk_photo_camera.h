@@ -14,6 +14,7 @@ inline constexpr unsigned long long SceneReader = 0x4f6cc41b;
 
 /// The pause byte (runtime_wipeout_paused) is set in the pause menu and in photo mode; the lens
 /// flare pass is drawn in photo mode only. Both together open it, the end of the pause closes it.
+/// Shown() is false in the pause menu after photo mode, too: the flare is missing there.
 class Mode {
 public:
     static constexpr unsigned long long FlareShader = 0x38e15bc4;
@@ -24,7 +25,11 @@ public:
     /// Once a frame, after its draws.
     void OnFrame(bool paused) noexcept {
         active = paused && (active || flare);
+        without_flare = flare ? 0 : without_flare + 1;
         flare = false;
+    }
+    [[nodiscard]] bool Shown() const noexcept {
+        return active && without_flare < 10;
     }
     [[nodiscard]] bool Active() const noexcept {
         return active;
@@ -33,6 +38,7 @@ public:
 private:
     bool flare = false;
     bool active = false;
+    unsigned without_flare = 0; ///< frames
 };
 
 using Vec3 = std::array<float, 3>;
