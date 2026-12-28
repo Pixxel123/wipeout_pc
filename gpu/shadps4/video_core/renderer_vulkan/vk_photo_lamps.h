@@ -22,8 +22,10 @@ inline constexpr int MaxLamps = 5;
 struct Lamp {
     enum Lights : int { Everything = 0, Ships = 1, Track = 2 };
 
+    static constexpr int World = -1;
+
     std::array<float, 3> position{}; ///< right, up and forward of the camera of `place`
-    int place = 0;                   ///< 0: the camera photo mode opened with
+    int place = 0; ///< 0: the camera photo mode opened with, World: `position` is in the world
     std::array<float, 3> color{};
     float range = 12.0f;
     float size = 0.3f;  ///< its radius: soft shadows
