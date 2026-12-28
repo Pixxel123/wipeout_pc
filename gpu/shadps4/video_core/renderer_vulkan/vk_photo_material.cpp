@@ -93,15 +93,18 @@ void PhotoMaterial::Attach(RenderState& state, u32 samples) {
 
 vk::ImageView PhotoMaterial::PrepareRead(u32 width, u32 height, u32 samples) {
     Create(width, height, samples);
-    const auto cmdbuf = scheduler.CommandBuffer();
-    const auto record = [cmdbuf](const vk::ImageMemoryBarrier2& barrier) {
-        cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
+    const auto record = [this](const vk::ImageMemoryBarrier2& barrier) {
+        scheduler.Record([barrier](vk::CommandBuffer cmd) {
+            cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
+        });
     };
     if (!written) {
         // No scene shader has its variant yet: nothing is known.
         record(To(vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eClear,
                   vk::AccessFlagBits2::eTransferWrite));
-        cmdbuf.clearColorImage(vk::Image(image), current, vk::ClearColorValue{}, Whole);
+        scheduler.Record([target = vk::Image(image), layout = current](vk::CommandBuffer cmd) {
+            cmd.clearColorImage(target, layout, vk::ClearColorValue{}, Whole);
+        });
     }
     record(To(vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
               vk::AccessFlagBits2::eShaderRead));

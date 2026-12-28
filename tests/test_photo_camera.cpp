@@ -79,17 +79,13 @@ static void TestCamera() {
     assert(!ReadCamera(bad));
 }
 
-static void TestToLamp() {
-    Camera camera;
-    camera.right = {0, 0, 1};
-    camera.up = {0, 1, 0};
-    camera.forward = {1, 0, 0};
-    const Vec3 lamp{10, 20, 30};
+static void TestFromOrigin() {
+    const Vec3 origin{10, 20, 30};
     // A quarter turn about y, moved: x becomes -z and z becomes x.
     const Model model{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 12, 21, 33, 1};
-    const auto rows = ToLamp(camera, lamp, model);
-    const float vertex[4] = {2, 3, 5, 1}; // world (17, 24, 31), so (7, 4, 1) from the lamp
-    const float expected[3] = {1, 4, 7};
+    const auto rows = FromOrigin(origin, model);
+    const float vertex[4] = {2, 3, 5, 1}; // world (17, 24, 31)
+    const float expected[3] = {7, 4, 1};
     for (int i = 0; i < 3; ++i) {
         float sum = 0;
         for (int c = 0; c < 4; ++c) {
@@ -97,8 +93,8 @@ static void TestToLamp() {
         }
         assert(Near(sum, expected[i], 1e-4f));
     }
-    const auto still = ToLamp(camera, lamp, Unmoved); // a vertex already in world space
-    assert(Near(still[0][0] * 17 + still[0][1] * 24 + still[0][2] * 31 + still[0][3], 1, 1e-4f));
+    const auto still = FromOrigin(origin, Unmoved); // a vertex already in world space
+    assert(Near(still[2][0] * 17 + still[2][1] * 24 + still[2][2] * 31 + still[2][3], 1, 1e-4f));
 }
 
 static void TestInsideLamp() {
@@ -118,7 +114,7 @@ static void TestInsideLamp() {
 
 int main() {
     TestInsideLamp();
-    TestToLamp();
+    TestFromOrigin();
     TestMode();
     TestCamera();
     std::puts("photo camera: ok");

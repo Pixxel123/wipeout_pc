@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wipeout: the shadow map of a lamp in photo mode, a depth cube around it. The casters are the
+// wipeout: the shadow maps of the lamps in photo mode, a depth cube around each. The casters are the
 // draws of the game's own sun shadow passes, which it repeats every frame before the scene.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_lamps.h"
 #include "video_core/texture_cache/image.h"
 
 namespace VideoCore {
@@ -50,15 +54,38 @@ public:
     [[nodiscard]] std::size_t Count() const noexcept {
         return casters.size();
     }
-    /// Draws the casters as `lamp` (world space) sees them, in the axes of `camera`. Leaves the
-    /// map ready for a compute shader. Returns depth = first + second / distance along the axis.
-    std::array<float, 2> Render(const Photo::Camera& camera, const Photo::Vec3& lamp, float range);
+    static constexpr float Near = 0.05f; ///< also in photo_shadow.vert
 
-    [[nodiscard]] vk::DescriptorImageInfo Map() const noexcept {
-        return {*sampler, *cube_view, vk::ImageLayout::eShaderReadOnlyOptimal};
+    /// A lamp whose map is wanted.
+    struct View {
+        Photo::Vec3 position{}; ///< world space
+        float range = 0.0f;
+        /// The frame of the photo: its shutter moves the casters. While a picture keeps starting
+        /// again (0), the map of a lamp that stands still is kept.
+        int frame = 0;
+        bool operator==(const View&) const = default;
+    };
+    /// Draws the casters as the lamps see them, in the world's axes: lamp i into cube i, those
+    /// without a value not at all. Leaves the maps ready for a compute shader.
+    void Render(std::span<const std::optional<View>> views);
+
+    /// depth = first + second / distance along the axis.
+    [[nodiscard]] static std::array<float, 2> DepthParam(float range) noexcept {
+        const float far = Far(range);
+        return {far / (far - Near), -far * Near / (far - Near)};
+    }
+    [[nodiscard]] vk::DescriptorImageInfo Maps() const noexcept {
+        return {*sampler, *cubes_view, vk::ImageLayout::eShaderReadOnlyOptimal};
+    }
+    /// Maps drawn since the last call, for the log.
+    [[nodiscard]] u32 TakeDrawn() noexcept {
+        return std::exchange(maps_drawn, 0);
     }
 
 private:
+    [[nodiscard]] static float Far(float range) noexcept {
+        return std::max(range, Near * 2.0f);
+    }
     void Create();
     vk::Pipeline Pipeline(vk::Format format);
 
@@ -68,11 +95,13 @@ private:
     Runtime& runtime;
     std::vector<Caster> casters; ///< this frame's
     VideoCore::UniqueImage image;
-    vk::UniqueImageView cube_view;
+    vk::UniqueImageView cubes_view;
     vk::UniqueImageView layers_view;
     vk::UniqueSampler sampler;
     vk::UniqueShaderModule shader;
     vk::UniquePipelineLayout layout;
+    std::array<std::optional<View>, Photo::MaxLamps> drawn{}; ///< what each map shows
+    u32 maps_drawn = 0;
     std::vector<std::pair<vk::Format, vk::UniquePipeline>> pipelines; ///< by position format
 };
 

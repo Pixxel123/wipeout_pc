@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "video_core/renderer_vulkan/vk_photo_light.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +9,7 @@
 
 #include <fmt/format.h>
 
+#include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_light_comp.h"
 #include "video_core/host_shaders/photo_light_ms_comp.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -24,28 +26,37 @@ namespace Vulkan {
 
 namespace {
 
-struct PushConstants {
-    std::array<float, 4> position;
-    std::array<float, 4> color;
+/// The uniform buffer of photo_light.comp.
+struct Constants {
+    using Vec4 = std::array<float, 4>;
+    struct Lamp {
+        Vec4 position;                     ///< from the camera, in the world's axes; w: range
+        Vec4 color;                        ///< w: shine
+        std::array<float, 2> shadow_param; ///< of its map; 0: casts none
+        s32 lights;
+        s32 unused;
+    };
+    std::array<Lamp, Photo::MaxLamps> lamps;
+    std::array<Vec4, 3> axes; ///< the camera's right, up and forward in the world
     std::array<float, 2> view_scale;
     std::array<float, 2> depth_param;
     std::array<s32, 2> size;
-    s32 mode;
-    float shine;
-    std::array<float, 2> shadow_param;
+    s32 count;
+    s32 show;
+    float scene;
     float paint;
-    float unused;
-    std::array<std::array<float, 4>, 3> to_camera;
+    std::array<float, 2> unused;
 };
-static_assert(sizeof(PushConstants) == 128); // all that Vulkan promises
+static_assert(sizeof(Constants) == 48 * Photo::MaxLamps + 96);
 
 } // namespace
 
 PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
                        VideoCore::TextureCache& texture_cache_,
-                       VideoCore::BufferCache& buffer_cache, Runtime& runtime_)
-    : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_}, runtime{runtime_},
-      shadow{instance_, scheduler_, buffer_cache, runtime_}, material{instance_, scheduler_} {
+                       VideoCore::BufferCache& buffer_cache_, Runtime& runtime_)
+    : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_},
+      buffer_cache{buffer_cache_}, runtime{runtime_},
+      shadow{instance_, scheduler_, buffer_cache_, runtime_}, material{instance_, scheduler_} {
     if (const char* path = std::getenv("GOW3_PHOTO_LIGHT")) {
         file = path;
     }
@@ -53,26 +64,20 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
 
 PhotoLight::~PhotoLight() = default;
 
-std::optional<PhotoLight::Settings> PhotoLight::ReadSettings() const {
+Photo::Lighting PhotoLight::ReadLighting() const {
+    std::string text(4096, '\0');
     FILE* f = std::fopen(file.c_str(), "r");
     if (!f) {
-        return std::nullopt;
+        return {};
     }
-    Settings s;
-    const int fields = std::fscanf(f, "%f %f %f %f %f %f %f %f %d %f %f %f", &s.position[0], &s.position[1],
-                                   &s.position[2], &s.color[0], &s.color[1], &s.color[2], &s.range,
-                                   &s.half, &s.mode, &s.size, &s.shine, &s.paint);
+    text.resize(std::fread(text.data(), 1, text.size(), f));
     std::fclose(f);
-    if (fields < 8 || !(s.range > 0.0f) || !(s.half > 0.0f) ||
-        !(s.size >= 0.0f) || !(s.shine >= 0.0f) || !(s.paint >= 0.0f)) {
-        return std::nullopt;
-    }
-    return s;
+    return Photo::ParseLighting(text);
 }
 
 void PhotoLight::CreatePipelines() {
     const auto device = instance.GetDevice();
-    const std::array<vk::DescriptorSetLayoutBinding, 4> bindings = {{
+    const std::array<vk::DescriptorSetLayoutBinding, 5> bindings = {{
         {.binding = 0,
          .descriptorType = vk::DescriptorType::eSampledImage,
          .descriptorCount = 1,
@@ -89,20 +94,19 @@ void PhotoLight::CreatePipelines() {
          .descriptorType = vk::DescriptorType::eSampledImage,
          .descriptorCount = 1,
          .stageFlags = vk::ShaderStageFlagBits::eCompute},
+        {.binding = 4,
+         .descriptorType = vk::DescriptorType::eUniformBuffer,
+         .descriptorCount = 1,
+         .stageFlags = vk::ShaderStageFlagBits::eCompute},
     }};
     desc_layout = Check(device.createDescriptorSetLayoutUnique({
         .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
         .bindingCount = static_cast<u32>(bindings.size()),
         .pBindings = bindings.data(),
     }));
-    const vk::PushConstantRange range{.stageFlags = vk::ShaderStageFlagBits::eCompute,
-                                      .offset = 0,
-                                      .size = sizeof(PushConstants)};
     pipeline_layout = Check(device.createPipelineLayoutUnique({
         .setLayoutCount = 1,
         .pSetLayouts = &*desc_layout,
-        .pushConstantRangeCount = 1,
-        .pPushConstantRanges = &range,
     }));
     const auto create = [&](vk::ShaderModule module) {
         auto result = Check(device.createComputePipelineUnique(
@@ -158,12 +162,11 @@ void PhotoLight::Apply() {
     if (!opening) {
         opening = camera;
     }
-    const auto settings = ReadSettings();
-    if (settings != shown) {
-        shown = settings;
+    if (const auto wanted = ReadLighting(); wanted != shown) {
+        shown = wanted;
         runtime_wipeout_restart_photo();
     }
-    if (!settings) {
+    if (!shown.Changes()) {
         Report("off, no light in the file");
         return;
     }
@@ -191,12 +194,44 @@ void PhotoLight::Apply() {
     if (!pipeline) {
         CreatePipelines();
     }
-    auto lamp = opening->ToWorld(settings->position);
-    const auto inside = Photo::InsideLamp(frame);
+    Constants constants{
+        .axes = {},
+        .view_scale = {1.0f / camera->scale_x, 1.0f / camera->scale_y},
+        .depth_param = {camera->depth_scale, camera->depth_offset},
+        .size = {s32(width), s32(height)},
+        .count = shown.count,
+        .show = shown.show,
+        .scene = shown.scene,
+        .paint = shown.paint,
+    };
+    const std::array axes{camera->right, camera->up, camera->forward};
     for (int i = 0; i < 3; ++i) {
-        lamp[i] += settings->size * inside[i];
+        constants.axes[i] = {axes[i][0], axes[i][1], axes[i][2], 0.0f};
     }
-    const auto shadow_param = shadow.Render(*camera, lamp, settings->range);
+    const auto inside = Photo::InsideLamp(frame);
+    std::array<std::optional<PhotoShadow::View>, Photo::MaxLamps> views;
+    for (int n = 0; n < shown.count; ++n) {
+        const Photo::Lamp& lamp = shown.lamps[n];
+        auto position = opening->ToWorld(lamp.position);
+        auto& out = constants.lamps[n];
+        for (int i = 0; i < 3; ++i) {
+            position[i] += lamp.size * inside[i];
+            out.position[i] = position[i] - camera->position[i];
+            out.color[i] = lamp.color[i];
+        }
+        out.position[3] = lamp.range;
+        out.color[3] = lamp.shine;
+        out.lights = lamp.lights;
+        if (lamp.shadows) {
+            out.shadow_param = PhotoShadow::DepthParam(lamp.range);
+            views[n] = {.position = position, .range = lamp.range, .frame = std::max(frame, 0)};
+        }
+    }
+    shadow.Render(std::span{views}.first(shown.count));
+    if (++lit_frames == 300) {
+        std::printf("Photo light: %u shadow maps drawn in 300 frames\n", shadow.TakeDrawn());
+        lit_frames = 0;
+    }
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
     runtime.SetBackingSamples(&color, 1);
     const u32 depth_samples = depth.backing->num_samples;
@@ -220,59 +255,49 @@ void PhotoLight::Apply() {
     runtime.FlushBarriers();
     const vk::ImageView material_view = material.PrepareRead(width, height, depth_samples);
 
-    const auto position = camera->ToView(lamp);
-    const auto row = [](const Photo::Vec3& axis) {
-        return std::array{axis[0], axis[1], axis[2], 0.0f};
-    };
-    const PushConstants push{
-        .position = {position[0], position[1], position[2], settings->range},
-        .color = {settings->color[0], settings->color[1], settings->color[2], settings->half},
-        .view_scale = {1.0f / camera->scale_x, 1.0f / camera->scale_y},
-        .depth_param = {camera->depth_scale, camera->depth_offset},
-        .size = {s32(width), s32(height)},
-        .mode = settings->mode,
-        .shine = settings->shine,
-        .shadow_param = shadow_param,
-        .paint = settings->paint,
-        .unused = 0.0f,
-        .to_camera = {row(camera->right), row(camera->up), row(camera->forward)},
-    };
-    const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
-                                             .imageLayout = vk::ImageLayout::eGeneral};
-    const vk::DescriptorImageInfo color_info{.imageView = color_view,
-                                             .imageLayout = vk::ImageLayout::eGeneral};
-    const vk::DescriptorImageInfo shadow_info = shadow.Map();
-    const vk::DescriptorImageInfo material_info{.imageView = material_view,
-                                                .imageLayout = vk::ImageLayout::eGeneral};
-    const std::array<vk::WriteDescriptorSet, 4> writes = {{
-        {.dstBinding = 0,
-         .descriptorCount = 1,
-         .descriptorType = vk::DescriptorType::eSampledImage,
-         .pImageInfo = &depth_info},
-        {.dstBinding = 1,
-         .descriptorCount = 1,
-         .descriptorType = vk::DescriptorType::eStorageImage,
-         .pImageInfo = &color_info},
-        {.dstBinding = 2,
-         .descriptorCount = 1,
-         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-         .pImageInfo = &shadow_info},
-        {.dstBinding = 3,
-         .descriptorCount = 1,
-         .descriptorType = vk::DescriptorType::eSampledImage,
-         .pImageInfo = &material_info},
-    }};
-    const auto cmdbuf = scheduler.CommandBuffer();
-    cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute,
-                        depth_samples > 1 ? *ms_pipeline : *pipeline);
-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *pipeline_layout, 0, writes);
-    cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(push),
-                         &push);
-    cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
-    Report(fmt::format("on, {}x{} with {} depth samples, at {:.1f} {:.1f} {:.1f} from the first camera, "
-                       "range {}, mode {}, {} shadow casters, {} unusable",
-                       width, height, depth_samples, settings->position[0], settings->position[1],
-                       settings->position[2], settings->range, settings->mode, shadow.Count(), unusable_casters));
+    auto& stream = buffer_cache.GetStreamBuffer();
+    const u64 offset = stream.Copy(&constants, sizeof(constants), instance.UniformMinAlignment());
+    // Runs on the recording thread, so it owns all it uses.
+    scheduler.Record([=, uniforms = stream.Handle(), maps = shadow.Maps(), layout = *pipeline_layout,
+                      program = depth_samples > 1 ? *ms_pipeline
+                                                  : *pipeline](vk::CommandBuffer cmdbuf) {
+        const vk::DescriptorBufferInfo buffer_info{uniforms, offset, sizeof(Constants)};
+        const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
+                                                 .imageLayout = vk::ImageLayout::eGeneral};
+        const vk::DescriptorImageInfo color_info{.imageView = color_view,
+                                                 .imageLayout = vk::ImageLayout::eGeneral};
+        const vk::DescriptorImageInfo material_info{.imageView = material_view,
+                                                    .imageLayout = vk::ImageLayout::eGeneral};
+        const std::array<vk::WriteDescriptorSet, 5> writes = {{
+            {.dstBinding = 0,
+             .descriptorCount = 1,
+             .descriptorType = vk::DescriptorType::eSampledImage,
+             .pImageInfo = &depth_info},
+            {.dstBinding = 1,
+             .descriptorCount = 1,
+             .descriptorType = vk::DescriptorType::eStorageImage,
+             .pImageInfo = &color_info},
+            {.dstBinding = 2,
+             .descriptorCount = 1,
+             .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+             .pImageInfo = &maps},
+            {.dstBinding = 3,
+             .descriptorCount = 1,
+             .descriptorType = vk::DescriptorType::eSampledImage,
+             .pImageInfo = &material_info},
+            {.dstBinding = 4,
+             .descriptorCount = 1,
+             .descriptorType = vk::DescriptorType::eUniformBuffer,
+             .pBufferInfo = &buffer_info},
+        }};
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, program);
+        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
+        cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    });
+    Report(fmt::format("on, {}x{} with {} depth samples, {} lamps, the game's light at {}, show {}, "
+                       "{} shadow casters, {} unusable",
+                       width, height, depth_samples, shown.count, shown.scene, shown.show,
+                       shadow.Count(), unusable_casters));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

@@ -139,18 +139,12 @@ inline constexpr unsigned ModelBufferSize = 64;
 using Model = std::array<float, 16>;
 inline constexpr Model Unmoved{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
-/// Rows taking a vertex to (right, up, forward) of the camera's axes, measured from the lamp.
-[[nodiscard]] inline std::array<std::array<float, 4>, 3> ToLamp(const Camera& camera,
-                                                               const Vec3& lamp,
-                                                               const Model& m) noexcept {
-    const std::array<Vec3, 3> axes{camera.right, camera.up, camera.forward};
-    const Vec3 offset{m[12] - lamp[0], m[13] - lamp[1], m[14] - lamp[2]};
+/// Rows taking a vertex to the world's axes, measured from `origin`.
+[[nodiscard]] inline std::array<std::array<float, 4>, 3> FromOrigin(const Vec3& origin,
+                                                                   const Model& m) noexcept {
     std::array<std::array<float, 4>, 3> rows;
     for (int i = 0; i < 3; ++i) {
-        for (int c = 0; c < 3; ++c) {
-            rows[i][c] = Dot(axes[i], {m[c * 4], m[c * 4 + 1], m[c * 4 + 2]});
-        }
-        rows[i][3] = Dot(axes[i], offset);
+        rows[i] = {m[i], m[4 + i], m[8 + i], m[12 + i] - origin[i]};
     }
     return rows;
 }
