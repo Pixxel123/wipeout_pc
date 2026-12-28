@@ -111,6 +111,7 @@ struct PipelineSelection {
     std::optional<Shader::Gcn::FetchShaderData> fetch_shader{};
     GraphicsPipelineKey graphics_key{};
     bool motion = false;
+    bool photo_material = false; ///< wipeout: scene draws take the variant for photo mode
     bool compilation_pending = false;
     DrawIndirectParams draw_indirect_params{};
     struct PrepWorker* worker{}; ///< set: read-only selection for a draw-preparation worker
@@ -155,6 +156,20 @@ public:
 
     const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {},
                                                 const PreparedDraw* prepared = nullptr);
+
+    /// wipeout: while photo mode has lamps, the scene's opaque draws also write their surface
+    /// (vk_photo_material.h). Until its variant is built a draw keeps the ordinary pipeline.
+    void WantPhotoMaterials(bool wanted) noexcept {
+        photo_materials = wanted;
+    }
+    struct PhotoDraws {
+        u32 drawn = 0;   ///< with their surface
+        u32 pending = 0; ///< without, the variant is not built yet
+    };
+    /// Since the last call.
+    [[nodiscard]] PhotoDraws TakePhotoDraws() noexcept {
+        return std::exchange(photo_draws, {});
+    }
 
     /// gow3: worker side of draw preparation: selects the pipeline key for `sel.regs` without
     /// creating anything. False when a program or permutation does not exist yet.
@@ -203,6 +218,8 @@ private:
     void PumpWarmUp();
     void StopWarmUp();
     bool AsyncCompilation() const;
+    const GraphicsPipeline* SelectGraphicsPipeline(const DrawIndirectParams& params,
+                                                   const PreparedDraw* prepared);
     bool RefreshGraphicsKey(PipelineSelection& sel);
     bool RefreshGraphicsStages(PipelineSelection& sel);
     bool RefreshComputeKey();
@@ -249,6 +266,8 @@ private:
     std::shared_mutex programs_mutex;
     u64 prepared_hits = 0, prepared_misses = 0;
     const PreparedDraw* used_prepared = nullptr;
+    bool photo_materials = false;
+    PhotoDraws photo_draws{};
     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
     PipelineSelection sel{}; ///< GPU thread selection state

@@ -231,6 +231,7 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(PipelineSelection& se
                 : 1;
         info.hw.fs.z_export_format = regs.z_export_format;
         info.hw.fs.motion_vectors = sel.motion;
+        info.hw.fs.photo_material = sel.graphics_key.photo_material != 0;
         // As sampleShadingEnable (vk_graphics_pipeline.cpp; ps_iter_samples is 0 there
         // without multisampling, where shading per sample changes nothing).
         info.hw.fs.per_sample_shading =
@@ -741,6 +742,26 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
                                                            const PreparedDraw* prepared) {
+    if (!photo_materials) {
+        return SelectGraphicsPipeline(params, prepared);
+    }
+    // The draw-preparation workers select the ordinary pipelines, so theirs are not used here.
+    sel.photo_material = true;
+    const auto* pipeline = SelectGraphicsPipeline(params, nullptr);
+    sel.photo_material = false;
+    if (!sel.graphics_key.photo_material) {
+        return pipeline;
+    }
+    if (pipeline) {
+        ++photo_draws.drawn;
+        return pipeline;
+    }
+    ++photo_draws.pending;
+    return SelectGraphicsPipeline(params, nullptr);
+}
+
+const GraphicsPipeline* PipelineCache::SelectGraphicsPipeline(const DrawIndirectParams& params,
+                                                              const PreparedDraw* prepared) {
     SeedWorkerCaches();
     PublishShaders();
     PublishGraphics();
@@ -948,9 +969,32 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
 
     }
 
+    // wipeout: the opaque draws of the main scene (vk_scene_signature.h) write their surface too.
+    constexpr u32 photo_slot = Shader::PhotoMaterial::Output;
+    if (sel.photo_material && !skip_cb_binding && !regs.color_buffers[photo_slot] &&
+        regs.depth_buffer.DepthValid() && !regs.blend_control[0].enable &&
+        regs.stage_enable.raw == AmdGpu::ShaderStageEnable::VgtStages::Vs &&
+        key.color_buffers[0].data_format == AmdGpu::DataFormat::Format10_11_11 &&
+        key.color_buffers[1].data_format == AmdGpu::DataFormat::Format16_16 &&
+        key.color_buffers[2].data_format == AmdGpu::DataFormat::Format16_16) {
+        key.photo_material = 1;
+        auto& color_buffer = key.color_buffers[photo_slot];
+        color_buffer.data_format = AmdGpu::DataFormat::Format16_16_16_16;
+        color_buffer.num_format = AmdGpu::NumberFormat::Float;
+        color_buffer.swizzle = AmdGpu::IdentityMapping;
+    }
+
     // Compile and bind shader stages
     if (!RefreshGraphicsStages(sel)) {
         return false;
+    }
+    if (key.photo_material) {
+        key.mrt_mask |= 1u << photo_slot;
+        key.num_color_attachments = std::bit_width(key.mrt_mask);
+        key.write_masks[photo_slot] =
+            vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+            vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+        key.color_samples[photo_slot] = key.depth_samples;
     }
     if (motion_possible) {
         const auto* vs = sel.infos[static_cast<u32>(Shader::SwStage::Vertex)];
