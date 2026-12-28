@@ -109,7 +109,7 @@ vk::ImageView PhotoMaterial::PrepareRead(u32 width, u32 height, u32 samples) {
             cmd.clearColorImage(target, layout, vk::ClearColorValue{}, Whole);
         });
     }
-    // Not eGeneral: AMD's driver would unpack the compressed samples, 66 MB a frame.
+    // Not eGeneral: AMD's driver would unpack the compressed samples.
     record(To(vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eComputeShader,
               vk::AccessFlagBits2::eShaderRead));
     return *view;

@@ -14,14 +14,15 @@ struct RenderState;
 
 class PhotoMaterial {
 public:
-    static constexpr vk::Format Format = vk::Format::eR16G16B16A16Sfloat;
+    static constexpr vk::Format Format = vk::Format::eA2B10G10R10UnormPack32;
 
     PhotoMaterial(const Instance& instance, Scheduler& scheduler);
     ~PhotoMaterial();
 
     /// Adds the target to a scene pass, with as many samples as its depth.
     void Attach(RenderState& state, u32 samples);
-    /// The surfaces of this frame for a compute shader, in the layout eGeneral. Outside a pass.
+    /// The surfaces of this frame for a compute shader, in the layout
+    /// eShaderReadOnlyOptimal. Outside a pass.
     [[nodiscard]] vk::ImageView PrepareRead(u32 width, u32 height, u32 samples);
     void OnFrame() noexcept {
         written = false;

@@ -2,8 +2,12 @@
 // wipeout: what the lamps of photo mode need to know of a surface, from the game's own shading.
 // The scene's pixel shaders write only the lit colour. The variant for photo mode also writes to
 // PhotoMaterial::Output:
-//   xyz  the normal in world space, any length; 0 when the shader shows none
-//   w    1 + shine for the world, -(1 + shine) for a ship. The target is cleared to 0: not known.
+//   xy  the normal in world space, folded onto a square (octahedral)
+//   z   shine
+//   w   0: no normal, not a ship; 1/3: a normal, not a ship; 2/3: a ship without a normal; 1: a ship
+//       with one. The target is cleared to 0, so an unknown surface is matt and has no normal.
+// Four bytes a sample: the target has four samples a pixel, and on the Steam Deck the CPU waits
+// for the same memory.
 //
 // The shaders are one family, so their arithmetic tells the parts:
 //   shine   the sun's highlight ends in "/ max(0.0698, 0.174532935 * r)". What it is multiplied
@@ -232,14 +236,35 @@ void PhotoMaterialPass(IR::Program& program, const RuntimeInfo& runtime_info) {
     constexpr auto Target = IR::Attribute{u64(IR::Attribute::RenderTarget0) + PhotoMaterial::Output};
     for (IR::Inst* const output : outputs) {
         IR::IREmitter ir{*output->GetParent(), IR::Block::InstructionList::s_iterator_to(*output)};
-        for (u32 i = 0; i < 3; ++i) {
-            ir.SetAttribute(Target, normal ? (*normal)[i] : ir.Imm32(0.0f), i);
+        const IR::F32 zero = ir.Imm32(0.0f), one = ir.Imm32(1.0f), half = ir.Imm32(0.5f);
+        const IR::F32 with_normal = ir.Imm32(ship ? 1.0f : 1.0f / 3.0f);
+        IR::F32 kind = ir.Imm32(ship ? 2.0f / 3.0f : 0.0f);
+        std::array<IR::F32, 2> folded{zero, zero};
+        if (normal) {
+            const auto& [x, y, z] = *normal;
+            const IR::F32 length{ir.FPAdd(ir.FPAdd(ir.FPAbs(x), ir.FPAbs(y)), ir.FPAbs(z))};
+            const IR::F32 scale{ir.FPRecip(ir.FPMax(length, ir.Imm32(1e-6f)))};
+            const std::array<IR::F32, 2> flat{IR::F32{ir.FPMul(x, scale)},
+                                              IR::F32{ir.FPMul(y, scale)}};
+            const IR::U1 below = ir.FPLessThan(z, zero);
+            for (u32 i = 0; i < 2; ++i) {
+                // The lower half of the ball goes to the corners.
+                const IR::F32 rest{ir.FPSub(one, ir.FPAbs(flat[1 - i]))};
+                const IR::F32 corner{ir.Select(ir.FPGreaterThanEqual(flat[i], zero), rest,
+                                               IR::F32{ir.FPNeg(rest)})};
+                const IR::F32 side{ir.Select(below, corner, flat[i])};
+                folded[i] = IR::F32{ir.FPAdd(ir.FPMul(side, half), half)};
+            }
+            // A NaN counts as no normal.
+            kind = IR::F32{ir.Select(ir.FPGreaterThan(length, ir.Imm32(0.01f)), with_normal, kind)};
         }
+        ir.SetAttribute(Target, folded[0], 0);
+        ir.SetAttribute(Target, folded[1], 1);
         // A highlight without a mask of its own shines everywhere.
         const IR::F32 amount =
             shine ? IR::F32{ir.FPSaturate(*shine)} : ir.Imm32(highlight ? 1.0f : 0.0f);
-        const IR::F32 known{ir.FPAdd(amount, ir.Imm32(1.0f))};
-        ir.SetAttribute(Target, ship ? IR::F32{ir.FPNeg(known)} : known, 3);
+        ir.SetAttribute(Target, amount, 2);
+        ir.SetAttribute(Target, kind, 3);
     }
 }
 

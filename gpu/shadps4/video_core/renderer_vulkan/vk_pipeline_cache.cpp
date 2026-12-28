@@ -985,8 +985,8 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
         key.color_buffers[2].data_format == AmdGpu::DataFormat::Format16_16) {
         key.photo_material = 1;
         auto& color_buffer = key.color_buffers[photo_slot];
-        color_buffer.data_format = AmdGpu::DataFormat::Format16_16_16_16;
-        color_buffer.num_format = AmdGpu::NumberFormat::Float;
+        color_buffer.data_format = AmdGpu::DataFormat::Format2_10_10_10;
+        color_buffer.num_format = AmdGpu::NumberFormat::Unorm;
         color_buffer.swizzle = AmdGpu::IdentityMapping;
     }
 
