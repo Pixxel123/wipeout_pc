@@ -31,8 +31,29 @@ public:
     [[nodiscard]] bool Enabled() const noexcept {
         return !file.empty();
     }
-    void OnPixelShader(u64 hash) noexcept {
+    /// The main scene pass draws into these.
+    [[nodiscard]] bool WantsScene() const noexcept {
+        return mode.Active() && !color_id;
+    }
+    void OnScene(VideoCore::ImageId color, VideoCore::ImageId depth) noexcept {
+        color_id = color;
+        depth_id = depth;
+    }
+    [[nodiscard]] VideoCore::ImageId Depth() const noexcept {
+        return depth_id;
+    }
+    /// Before each draw with a single colour target: lights the scene once it is finished.
+    /// `reduced`: the scene's pixels are in the upscaler's smaller images, which stay unlit.
+    void OnPixelShader(u64 hash, bool reduced) {
         mode.OnPixelShader(hash);
+        if (hash != Photo::SceneReader || !mode.Active()) {
+            return;
+        }
+        if (reduced) {
+            Report("off, the scene is drawn at a reduced size");
+            return;
+        }
+        Apply();
     }
     /// The world to clip matrix is wanted: photo mode is open and this frame's is not known yet.
     [[nodiscard]] bool WantsCamera() const noexcept {
@@ -41,20 +62,23 @@ public:
     void OnCamera(const float* world_to_clip) {
         camera = Photo::ReadCamera(world_to_clip);
     }
-    /// The scene is finished, before the first pass that reads it.
-    void Apply(VideoCore::ImageId color, VideoCore::ImageId depth);
     /// A finished frame is copied to the display.
     void OnFrame(bool paused);
 
 private:
+    void Apply();
     void CreatePipeline();
+    /// Prints what the light did in this frame when it differs from the frame before.
+    void Report(std::string state);
 
     const Instance& instance;
     Scheduler& scheduler;
     VideoCore::TextureCache& texture_cache;
     Runtime& runtime;
     std::string file;
+    std::string reported;
     Photo::Mode mode;
+    VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's
     std::optional<Photo::Camera> opening; ///< the first one since photo mode opened
     vk::UniqueDescriptorSetLayout desc_layout;

@@ -342,7 +342,6 @@ private:
     std::unique_ptr<DrawPreparation> draw_prep;
     std::unique_ptr<CameraMotion> camera_motion; // gow3: motion vectors (docs/upscaler.md)
     std::unique_ptr<PhotoLight> photo_light; // wipeout: a light placed in photo mode
-    VideoCore::ImageId photo_scene_color{};  ///< this frame's main scene colour
     std::unique_ptr<SceneTargets> scene_targets;
     bool scene_started = false;
     bool scene_native_seen = false; ///< #211: WipEout's scene pass gave the scene size

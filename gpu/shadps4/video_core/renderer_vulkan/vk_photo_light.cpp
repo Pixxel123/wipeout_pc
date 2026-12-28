@@ -4,6 +4,9 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
+
+#include <fmt/format.h>
 
 #include "video_core/host_shaders/photo_light_comp.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -98,6 +101,13 @@ void PhotoLight::CreatePipeline() {
     device.destroyShaderModule(module);
 }
 
+void PhotoLight::Report(std::string state) {
+    if (state != reported) {
+        reported = std::move(state);
+        std::printf("Photo light: %s\n", reported.c_str());
+    }
+}
+
 void PhotoLight::OnFrame(bool paused) {
     const bool was_active = mode.Active();
     mode.OnFrame(paused);
@@ -106,19 +116,23 @@ void PhotoLight::OnFrame(bool paused) {
         opening.reset();
     }
     camera.reset();
+    color_id = depth_id = {};
 }
 
-void PhotoLight::Apply(VideoCore::ImageId color_id, VideoCore::ImageId depth_id) {
-    if (!mode.Active() || !camera || !color_id || !depth_id) {
+void PhotoLight::Apply() {
+    if (!mode.Active()) {
+        return;
+    }
+    if (!color_id || !depth_id || !camera) {
+        Report(!color_id || !depth_id ? "off, no scene pass" : "off, no camera");
         return;
     }
     if (!opening) {
         opening = camera;
-        std::printf("Photo light: camera at %g %g %g\n", camera->position[0], camera->position[1],
-                    camera->position[2]);
     }
     const auto settings = ReadSettings(file);
     if (!settings) {
+        Report("off, no light in the file");
         return;
     }
     auto& color = texture_cache.GetImage(color_id);
@@ -128,14 +142,10 @@ void PhotoLight::Apply(VideoCore::ImageId color_id, VideoCore::ImageId depth_id)
         depth.info.pixel_format != vk::Format::eD32Sfloat || depth.info.size.width != width ||
         depth.info.size.height != height ||
         !(color.usage_flags & vk::ImageUsageFlagBits::eStorage)) {
-        static bool printed = false;
-        if (!printed) {
-            printed = true;
-            std::printf("Photo light: scene %s %ux%u, depth %s %ux%u: not usable\n",
-                        vk::to_string(color.info.pixel_format).c_str(), width, height,
-                        vk::to_string(depth.info.pixel_format).c_str(), depth.info.size.width,
-                        depth.info.size.height);
-        }
+        Report(fmt::format("off, scene {} {}x{} and depth {} {}x{} are not usable",
+                           vk::to_string(color.info.pixel_format), width, height,
+                           vk::to_string(depth.info.pixel_format), depth.info.size.width,
+                           depth.info.size.height));
         return;
     }
     if (!pipeline) {
@@ -189,6 +199,10 @@ void PhotoLight::Apply(VideoCore::ImageId color_id, VideoCore::ImageId depth_id)
     cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(push),
                          &push);
     cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    Report(fmt::format("on, {}x{}, at {:.1f} {:.1f} {:.1f} from the camera, "
+                       "range {}, mode {}",
+                       width, height, position[0], position[1], position[2],
+                       settings->range, settings->mode));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

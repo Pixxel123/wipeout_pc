@@ -50,11 +50,6 @@ public:
         return enabled;
     }
 
-    /// wipeout: this pixel shader is the first pass reading the finished scene.
-    [[nodiscard]] bool ReadsFinishedScene(u64 ps_hash) const noexcept {
-        return ps_trigger_hash && ps_hash == ps_trigger_hash;
-    }
-
     /// A draw into a full-size RGBA16F target with the scene depth: the scene color.
     void OnSceneColor(VideoCore::ImageId color);
 

@@ -9,6 +9,9 @@
 
 namespace Vulkan::Photo {
 
+/// The first pass reading the finished scene colour, before the exposure and the bloom.
+inline constexpr unsigned long long SceneReader = 0x4f6cc41b;
+
 /// The pause byte (runtime_wipeout_paused) is set in the pause menu and in photo mode; the lens
 /// flare pass is drawn in photo mode only. Both together open it, the end of the pause closes it.
 class Mode {

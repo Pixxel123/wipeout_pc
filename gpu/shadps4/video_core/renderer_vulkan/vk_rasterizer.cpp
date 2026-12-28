@@ -363,7 +363,6 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
         camera_motion->OnGBufferPass(db_desc.first);
         camera_motion->OnGameMotion(cb_descs[2].first);
         upscaler->OnSceneColor(cb_descs[0].first);
-        photo_scene_color = cb_descs[0].first;
         // #211: the scene is 1920x1080, or what the render resolution patch or PS4 Pro mode
         // makes it (3840x2160); the presets divide that. The largest scene pass seen, so two
         // sizes in one session cannot make it switch back and forth.
@@ -374,6 +373,11 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
             scene_native_seen = true;
             scene_targets->SetNative({depth.width, depth.height});
         }
+    }
+    if (photo_light->WantsScene() &&
+        WipeoutScenePass(texture_cache, key.mrt_mask, cb_descs[0].first, cb_descs[2].first,
+                         db_desc.first)) {
+        photo_light->OnScene(cb_descs[0].first, db_desc.first);
     }
     if (upscaler->Enabled() && cb_descs[0].first) {
         upscaler->OnColorTarget(cb_descs[0].first);
@@ -1095,14 +1099,13 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     const bool new_display_frame = display && display != last_display_buffer;
     if (new_display_frame) {
         last_display_buffer = display;
+        if (photo_light->Enabled()) {
+            photo_light->OnFrame(runtime_wipeout_paused() != 0);
+        }
     }
     if (new_display_frame && camera_motion->Enabled()) {
         scene_started = false;
         camera_motion->OnDisplayPass(cb_descs[0].first);
-        if (photo_light->Enabled()) {
-            photo_light->OnFrame(runtime_wipeout_paused() != 0);
-            photo_scene_color = {};
-        }
         if (upscaler->OnFrameStart()) {
             object_motion->InvalidateHistory();
             camera_motion->InvalidateHistory();
@@ -1127,19 +1130,15 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         ResetBindings(false);
         return;
     }
+    if (photo_light->Enabled() && std::popcount(pipeline->GetGraphicsKey().mrt_mask) == 1) {
+        // Before the upscaler, which smooths the lit scene with the rest.
+        photo_light->OnPixelShader(pipeline->GetStage(Shader::SwStage::Fragment).pgm_hash,
+                                   upscaler->Enabled() && scene_targets->Reduced());
+    }
     if (upscaler->Enabled() && std::popcount(pipeline->GetGraphicsKey().mrt_mask) == 1) {
         // wipeout: before the first pass reading the finished scene (a color target means a
         // pixel shader).
-        const u64 ps_hash = pipeline->GetStage(Shader::SwStage::Fragment).pgm_hash;
-        if (photo_light->Enabled()) {
-            photo_light->OnPixelShader(ps_hash);
-            // Before the upscaler, which smooths the lit scene with the rest. Not with a reduced
-            // scene: its pixels are in another image.
-            if (upscaler->ReadsFinishedScene(ps_hash) && !scene_targets->Reduced()) {
-                photo_light->Apply(photo_scene_color, camera_motion->Depth());
-            }
-        }
-        upscaler->OnPixelShader(ps_hash);
+        upscaler->OnPixelShader(pipeline->GetStage(Shader::SwStage::Fragment).pgm_hash);
         const auto& viewport = Regs().viewports[0];
         upscaler->OnDraw(pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash,
                          cb_descs[0].first, db_desc.first,
@@ -2326,7 +2325,7 @@ bool Rasterizer::PhotoCameraBuffer(const Shader::Info& stage, u32 buffer_index,
                                    u64 size) const {
     return size == Photo::CameraBufferSize && buffer_index == 0 && photo_light->WantsCamera() &&
            stage.sw_stage == Shader::SwStage::Vertex && db_desc.first &&
-           db_desc.first == camera_motion->Depth();
+           db_desc.first == photo_light->Depth();
 }
 
 void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
