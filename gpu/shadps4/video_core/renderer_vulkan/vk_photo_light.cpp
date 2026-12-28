@@ -22,6 +22,7 @@
 #include "video_core/texture_cache/texture_cache.h"
 
 // src/probe.c
+extern "C" int runtime_wipeout_photo_open(void);
 extern "C" void runtime_wipeout_restart_photo(void);
 extern "C" void runtime_wipeout_show_live(void);
 extern "C" void runtime_wipeout_set_photo_roll(float degrees);
@@ -147,7 +148,7 @@ void PhotoLight::Report(std::string state) {
 
 void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     const bool was_active = mode.Active();
-    mode.OnFrame(paused);
+    mode.OnFrame(paused, runtime_wipeout_photo_open() != 0);
     if (mode.Active() != was_active) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
         places = {};

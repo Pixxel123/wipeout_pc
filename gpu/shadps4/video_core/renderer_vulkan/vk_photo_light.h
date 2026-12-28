@@ -51,8 +51,7 @@ public:
     /// Before each draw with a single colour target: lights the scene once it is finished.
     /// `reduced`: the scene's pixels are in the upscaler's smaller images, which stay unlit.
     void OnPixelShader(u64 hash, bool reduced) {
-        mode.OnPixelShader(hash);
-        if (hash != Photo::SceneReader || !mode.Active()) {
+        if (hash != Photo::SceneReader || !mode.Shown()) {
             return;
         }
         if (reduced) {

@@ -14,31 +14,21 @@ static bool Near(float a, float b, float eps) { return std::abs(a - b) < eps; }
 
 static void TestMode() {
     Mode mode;
-    mode.OnFrame(false); // race
+    mode.OnFrame(false, false); // race
     assert(!mode.Active());
-    mode.OnFrame(true); // pause menu
-    assert(!mode.Active());
-    mode.OnPixelShader(0x4f6cc41b);
-    mode.OnFrame(true);
-    assert(!mode.Active());
-    mode.OnPixelShader(Mode::FlareShader); // photo mode
-    mode.OnFrame(true);
+    mode.OnFrame(true, false); // pause menu
+    assert(!mode.Active() && !mode.Shown());
+    mode.OnFrame(true, true); // photo mode
     assert(mode.Active() && mode.Shown());
-    mode.OnFrame(true); // a frame without the flare
-    assert(mode.Active() && mode.Shown());
-    for (int i = 0; i < 10; ++i) {
-        mode.OnFrame(true); // back in the pause menu
-    }
+    mode.OnFrame(true, false); // back in the pause menu
     assert(mode.Active() && !mode.Shown());
-    mode.OnPixelShader(Mode::FlareShader); // photo mode again
-    mode.OnFrame(true);
+    mode.OnFrame(true, true); // photo mode again
     assert(mode.Shown());
-    mode.OnFrame(false); // back in the race
+    mode.OnFrame(false, false); // back in the race
+    assert(!mode.Active() && !mode.Shown());
+    mode.OnFrame(true, false); // paused again
     assert(!mode.Active());
-    mode.OnFrame(true); // paused again
-    assert(!mode.Active());
-    mode.OnPixelShader(Mode::FlareShader); // the flare alone is not photo mode
-    mode.OnFrame(false);
+    mode.OnFrame(false, true); // the camera alone is not photo mode
     assert(!mode.Active());
 }
 
