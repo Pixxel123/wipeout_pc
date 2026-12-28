@@ -32,6 +32,10 @@ struct Lamp {
     float shine = 0.5f; ///< of the surfaces that shine in the game, 1: polished paint
     int lights = Everything;
     bool shadows = true;
+    /// A beam: where it points in the world, and the cosines at which it starts to fade and ends.
+    /// As they are here it shines everywhere.
+    std::array<float, 3> direction{0.0f, 0.0f, 1.0f};
+    float inner = -2.0f, outer = -3.0f;
     bool operator==(const Lamp&) const = default;
 };
 

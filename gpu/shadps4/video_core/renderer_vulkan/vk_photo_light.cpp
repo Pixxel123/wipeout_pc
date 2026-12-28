@@ -39,7 +39,8 @@ struct Constants {
         Vec4 color;                        ///< w: shine
         std::array<float, 2> shadow_param; ///< of its map; 0: casts none
         s32 lights;
-        s32 unused;
+        float inner;                       ///< cosine at which the beam starts to fade
+        Vec4 direction;                    ///< of the beam; w: the cosine at which it ends
     };
     std::array<Lamp, Photo::MaxLamps> lamps;
     std::array<Vec4, 3> axes; ///< the camera's right, up and forward in the world
@@ -52,7 +53,7 @@ struct Constants {
     float paint;
     std::array<float, 2> unused;
 };
-static_assert(sizeof(Constants) == 48 * Photo::MaxLamps + 96);
+static_assert(sizeof(Constants) == 64 * Photo::MaxLamps + 96);
 
 } // namespace
 
@@ -279,6 +280,8 @@ void PhotoLight::Apply() {
         out.position[3] = lamp.range;
         out.color[3] = lamp.shine;
         out.lights = lamp.lights;
+        out.inner = lamp.inner;
+        out.direction = {lamp.direction[0], lamp.direction[1], lamp.direction[2], lamp.outer};
         if (lamp.shadows) {
             out.shadow_param = PhotoShadow::DepthParam(lamp.range);
             views[n] = {.position = position, .range = lamp.range, .frame = moving ? 0 : frame};

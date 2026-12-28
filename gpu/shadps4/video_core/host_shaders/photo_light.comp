@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wipeout: up to five round lamps placed in photo mode, added to the finished linear scene colour
+// wipeout: up to five lamps, round or with a beam, placed in photo mode, added to the finished linear scene colour
 // before the game's exposure and bloom, and the level of the game's own light. The scene's shaders
 // write their normal and shine for it (photo_material_pass.cpp); where they could not, the normal
 // comes from the depth of the neighbouring pixels and the surface is matt. The surface colour is
@@ -28,7 +28,8 @@ struct Lamp {
     vec4 color;        // w: how much of Shine() a surface has that shines in the game
     vec2 shadow_param; // its map's depth = x + y / distance along the face's axis; 0: no shadows
     int lights;        // 0: everything, 1: the ships, 2: all but them
-    int unused;
+    float inner;       // the cosine at which the beam starts to fade
+    vec4 direction;    // of the beam; w: the cosine at which it ends
 };
 
 layout(binding = 4, std140) uniform Constants { // vk_photo_light.cpp
@@ -155,7 +156,12 @@ void main() {
         if (dist2 >= range2 || facing <= 0.0 || (lamp.lights != 0 && (lamp.lights == 1) != ship)) {
             continue;
         }
-        const float reached = Reached(i, centre, normal);
+        const float beam = smoothstep(lamp.direction.w, lamp.inner,
+                                      -dot(lamp.direction.xyz, to_light) * inversesqrt(max(dist2, 1e-6)));
+        if (beam <= 0.0) {
+            continue;
+        }
+        const float reached = beam * Reached(i, centre, normal);
         any_reached = max(any_reached, reached);
         if (reached <= 0.0) {
             continue;

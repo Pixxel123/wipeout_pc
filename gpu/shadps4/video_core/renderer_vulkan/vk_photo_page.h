@@ -32,9 +32,14 @@ struct Pad {
 
 /// A lamp as the page shows it.
 struct Light {
-    Vec3 position{}; ///< world space
+    enum Type : int { Stage, Bulb, Types };
+
+    int type = Stage;
+    Vec3 position{};           ///< world space
+    Vec3 direction{0, 0, 1};   ///< of a stage light's beam
     bool visible = true;
-    int brightness = 50; ///< percent
+    int brightness = 50;       ///< percent
+    int inner = 20, outer = 60; ///< the beam's width in degrees
     int hue = 0;         ///< degrees
     int saturation = 0;  ///< percent
     int range = 30;
@@ -64,7 +69,19 @@ struct Light {
         lamp.size = float(softness) / 10.0f;
         lamp.shadows = shadows;
         lamp.lights = lights;
+        if (type == Stage) {
+            const auto cosine = [](int width) { return std::cos(float(width) * 0.00872665f); };
+            lamp.direction = direction;
+            lamp.outer = cosine(outer);
+            lamp.inner = std::max(cosine(inner), lamp.outer + 1e-3f);
+        }
         return lamp;
+    }
+    /// Turns the beam to the right and up, in radians.
+    void Aim(float right, float up) noexcept {
+        const float yaw = std::atan2(direction[0], direction[2]) + right;
+        const float pitch = std::clamp(std::asin(std::clamp(direction[1], -1.0f, 1.0f)) + up, -1.55f, 1.55f);
+        direction = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
     }
 };
 
@@ -75,8 +92,13 @@ public:
     enum CameraRow : int { Ship, Roll, CameraRows };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
-        Visibility, Brightness, Hue, Saturation, Range, Softness, Shadows, Lights, LightRows
+        Type, Visibility, Brightness, InnerBeam, OuterBeam, Hue, Saturation, Range, Softness, Shadows,
+        Lights, LightRows
     };
+    /// A bulb has no beam.
+    [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
+        return light.type == Light::Stage || (row != InnerBeam && row != OuterBeam);
+    }
 
     /// For each sample of the pad: takes what is the page's and leaves the game the rest.
     /// `photo`: photo mode is open. `camera`: the last frame's.
@@ -215,10 +237,16 @@ private:
                 light.reset();
             } else if ((pressed & Cross) && (light || camera)) {
                 if (!light) {
-                    light.emplace().position = camera->ToWorld({0.0f, 2.0f, 9.0f});
+                    // Beside the ship, towards it.
+                    light.emplace().position = camera->ToWorld({3.0f, 2.0f, 6.0f});
+                    Vec3 aim = camera->ToWorld({0.0f, -1.0f, 10.0f});
+                    for (int i = 0; i < 3; ++i) {
+                        aim[i] = (aim[i] - light->position[i]) / std::sqrt(34.0f);
+                    }
+                    light->direction = aim;
                 }
                 slot = list_row - FirstSlot;
-                light_row = Brightness;
+                light_row = Type;
                 moves_camera = false;
             }
         }
@@ -236,8 +264,11 @@ private:
         }
         if (camera && (pressed & R3)) {
             light.position = camera->ToWorld({0.0f, 0.0f, Nearest});
+            light.direction = camera->forward;
         }
-        Step(light_row, pressed, LightRows);
+        do {
+            Step(light_row, pressed, LightRows);
+        } while (!HasRow(light, light_row));
         const bool restore = pressed & Square;
         const int side = Side(pressed);
         const Light standard;
@@ -248,6 +279,17 @@ private:
             value = restore || (value != (side != 0 || (pressed & Cross)));
         };
         switch (light_row) {
+        case Type:
+            light.type = restore ? standard.type : (light.type + side + Light::Types) % Light::Types;
+            break;
+        case InnerBeam:
+            change(light.inner, standard.inner, 5, 5, 140);
+            light.outer = std::max(light.outer, light.inner);
+            break;
+        case OuterBeam:
+            change(light.outer, standard.outer, 5, 5, 140);
+            light.inner = std::min(light.inner, light.outer);
+            break;
         case Visibility:
             turn(light.visible);
             break;
@@ -279,6 +321,9 @@ private:
         }
         if (camera && !moves_camera) {
             Move(light, raw, seconds, *camera);
+            if (light.type == Light::Stage) {
+                light.Aim(Axis(raw.right_x) * 1.5f * seconds, -Axis(raw.right_y) * 1.5f * seconds);
+            }
         }
     }
 
@@ -322,9 +367,11 @@ private:
         trigger(pad.l2, L2, hide_l2);
         trigger(pad.r2, R2, hide_r2);
         if (open && slot >= 0 && !moves_camera) {
-            // The game turns its camera with the left stick, and zooms with the right one.
-            pad.left_x = raw.right_x;
-            pad.left_y = raw.right_y;
+            // The game turns its camera with the left stick, and zooms with the right one. The
+            // right one aims a stage light; a bulb leaves it for the camera.
+            const bool bulb = slots[slot]->type == Light::Bulb;
+            pad.left_x = bulb ? raw.right_x : 128;
+            pad.left_y = bulb ? raw.right_y : 128;
             pad.right_x = pad.right_y = 128;
         }
     }

@@ -131,7 +131,14 @@ int main() {
         assert(p.Press(Cross) == 0 && p.page.Slot() == 0);
         auto lighting = p.page.ToLighting();
         assert(lighting.count == 1 && lighting.lamps[0].place == Lamp::World);
-        assert(Near(lighting.lamps[0].position[2], 39.0f) && Near(lighting.lamps[0].color[0], 500.0f));
+        assert(Near(lighting.lamps[0].position[2], 36.0f) && Near(lighting.lamps[0].color[0], 500.0f));
+        // A stage light aims from its place to where the ship is.
+        const auto& aim = lighting.lamps[0].direction;
+        assert(Near(Dot(aim, aim), 1.0f) && aim[0] < 0 && aim[1] < 0 && aim[2] > 0);
+        assert(Near(lighting.lamps[0].inner, std::cos(0.174533f)) && lighting.lamps[0].inner > lighting.lamps[0].outer);
+        p.Press(Down);
+        p.Press(Down);
+        assert(p.page.Row() == Page::Brightness);
         p.Press(Right);
         assert(p.page.Slots()[0]->brightness == 55);
         p.Hold({.buttons = Right}, 1000); // repeats
@@ -140,8 +147,24 @@ int main() {
         p.Press(Square);
         assert(p.page.Slots()[0]->brightness == 50);
         p.Press(Down);
+        assert(p.page.Row() == Page::InnerBeam);
+        p.Press(Down);
+        p.Hold({.buttons = Left}, 3000); // the outer beam takes the inner along
+        p.Hold({});
+        assert(p.page.Slots()[0]->outer == 5 && p.page.Slots()[0]->inner == 5);
+        p.Press(Down);
         p.Press(Left); // hue 355, and the white lamp gets a colour
         assert(p.page.Slots()[0]->hue == 355 && p.page.Slots()[0]->saturation == 100);
+        for (int i = 0; i < 5; ++i) {
+            p.Press(Up);
+        }
+        assert(p.page.Row() == Page::Type);
+        p.Press(Right); // a bulb shines everywhere and has no beam rows
+        assert(p.page.Slots()[0]->type == Light::Bulb && p.page.ToLighting().lamps[0].outer < -2.5f);
+        p.Press(Down);
+        p.Press(Down);
+        p.Press(Down);
+        assert(p.page.Row() == Page::Hue);
         p.Press(Up);
         p.Press(Up);
         assert(p.page.Row() == Page::Visibility);
@@ -160,6 +183,12 @@ int main() {
         const auto at = [&] { return TestCamera().ToView(p.page.Slots()[0]->position); };
         const auto length = [](const Vec3& v) { return std::sqrt(Dot(v, v)); };
         const Vec3 start = at();
+        const Vec3 aim = p.page.Slots()[0]->direction;
+        assert((p.Hold({.right_x = 255}, 200) == Pad{}));
+        assert(p.page.Slots()[0]->direction[0] > aim[0] + 0.1f && Near(p.page.Slots()[0]->direction[1], aim[1]));
+        p.Hold({.right_y = 0}, 200);
+        assert(p.page.Slots()[0]->direction[1] > aim[1] + 0.1f);
+        p.Press(Right); // a bulb
         Pad game = p.Hold({.left_x = 255, .right_x = 200, .right_y = 40}, 200);
         assert((game == Pad{.left_x = 200, .left_y = 40}));
         assert(at()[0] > start[0] + 0.5f && Near(at()[1], start[1]) && Near(at()[2], start[2]));
@@ -187,6 +216,7 @@ int main() {
         const Pad sticks{.left_x = 255, .right_y = 0, .r2 = 90};
         assert(p.Hold(sticks, 200) == sticks && p.page.Slots()[0]->position == start);
         assert(p.Press(R3) == 0 && Near(p.page.Slots()[0]->position[2], 30.5f));
+        assert(p.page.Slots()[0]->direction == TestCamera().forward);
     }
     { // The game's own light.
         Player p;
