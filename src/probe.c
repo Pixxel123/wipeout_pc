@@ -226,7 +226,7 @@ static const char *photo_row_name(const unsigned char *node) {
     const unsigned char *table, *select;
     const char *name;
     memcpy(&table,node,sizeof(table));
-    if (!table || !runtime_memory_is_mapped((uintptr_t)table,0x88)) return NULL;
+    if ((uintptr_t)table-(uintptr_t)image>image_size-0x88) return NULL; /* the tables are in the image */
     memcpy(&select,table+0x80,sizeof(select));
     memcpy(&name,node+0xb8,sizeof(name));
     return select==image+0x3e2b90 && name && runtime_memory_is_mapped((uintptr_t)name,32) ? name : NULL;
