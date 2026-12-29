@@ -362,8 +362,8 @@ void DrawHelp(const Canvas& c) {
                                        : std::span<const Help>(empty);
     }
     if (page.CurrentTab() == Page::Tab::Game) {
-        DrawButton(c, 846, 672, Cross);
-        c.Text(865, 672, White, "TAKE PHOTO", 24);
+        DrawButton(c, 826, 672, Cross);
+        c.Text(845, 672, White, "TAKE PHOTO", 24);
     }
     DrawButton(c, 1031, 672, Triangle);
     c.Text(1050, 672, White, "HIDE UI", 24);
