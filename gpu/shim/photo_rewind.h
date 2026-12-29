@@ -18,5 +18,9 @@ void Want(int back);
 /// again after a rest. Settle: now, by the caller.
 [[nodiscard]] bool Moving();
 void Settle();
+/// Any thread: the photo is to show single frames until this is false again, for the lamps and the
+/// camera beside them. It is started again then. The game's thread does it: the game starts its
+/// picture by itself when its camera stands still.
+void Hold(bool hold);
 
 } // namespace PhotoRewind

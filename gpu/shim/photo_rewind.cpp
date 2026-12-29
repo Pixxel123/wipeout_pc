@@ -445,6 +445,8 @@ std::atomic<bool> moving{false}; ///< the photo shows single frames
 /// This long after the last move the photo is blended again, with its motion blur.
 constexpr std::chrono::seconds Rest{2};
 bool was_paused = true;
+std::atomic<bool> wants_hold{false};
+bool held = false;
 
 void Remember(Clock::time_point now, bool all) {
     history.Record(all);
@@ -495,9 +497,13 @@ void OnFrame() {
             runtime_wipeout_restart_photo(); // all of its frames in full quality
         }
     }
-    if (photo && moving) {
+    const bool hold = photo && wants_hold;
+    if (photo && (moving || hold)) {
         runtime_wipeout_show_live(); // every frame: the game starts blending when its camera stands still
+    } else if (photo && held) {
+        runtime_wipeout_restart_photo();
     }
+    held = hold;
     if (paused) {
         if (!was_paused) {
             finder.ForgetParts();
@@ -533,6 +539,9 @@ bool Moving() {
 }
 void Settle() {
     moving.store(false);
+}
+void Hold(bool hold) {
+    wants_hold.store(hold);
 }
 void Want(int back) {
     wanted.store(back);

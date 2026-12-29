@@ -25,7 +25,6 @@
 // src/probe.c
 extern "C" int runtime_wipeout_photo_open(void);
 extern "C" void runtime_wipeout_restart_photo(void);
-extern "C" void runtime_wipeout_show_live(void);
 extern "C" void runtime_wipeout_set_photo_roll(float degrees);
 extern "C" int runtime_wipeout_photo_frames(int* all);
 
@@ -164,6 +163,7 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
         }
     }
     surfaces_known = all_known;
+    PhotoRewind::Hold(preview && !winds && !shot.Active() && mode.Shown());
     material.OnFrame();
     camera.reset();
     color_id = depth_id = {};
@@ -177,6 +177,13 @@ std::array<float, 2> PhotoLight::Shift(VideoCore::ImageId depth) const {
     return Photo::ToScene(shot.Shift(), texture_cache.GetImage(depth).info.size.width);
 }
 
+void PhotoLight::StopShot() {
+    if (shot.Active()) {
+        shot.Stop();
+        Photo::wanted_part = -1;
+    }
+}
+
 void PhotoLight::ShowShot() {
     PhotoPage::SetTakesPhoto(shot.Active());
     Photo::whole_picture.store(shot.Active(), std::memory_order_relaxed);
@@ -185,10 +192,11 @@ void PhotoLight::ShowShot() {
 void PhotoLight::TakePhoto() {
     if (PhotoPage::TakePhoto() && mode.Shown()) {
         shot.Start();
+        (void)PhotoPage::CancelsPhoto(); // Circle of before
     } else if (!mode.Shown()) {
-        shot.Stop();
+        StopShot();
     } else if (shot.Active() && PhotoPage::CancelsPhoto()) {
-        shot.Stop();
+        StopShot();
         Gow3Overlay::ShowNotice("No photo taken", 2000);
         runtime_wipeout_restart_photo();
     }
@@ -210,6 +218,7 @@ void PhotoLight::TakePhoto() {
         Photo::wanted_part = shot.Part();
         break;
     case Photo::Shot::Step::Failed:
+        Photo::wanted_part = -1;
         Gow3Overlay::ShowNotice("The photo could not be taken", 3000);
         break;
     default:
@@ -223,6 +232,7 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
     const auto now = std::chrono::steady_clock::now();
     if (all == 1) { // every frame is a whole picture, as those of a move are
         last_move = now;
+        rest = 250ms;
         finished_frames = 0;
         return preview = true;
     }
@@ -237,7 +247,8 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
         settled = now;
     }
     // While a lamp or the camera moves, and for a rest after it, the game is to show its frames as
-    // they are. It starts to blend by itself when its camera stands still, so it is told every frame.
+    // they are (PhotoRewind::Hold), and starts its picture again once that ends, with all of the
+    // photo's frames in full quality.
     const bool finished = frame > 0 && frame >= all;
     // While it blends, the game moves the camera through the shutter time: outside such a rest only
     // the cameras of a picture that has been full for a few frames are compared.
@@ -245,7 +256,7 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
     const bool compares = preview ? now - preview_since > 100ms : full_frames > 5;
     const bool turned = compares && !camera->IsNear(last_camera);
     // By the game, for a setting. The restart below is no move; the game needs a few frames to show it.
-    const bool restarted = !preview && frame <= last_frame && frame < all && now - settled > 100ms;
+    const bool restarted = !preview && frame < last_frame && frame < all && now - settled > 250ms;
     last_frame = frame;
     last_camera = *camera;
     if (shot.Active()) {
@@ -260,9 +271,6 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
     if (preview && now - last_move > rest) {
         preview = false;
         settled = now;
-        runtime_wipeout_restart_photo(); // all of the photo's frames in full quality
-    } else if (preview && mode.Shown()) {
-        runtime_wipeout_show_live();
     }
     // The game keeps a finished picture. It is ahead of this thread, so a few frames that still
     // belong to the picture follow after its count is full.
@@ -284,8 +292,9 @@ void PhotoLight::Apply() {
     const bool changed = wanted != shown || back != std::exchange(shown_back, back);
     if (wanted != shown) {
         shown = wanted;
-        // Moving() starts the picture again once this ends.
-        shown.Changes() ? runtime_wipeout_show_live() : runtime_wipeout_restart_photo();
+        if (!shown.Changes()) {
+            runtime_wipeout_restart_photo();
+        }
     }
     if (!shown.Changes()) {
         preview = false;
