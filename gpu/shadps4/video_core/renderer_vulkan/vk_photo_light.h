@@ -118,7 +118,8 @@ private:
     bool preview = false;     ///< what Moving() last gave
     bool winds = false;       ///< because another moment of the race was looked for
     std::chrono::steady_clock::time_point last_move{}, settled{};
-    int finished_frames = 0;  ///< since the game's picture was complete
+    int full_frames = 0;      ///< since the game's count was full
+    int finished_frames = 0;  ///< the same, without those of a move
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's
     vk::UniqueDescriptorSetLayout desc_layout;

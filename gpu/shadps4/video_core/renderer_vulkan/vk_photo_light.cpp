@@ -227,7 +227,10 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
     // finished picture stays full. The restart below is no move; the game needs a few frames to
     // show it.
     const bool finished = frame > 0 && frame >= all;
-    const bool turned = finished && !camera->IsNear(last_camera);
+    // While it blends, the game moves the camera through the shutter time: only the cameras of a
+    // picture that has been full for a few frames are compared.
+    full_frames = finished ? full_frames + 1 : 0;
+    const bool turned = full_frames > 5 && !camera->IsNear(last_camera);
     const bool restarted = frame <= last_frame && frame < all && now - settled > 100ms;
     if (changed || turned || restarted) {
         last_move = now;
