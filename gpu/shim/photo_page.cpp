@@ -523,8 +523,8 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
         draw->AddPolyline(diamond, 4, IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, 1.5f * unit);
     }
     const Scene scene{draw, unit};
-    // Far away it keeps a size that is still seen.
-    const float size = std::max(std::sqrt(Dot(view, view)) / 9.0f, 1.0f) * 0.3f;
+    // Smaller with the distance, as things in the scene are; only far away it stays large enough to see.
+    const float size = std::max(std::sqrt(Dot(view, view)) / 40.0f, 1.0f) * 0.3f;
     // The light's own axes: right, up and forward.
     const Vec3 f = light.type == Light::Stage ? light.direction : Vec3{0, 0, 1};
     const float flat = std::max(std::sqrt(f[0] * f[0] + f[2] * f[2]), 1e-4f);
