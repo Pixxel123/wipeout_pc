@@ -220,25 +220,33 @@ static int select_photo_option(unsigned char *row, const char *value) {
     memcpy(row+0xe0,&found_value,sizeof(found_value));
     return 1;
 }
+/* The name of a node that is a list or a slider, those the game selects options in with 0x3e2b90, else
+ * NULL. */
+static const char *photo_row_name(const unsigned char *node) {
+    const unsigned char *table, *select;
+    const char *name;
+    memcpy(&table,node,sizeof(table));
+    if (!table || !runtime_memory_is_mapped((uintptr_t)table,0x88)) return NULL;
+    memcpy(&select,table+0x80,sizeof(select));
+    memcpy(&name,node+0xb8,sizeof(name));
+    return select==image+0x3e2b90 && name && runtime_memory_is_mapped((uintptr_t)name,32) ? name : NULL;
+}
 /* Puts photo mode's settings and the camera's roll back to those of the first time: the game keeps
  * them, and takes the settings from its menu's rows in every frame. 0 when the menu is not known yet. */
 int runtime_wipeout_reset_photo_settings(void) {
     static const struct { const char *name, *value; } rows[]={
         {"Photo Hud Display","FE_OFF"}, {"Exposure","50"}, {"Photo Use MB","FE_ON"}, {"Shutter Speed","70"},
         {"Photo Use DOF","FE_ON"}, {"DOF Aperture","40"}, {"DOF Focus Distance","5"}};
-    static const unsigned char select[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56}; /* the start of 0x3e2b90 */
     const unsigned char *menu=photo_menu();
     const int count=sizeof(rows)/sizeof(rows[0]);
     int set=0;
     if (!menu) return 0;
     runtime_wipeout_set_photo_roll(0);
-    if (memcmp(image+0x3e2b90,select,sizeof(select))) return 1;
     const unsigned char *node=menu;
     for (int i=0; node && i<20000 && runtime_memory_is_mapped((uintptr_t)node,0x140); i++) {
-        const unsigned char *code;
-        memcpy(&code,node+0x8,sizeof(code));
-        for (int k=0; code==image+0x3e2ce0 && k<count; k++)
-            if (!strncmp((const char *)node+0x8c,rows[k].name,32))
+        const char *name=photo_row_name(node);
+        for (int k=0; name && k<count; k++)
+            if (!strncmp(name,rows[k].name,32))
                 set+=select_photo_option((unsigned char *)(uintptr_t)node,rows[k].value);
         node=next_node(node,menu);
     }
