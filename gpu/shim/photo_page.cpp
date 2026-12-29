@@ -149,6 +149,7 @@ void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
     if (row.level < 0.0f || !row.enabled) {
         c.Bar(Values, right, y, 18, color);
     } else {
+        c.Bar(Values, right, y, 18, IM_COL32(0, 0, 0, 120)); // the text is read on it, too
         c.Bar(Values, right, y, 18, color, false);
         c.Bar(Values, Values + (right - Values) * std::clamp(row.level, 0.0f, 1.0f), y, 18, color);
     }
