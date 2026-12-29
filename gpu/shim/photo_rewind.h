@@ -14,5 +14,9 @@ void OnFrame();
 [[nodiscard]] int Shown();
 /// Any thread: how far back it is to be shown, 0 for the present. A frame later it is.
 void Want(int back);
+/// Any thread. Another moment was looked for just now: the photo shows single frames, and is started
+/// again after a rest. Settle: now, by the caller.
+[[nodiscard]] bool Moving();
+void Settle();
 
 } // namespace PhotoRewind

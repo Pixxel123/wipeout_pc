@@ -158,7 +158,9 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     const bool all_known = surfaces > 0 && pending == 0;
     if (all_known && !surfaces_known) {
         std::printf("Photo light: the surfaces of %u draws are known\n", surfaces);
-        runtime_wipeout_restart_photo();
+        if (!PhotoRewind::Moving()) {
+            runtime_wipeout_restart_photo();
+        }
     }
     surfaces_known = all_known;
     material.OnFrame();
@@ -176,6 +178,9 @@ void PhotoLight::TakePhoto() {
         shot.Stop();
         Gow3Overlay::ShowNotice("No photo taken", 2000);
         runtime_wipeout_restart_photo();
+    }
+    if (shot.Active()) {
+        PhotoRewind::Settle(); // the shot starts its pictures itself
     }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
@@ -205,6 +210,15 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
         last_move = now;
         finished_frames = 0;
         return preview = true;
+    }
+    if (PhotoRewind::Moving()) { // which starts the picture again itself
+        winds = preview = true;
+        finished_frames = 0;
+        return true;
+    }
+    if (std::exchange(winds, false)) {
+        preview = false;
+        settled = now;
     }
     // While a lamp or the camera moves, the game shows its frames as they are, and the count of a
     // finished picture stays full. The restart below is no move; the game needs a few frames to

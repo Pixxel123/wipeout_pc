@@ -116,6 +116,7 @@ private:
     Photo::Camera last_camera{};
     int shown_back = 0;       ///< how far back the race was
     bool preview = false;     ///< what Moving() last gave
+    bool winds = false;       ///< because another moment of the race was looked for
     std::chrono::steady_clock::time_point last_move{}, settled{};
     int finished_frames = 0;  ///< since the game's picture was complete
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene

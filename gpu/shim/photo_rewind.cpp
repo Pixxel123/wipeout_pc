@@ -441,7 +441,9 @@ private:
 History history{MaxSteps};
 Finder finder;
 Clock::time_point last_frame, last_step, last_move;
-bool moving = false; ///< the photo shows single frames
+std::atomic<bool> moving{false}; ///< the photo shows single frames
+/// This long after the last move the photo is blended again, with its motion blur.
+constexpr std::chrono::seconds Rest{2};
 bool was_paused = true;
 
 void Remember(Clock::time_point now, bool all) {
@@ -490,7 +492,7 @@ void OnFrame() {
             last_move = now;
         }
         moving = photo;
-    } else if (moving && now - last_move > std::chrono::milliseconds{250}) {
+    } else if (moving && now - last_move > Rest) {
         moving = false;
         if (photo) {
             runtime_wipeout_restart_photo(); // all of its frames in full quality
@@ -525,6 +527,12 @@ int Steps() {
 }
 int Shown() {
     return shown.load();
+}
+bool Moving() {
+    return moving.load();
+}
+void Settle() {
+    moving.store(false);
 }
 void Want(int back) {
     wanted.store(back);
