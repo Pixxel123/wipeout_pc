@@ -73,6 +73,7 @@ public:
         }
         Finish(heap_end);
         AddPools(particles);
+        AddOwned();
         return true;
     }
     /// Watches what was found from now on.
@@ -98,7 +99,17 @@ public:
                 history.ForgetPast(object.local + 0x80, 64);
             }
         }
+        std::unordered_map<std::uintptr_t, std::uintptr_t> blocks;
+        for (const Owned& data : owned) {
+            blocks.emplace(data.at, data.block >> 4);
+        }
+        for (const Owned& data : found_owned) {
+            if (const auto same = blocks.find(data.at); same == blocks.end() || same->second != data.block >> 4) {
+                history.ForgetPast(data.at, data.size);
+            }
+        }
         objects = std::move(found);
+        owned = std::move(found_owned);
         parts.clear();
         Restart();
     }
@@ -124,6 +135,13 @@ public:
             }
             return gone;
         });
+        std::erase_if(owned, [&](const Owned& data) {
+            const bool gone = !data.IsThere();
+            if (gone) {
+                history.Drop(data.at, data.size);
+            }
+            return gone;
+        });
         for (const std::uintptr_t matrix : old) {
             if (!used.contains(matrix)) {
                 history.Drop(matrix, 64);
@@ -146,10 +164,13 @@ public:
     void Forget() {
         Restart();
         objects.clear();
+        owned.clear();
         parts.clear();
     }
     void Restart() {
         found.clear();
+        found_owned.clear();
+        pools.clear();
         watch = {};
         last = Kind::None;
         heap_start = heap_end = at = 0;
@@ -162,8 +183,19 @@ private:
         std::uintptr_t at;
         std::uintptr_t table, block; ///< its class, and the size of its block of the heap with some flags or 0
         std::uintptr_t size = 0, world = 0, local = 0; ///< what is watched of it, 0 for nothing
+        bool large = false;                            ///< of the race itself, not only of the picture
         [[nodiscard]] bool IsThere() const {
             return Read<std::uintptr_t>(at) == table && (!block || Read<std::uintptr_t>(at - 8) >> 4 == block >> 4);
+        }
+    };
+
+    /// A block of the heap that an object of the race points to, and that has no name itself: the
+    /// movement of a ship, which the camera follows, is in one.
+    struct Owned {
+        std::uintptr_t at, size, block;
+        std::uintptr_t link; ///< where its owner points to it
+        [[nodiscard]] bool IsThere() const {
+            return Read<std::uintptr_t>(link) == at && Read<std::uintptr_t>(at - 8) >> 4 == block >> 4;
         }
     };
 
@@ -236,6 +268,7 @@ private:
             Object& object = found.back();
             const std::uintptr_t most = last == Kind::Large ? 0xd000 : 0x400;
             object.size = std::min(next - object.at, most);
+            object.large = last == Kind::Large;
             if (const std::uintptr_t room = Room(object.at)) {
                 object.size = std::min(object.size, room);
             } else { // in an array
@@ -261,12 +294,45 @@ private:
         last = Kind::None;
     }
 
+    void AddOwned() {
+        std::unordered_set<std::uintptr_t> known;
+        for (const Object& object : found) {
+            known.insert(object.at);
+        }
+        const auto in_pool = [this](std::uintptr_t data) {
+            return std::ranges::any_of(pools, [&](const auto& pool) { return data >= pool.first && data < pool.second; });
+        };
+        for (const Object& object : found) {
+            if (!object.large) {
+                continue;
+            }
+            for (std::uintptr_t link = object.at + 0x88; link + 8 <= object.at + object.size; link += 8) {
+                const auto data = Read<std::uintptr_t>(link);
+                if (!InHeap(data, 16) || data < heap_start + 16 || in_pool(data) || known.contains(data)) {
+                    continue;
+                }
+                const std::uintptr_t room = Room(data);
+                if (room && room <= 0x4000) { // larger ones are models and the like
+                    known.insert(data);
+                    found_owned.push_back({data, room, Read<std::uintptr_t>(data - 8), link});
+                    watch.Add(data, room);
+                }
+            }
+        }
+    }
+
     /// Smoke, sparks and trails are in stores of their own.
     void AddPools(std::uintptr_t particles) {
         const auto add = [this](std::uintptr_t store, std::uintptr_t size) {
             if (InHeap(store & ~std::uintptr_t(15), size + 16)) {
-                const std::uintptr_t room = Room(store);
-                watch.Add(store, room ? std::min(size, room) : size, true);
+                // One block of the heap, or many in a row.
+                const std::uintptr_t end = store + size;
+                pools.emplace_back(store, end);
+                while (store < end) {
+                    const std::uintptr_t room = Room(store), rest = end - store;
+                    watch.Add(store, room ? std::min(rest, room) : rest, true);
+                    store += room ? room + 16 : rest;
+                }
             }
         };
         add(particles + 0x98, 0x4d08 - 0x98); // without its links as an object
@@ -284,6 +350,8 @@ private:
     Watch watch;
     Kind last = Kind::None; ///< of the last object found
     std::uintptr_t heap_start = 0, heap_end = 0, at = 0;
+    std::vector<Owned> found_owned, owned;
+    std::vector<std::pair<std::uintptr_t, std::uintptr_t>> pools; ///< of the particles, from and to
     std::vector<Object> found, objects; ///< in this look, and in the last whole one
     std::vector<std::uintptr_t> parts;          ///< of the ships
     std::unordered_map<std::uintptr_t, Kind> kinds;
