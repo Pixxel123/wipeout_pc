@@ -102,6 +102,19 @@ int runtime_wipeout_photo_open(void) {
     const int kind=camera_kind();
     return kind>=3 && kind<=5;
 }
+/* 1 in a race, with or without its pause menu, 0 elsewhere, -1 when not known: only with the game's
+ * stores of its particle and trail managers (0x71baae, 0x3c5590) where expected. */
+int runtime_wipeout_racing(void) {
+    static int known=-1;
+    if (known<0) {
+        if (!photo_state_known()) return -1;
+        int32_t particles, trails;
+        memcpy(&particles,image + 0x71baae + 3,4);
+        memcpy(&trails,image + 0x3c5590 + 3,4);
+        known=0x71baae + 7 + particles==0x10fd7e8 && 0x3c5590 + 7 + trails==0x11055e8;
+    }
+    return known ? camera_kind()==11 : -1;
+}
 /* Turns the photo camera around its own forward axis, 0 degrees with a level horizon. The game keeps
  * the angle in radians and turns it from there. */
 void runtime_wipeout_set_photo_roll(float degrees) {

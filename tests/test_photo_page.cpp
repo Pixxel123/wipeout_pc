@@ -32,13 +32,17 @@ struct Player {
     std::array<float, 8> late{}; ///< the camera the page sees is some samples old
     std::uint64_t now = 1'000'000;
     bool photo = true;
+    Past past;
+    int late_back = 0;
 
     Pad Hold(Pad pad, int milliseconds = 16) {
         Pad out;
         for (int t = 0; t < milliseconds; t += 8) {
             now += 8'000;
             out = pad;
-            page.OnPad(out, now, photo, Seen(), game);
+            page.OnPad(out, now, photo, Seen(), game, past);
+            past.shown = late_back;
+            late_back = page.Back();
             const std::uint32_t pressed = out.buttons & ~last;
             last = out.buttons;
             for (const int way : {pressed & Down ? 1 : 0, pressed & Up ? -1 : 0}) {
@@ -142,6 +146,7 @@ int main() {
         p.Hold({});
         p.Press(Up);
         p.Press(Up);
+        p.Press(Up);
         assert(p.page.Row() == Page::Ship);
         p.Press(Right);
         p.Hold({}, 100);
@@ -167,6 +172,8 @@ int main() {
         assert(p.page.ShownRoll(p.Seen()) == int(p.roll) && p.roll > -180 && p.roll <= 180);
         p.game.camera = GameSettings::Internal; // which cannot roll
         p.Press(Up);
+        p.Press(Down);
+        assert(p.page.Row() == Page::Rewind);
         p.Press(Down);
         assert(p.page.Row() == 0 && p.row == 0);
     }
@@ -313,5 +320,40 @@ int main() {
     assert((light.Tint() == Vec3{0, 1, 0}));
     light.hue = 240;
     assert((light.Tint() == Vec3{0, 0, 1}));
+    {
+        // Into the past, and the present is back before the game hears of leaving.
+        Player p;
+        p.past.steps = 20;
+        p.Hold({});
+        p.Press(Up);
+        assert(p.page.Row() == Page::Rewind && p.page.Back() == 0);
+        p.Press(Right);
+        assert(p.page.Back() == 0);
+        assert(p.Press(Left) == 0 && p.Press(Left) == 0 && p.page.Back() == 2);
+        p.Press(Right);
+        assert(p.page.Back() == 1);
+        p.Hold({.buttons = Left}, 5000);
+        assert(p.page.Back() == 20);
+        for (const auto button : {Circle, Options}) {
+            p.Hold({});
+            for (int i = 0; i < 3; ++i) {
+                p.Press(Left);
+            }
+            assert(p.page.Back() > 0 && p.past.shown > 0);
+            bool got = false;
+            for (int t = 0; t < 40; ++t) {
+                const auto buttons = p.Hold({.buttons = t < 10 ? button : 0u}, 8).buttons;
+                assert(!(buttons & (Circle | Options)) || p.past.shown == 0);
+                got |= (buttons & button) != 0;
+            }
+            assert(got && p.page.Back() == 0);
+            p.now += 2'000'000;
+            p.Hold({});
+            p.Press(Up);
+            while (p.page.Row() != Page::Rewind) {
+                p.Press(Up);
+            }
+        }
+    }
     std::puts("photo page: ok");
 }

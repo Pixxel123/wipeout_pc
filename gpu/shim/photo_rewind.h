@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: photo mode can go back through the last seconds of the race.
+#pragma once
+
+namespace PhotoRewind {
+
+inline constexpr int StepsPerSecond = 10, MaxSteps = 5 * StepsPerSecond;
+
+/// The game's thread, at the end of each of its frames: nothing of the race runs then.
+void OnFrame();
+
+/// Any thread. The steps there are to go back, and how far back the race is shown.
+[[nodiscard]] int Steps();
+[[nodiscard]] int Shown();
+/// Any thread: how far back it is to be shown, 0 for the present. A frame later it is.
+void Want(int back);
+
+} // namespace PhotoRewind

@@ -649,6 +649,15 @@ static ABI int32_t query_protection(void *address, void **start, void **end, uin
     read_unlock();
     return 0;
 }
+/* The one mapping `address` is in, when it can be read and written. */
+int runtime_memory_mapping(uintptr_t address, uintptr_t *start, uintptr_t *end) {
+    read_lock();
+    const size_t i=vma_index(address);
+    const int found=i<vma_count && vmas[i].start<=address && vmas[i].kind!=KIND_RESERVED && (vmas[i].prot&3)==3;
+    if (found) { *start=vmas[i].start; *end=vmas[i].end; }
+    read_unlock();
+    return found;
+}
 static ABI int32_t virtual_query(const void *address, int flags, VirtualQueryInfo *info, uint64_t info_size) {
     if (!info || info_size!=sizeof(*info)) return INVALID;
     read_lock();

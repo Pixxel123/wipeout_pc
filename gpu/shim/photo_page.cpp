@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "imgui.h"
+#include "photo_rewind.h"
 #include "video_core/renderer_vulkan/vk_photo_page.h"
 
 using namespace Vulkan::Photo;
@@ -195,6 +196,11 @@ void DrawGame(const Canvas& c) {
     const auto choice = [](const char* name, bool on, bool first) {
         return Row{.name = name, .value = on ? "ON" : "OFF", .less = on != first, .more = on == first};
     };
+    char past[16] = "NOW";
+    const int steps = PhotoRewind::Steps(), back = page.Back();
+    if (back) {
+        std::snprintf(past, sizeof(past), "-%.1f S", float(back) / PhotoRewind::StepsPerSecond);
+    }
     static constexpr const char* cameras[] = {"CLOSE", "TRACK", "INTERNAL"};
     static_assert(std::size(cameras) == GameSettings::Kinds);
     const Row rows[] = {
@@ -209,6 +215,7 @@ void DrawGame(const Canvas& c) {
         percent("FOCUS", game.focus),
         {.name = "SHIP", .value = "SWITCH"},
         {.name = "ROLL", .value = roll, .level = float(degrees + 180) / 360, .wraps = true},
+        {.name = "REWIND", .value = past, .level = steps ? 1.0f - float(back) / float(steps) : 1.0f},
     };
     static_assert(std::size(rows) == Page::GameRows);
     for (int i = 0; i < Page::GameRows; ++i) {
@@ -630,7 +637,8 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
     Pad pad{*buttons, axes[0], axes[1], axes[2], axes[3], triggers[0], triggers[1]};
     {
         std::scoped_lock lock{mutex};
-        page.OnPad(pad, time_us, photo_open, camera, Game());
+        page.OnPad(pad, time_us, photo_open, camera, Game(), {PhotoRewind::Steps(), PhotoRewind::Shown()});
+        PhotoRewind::Want(page.Back());
         page_open.store(page.Open(), std::memory_order_relaxed);
         lights_open.store(page.Open() && page.CurrentTab() == Page::Tab::Lighting, std::memory_order_relaxed);
     }
