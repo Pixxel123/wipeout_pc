@@ -30,6 +30,8 @@ static_assert(sizeof(PushConstants) == 128); // all that Vulkan promises
 /// Neighbouring lamps, drawn together.
 struct Run {
     u32 first, count;
+    /// The wanted faces, as spans of the instances that photo_shadow.vert draws them with.
+    std::vector<std::pair<u32, u32>> faces;
 };
 
 struct CasterDraw {
@@ -221,7 +223,19 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
         if (!runs.empty() && runs.back().first + runs.back().count == i) {
             ++runs.back().count;
         } else {
-            runs.push_back({i, 1});
+            runs.push_back({i, 1, {}});
+        }
+        auto& faces = runs.back().faces;
+        for (u32 bit = 0; bit < Faces; ++bit) {
+            const u32 face = (runs.back().count - 1) * Faces + bit;
+            if (!(sources[i]->faces >> bit & 1)) {
+                continue;
+            }
+            if (!faces.empty() && faces.back().first + faces.back().second == face) {
+                ++faces.back().second;
+            } else {
+                faces.emplace_back(face, 1);
+            }
         }
         drawn[i] = sources[i];
     }
@@ -323,7 +337,9 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
                 push.to_world = d.to_world;
                 cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(push),
                                      &push);
-                cmdbuf.drawIndexed(d.index_count, layers, 0, d.first_vertex, 0);
+                for (const auto& [first, count] : runs[i].faces) {
+                    cmdbuf.drawIndexed(d.index_count, count, 0, d.first_vertex, first);
+                }
             }
             cmdbuf.endRendering();
             Transition(cmdbuf, map, vk::ImageLayout::eDepthAttachmentOptimal,

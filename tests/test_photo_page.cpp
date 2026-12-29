@@ -84,7 +84,44 @@ bool Near(float a, float b) {
 
 } // namespace
 
+static void TestFaces() {
+    Lamp lamp;
+    assert(lamp.Faces() == 0x3f); // shines everywhere
+    lamp.outer = std::cos(0.5236f); // 60 degrees across
+    lamp.direction = {0.0f, 0.0f, 1.0f};
+    assert(lamp.Faces() == 0x10);
+    lamp.direction = {0.0f, -1.0f, 0.0f};
+    assert(lamp.Faces() == 0x08);
+    // No direction within the beam lies on a face that is left out.
+    for (int n = 0; n < 4000; ++n) {
+        const float a = 0.37f * float(n), y = std::sin(1.7f * float(n));
+        const float flat = std::sqrt(1.0f - y * y);
+        lamp.direction = {flat * std::cos(a), y, flat * std::sin(a)};
+        const float half = 0.05f + 1.3f * float(n % 97) / 97.0f;
+        lamp.outer = std::cos(half);
+        // A point on the beam's edge: the direction turned by `half` towards any side.
+        const float b = 2.1f * float(n), c = std::sin(0.9f * float(n));
+        Vec3 side{std::cos(b), c, std::sin(b)};
+        const float along = Dot(side, lamp.direction);
+        for (int i = 0; i < 3; ++i) {
+            side[i] -= along * lamp.direction[i];
+        }
+        const float length = std::sqrt(Dot(side, side));
+        if (length < 0.01f) {
+            continue;
+        }
+        Vec3 edge;
+        int axis = 0;
+        for (int i = 0; i < 3; ++i) {
+            edge[i] = lamp.direction[i] * std::cos(half) + side[i] / length * std::sin(half);
+            axis = std::abs(edge[i]) > std::abs(edge[axis]) ? i : axis;
+        }
+        assert(lamp.Faces() >> (axis * 2 + (edge[axis] < 0.0f)) & 1);
+    }
+}
+
 int main() {
+    TestFaces();
     const std::uint32_t every[] = {L3, R3, Options, Up, Right, Down, Left, L1, R1, Triangle, Circle, Cross, Square};
     { // Outside photo mode nothing is touched.
         Player p;
