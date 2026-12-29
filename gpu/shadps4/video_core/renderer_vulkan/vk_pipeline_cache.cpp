@@ -671,11 +671,13 @@ void PipelineCache::FinishCompilations() {
     }
 }
 
-bool PipelineCache::AsyncCompilation() const {
+bool PipelineCache::AsyncCompilation(bool photo) const {
     // gow3: the workers only while this launch is compiling for real (vk_compile_policy.h).
     return compiler &&
-           g_compile_policy.Background(CompilePolicy::Now(),
-                                       Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed));
+           (photo ||
+            g_compile_policy.Background(
+                CompilePolicy::Now(),
+                Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed)));
 }
 
 void PipelineCache::SeedWorkerCaches() {
@@ -806,7 +808,7 @@ const GraphicsPipeline* PipelineCache::SelectGraphicsPipeline(const DrawIndirect
     }
     // gow3: the policy decides only for a missing build; one a worker already has stays with it.
     const bool background =
-        AsyncCompilation() && !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect();
+        AsyncCompilation(sel.graphics_key.photo_material) && !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect();
     if (background || pending_graphics.contains(sel.graphics_key)) {
         if (background && !pending_graphics.contains(sel.graphics_key) && compiler->HasCapacity()) {
             PhaseTimer capture{g_gow3_snapshot_ns};
@@ -1370,14 +1372,19 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     // gow3: asked only for a missing program or permutation (CompilePolicy reads the clock).
     const auto compile_async = [&] {
         return hw_stage != HwStage::Compute && !sel.regs->stage_enable.hs_en &&
-               !EmulatorSettings.IsShaderCollect() && AsyncCompilation();
+               !EmulatorSettings.IsShaderCollect() &&
+               AsyncCompilation(sel.graphics_key.photo_material);
     };
-    if (it_pgm != program_cache.end() && it_pgm->second->pending && !compile_async()) {
+    const auto wait_for = [&](const Program& pending) {
         {
             PhaseTimer waiting{g_gow3_compile_wait_ns};
-            it_pgm->second->pending->job.Wait();
+            pending.pending->job.Wait();
         }
         PublishShaders();
+    };
+    if (it_pgm != program_cache.end() && it_pgm->second->pending &&
+        it_pgm->second->pending->initial && !compile_async()) {
+        wait_for(*it_pgm->second);
     }
     if (it_pgm != program_cache.end() && it_pgm->second->modules.empty() &&
         !it_pgm->second->compilation_failed && !compile_async()) {
@@ -1441,6 +1448,13 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
                       program->modules[program->last_used].spec == spec
                   ? program->modules.begin() + program->last_used
                   : std::ranges::find(program->modules, spec, &Program::Module::spec);
+    if (it == program->modules.end() && program->pending && !compile_async()) {
+        // The pending permutation may be this one; another keeps no draw waiting.
+        wait_for(*program);
+        it = std::ranges::find(program->modules, spec, &Program::Module::spec);
+        perm_idx = NewPermutationIndex(*program);
+        perm_hash = HashCombine(params.hash, perm_idx);
+    }
     if (it != program->modules.end()) {
         program->last_used = std::distance(program->modules.begin(), it);
     }
@@ -1450,6 +1464,10 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
             return {};
         }
         if (compile_async()) {
+            if (sel.graphics_key.photo_material &&
+                photo_started.fetch_add(1, std::memory_order_relaxed) >= 2) {
+                return {}; // in one of the next frames
+            }
             QueueShader(*program, hw_stage, sw_stage, params, runtime_info, binding, perm_idx, false,
                         std::move(spec));
             return {};

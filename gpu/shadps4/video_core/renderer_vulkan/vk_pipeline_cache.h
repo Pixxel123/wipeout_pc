@@ -169,6 +169,7 @@ public:
     };
     /// Since the last call. The recording thread asks, the GPU thread counts.
     [[nodiscard]] PhotoDraws TakePhotoDraws() noexcept {
+        photo_started.store(0, std::memory_order_relaxed);
         return {photo_drawn.exchange(0, std::memory_order_relaxed),
                 photo_pending.exchange(0, std::memory_order_relaxed)};
     }
@@ -219,7 +220,8 @@ private:
     bool MergeWarmStage(WarmStage& stage);
     void PumpWarmUp();
     void StopWarmUp();
-    bool AsyncCompilation() const;
+    /// `photo`: a variant for photo mode always goes to the workers, its draw has another pipeline.
+    bool AsyncCompilation(bool photo) const;
     const GraphicsPipeline* SelectGraphicsPipeline(const DrawIndirectParams& params,
                                                    const PreparedDraw* prepared);
     bool RefreshGraphicsKey(PipelineSelection& sel);
@@ -270,6 +272,8 @@ private:
     const PreparedDraw* used_prepared = nullptr;
     std::atomic<bool> photo_materials{false};
     std::atomic<u32> photo_drawn{0}, photo_pending{0};
+    /// Variants whose translation began in this frame: the GPU thread waits for its start.
+    std::atomic<u32> photo_started{0};
     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
     PipelineSelection sel{}; ///< GPU thread selection state
