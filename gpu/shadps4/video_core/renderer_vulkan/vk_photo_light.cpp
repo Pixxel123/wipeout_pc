@@ -197,6 +197,11 @@ void PhotoLight::TakePhoto() {
 bool PhotoLight::Moving(int frame, int all, bool changed) {
     using namespace std::chrono_literals;
     const auto now = std::chrono::steady_clock::now();
+    if (all == 1) { // every frame is a whole picture, as those of a move are
+        last_move = now;
+        finished_frames = 0;
+        return preview = true;
+    }
     // While a lamp or the camera moves, the game shows its frames as they are, and the count of a
     // finished picture stays full. The restart below is no move; the game needs a few frames to
     // show it.

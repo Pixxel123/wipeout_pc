@@ -160,9 +160,14 @@ void runtime_wipeout_show_live(void) {
     ((volatile unsigned char *)image)[0x1047e22]=1;
 }
 /* The frames blended into that picture so far, and in `all` how many it takes (0x103ecec); -1 when
- * not known. */
+ * not known. With motion blur off it blends none and draws every frame as it is, with its own count
+ * standing still: `all` is 1 then. */
 int runtime_wipeout_photo_frames(int *all) {
     if (!photo_state_known()) return -1;
+    if (!image[0x9a8196]) {
+        *all=1;
+        return !((volatile unsigned char *)image)[0x1047e25];
+    }
     *all=((volatile unsigned char *)image)[0x103ecec];
     return ((volatile unsigned char *)image)[0x103ec40];
 }
