@@ -43,6 +43,28 @@ struct CasterDraw {
     std::array<std::array<float, 4>, 3> to_world;
 };
 
+constexpr auto DepthStages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                             vk::PipelineStageFlagBits2::eLateFragmentTests;
+
+void Transition(vk::CommandBuffer cmdbuf, vk::Image map, vk::ImageLayout from, vk::ImageLayout to,
+                vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access,
+                vk::PipelineStageFlags2 dst_stage, vk::AccessFlags2 dst_access, u32 layer,
+                u32 layers) {
+    const vk::ImageMemoryBarrier2 barrier{
+        .srcStageMask = src_stage,
+        .srcAccessMask = src_access,
+        .dstStageMask = dst_stage,
+        .dstAccessMask = dst_access,
+        .oldLayout = from,
+        .newLayout = to,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = map,
+        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, layer, layers},
+    };
+    cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
+}
+
 } // namespace
 
 PhotoShadow::PhotoShadow(const Instance& instance_, Scheduler& scheduler_,
@@ -91,6 +113,24 @@ void PhotoShadow::Create() {
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &range,
     }));
+    // The light pass binds all of them, drawn or not.
+    scheduler.EndRendering();
+    scheduler.Record([map = vk::Image(image)](vk::CommandBuffer cmdbuf) {
+        Transition(cmdbuf, map, vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal,
+                   {}, {}, DepthStages | vk::PipelineStageFlagBits2::eComputeShader,
+                   vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
+                       vk::AccessFlagBits2::eShaderSampledRead,
+                   0, Layers);
+    });
+}
+
+void PhotoShadow::Prepare() {
+    if (!image) {
+        Create();
+    }
+    for (const Caster& caster : casters) {
+        Pipeline(caster.format);
+    }
 }
 
 vk::UniqueImageView PhotoShadow::View(vk::ImageViewType type, u32 layer, u32 layers) {
@@ -190,16 +230,16 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
     if (casters.empty()) {
         drawn = {}; // none were wanted yet when this frame drew them
     }
-    const bool first_time = !image;
-    if (first_time) {
+    if (!image) {
         Create();
-    } else if (!count) {
+    }
+    if (!count) {
         return;
     }
     maps_drawn += count;
 
     // Near the lamps the world's coordinates are large, so all is measured from one of them.
-    const Photo::Vec3 origin = count ? sources[runs.front().first]->position : Photo::Vec3{};
+    const Photo::Vec3 origin = sources[runs.front().first]->position;
     Lamps lamps{};
     for (u32 i = 0; i < sources.size(); ++i) {
         if (sources[i]) {
@@ -250,42 +290,13 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
         targets.push_back(Target(run.first, run.count));
     }
     // Only the layers drawn now change their layout: that of all maps costs more than a map.
-    scheduler.Record([first_time, lamps, runs = std::move(runs), targets = std::move(targets),
+    scheduler.Record([lamps, runs = std::move(runs), targets = std::move(targets),
                       draws = std::move(draws), map = vk::Image(image),
                       layout = *layout](vk::CommandBuffer cmdbuf) {
-        const auto transition = [&](vk::ImageLayout from, vk::ImageLayout to,
-                                    vk::PipelineStageFlags2 src_stage,
-                                    vk::AccessFlags2 src_access, vk::PipelineStageFlags2 dst_stage,
-                                    vk::AccessFlags2 dst_access, u32 layer, u32 layers) {
-            const vk::ImageMemoryBarrier2 image_barrier{
-                .srcStageMask = src_stage,
-                .srcAccessMask = src_access,
-                .dstStageMask = dst_stage,
-                .dstAccessMask = dst_access,
-                .oldLayout = from,
-                .newLayout = to,
-                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .image = map,
-                .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, layer, layers},
-            };
-            cmdbuf.pipelineBarrier2(
-                {.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &image_barrier});
-        };
-        const auto depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                                  vk::PipelineStageFlagBits2::eLateFragmentTests;
-        if (first_time) {
-            // The light pass binds all of them.
-            transition(vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal, {}, {},
-                       depth_stages | vk::PipelineStageFlagBits2::eComputeShader,
-                       vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
-                           vk::AccessFlagBits2::eShaderSampledRead,
-                       0, Layers);
-        }
         for (std::size_t i = 0; i < runs.size(); ++i) {
             const u32 layer = runs[i].first * Faces, layers = runs[i].count * Faces;
-            transition(vk::ImageLayout::eUndefined, vk::ImageLayout::eDepthAttachmentOptimal,
-                       vk::PipelineStageFlagBits2::eComputeShader | depth_stages, {}, depth_stages,
+            Transition(cmdbuf, map, vk::ImageLayout::eUndefined, vk::ImageLayout::eDepthAttachmentOptimal,
+                       vk::PipelineStageFlagBits2::eComputeShader | DepthStages, {}, DepthStages,
                        vk::AccessFlagBits2::eDepthStencilAttachmentRead |
                            vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
                        layer, layers);
@@ -320,8 +331,8 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
                 cmdbuf.drawIndexed(d.index_count, layers, 0, d.first_vertex, 0);
             }
             cmdbuf.endRendering();
-            transition(vk::ImageLayout::eDepthAttachmentOptimal,
-                       vk::ImageLayout::eShaderReadOnlyOptimal, depth_stages,
+            Transition(cmdbuf, map, vk::ImageLayout::eDepthAttachmentOptimal,
+                       vk::ImageLayout::eShaderReadOnlyOptimal, DepthStages,
                        vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
                        vk::PipelineStageFlagBits2::eComputeShader,
                        vk::AccessFlagBits2::eShaderSampledRead, layer, layers);

@@ -54,6 +54,8 @@ public:
     [[nodiscard]] std::size_t Count() const noexcept {
         return casters.size();
     }
+    /// Makes what Render needs for the casters of this frame, so that the first lamp need not wait.
+    void Prepare();
     static constexpr float Near = 0.05f; ///< also in photo_shadow.vert
 
     /// A lamp whose map is wanted.

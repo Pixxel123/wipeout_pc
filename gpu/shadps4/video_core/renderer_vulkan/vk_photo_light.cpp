@@ -91,6 +91,10 @@ Photo::Lighting PhotoLight::ReadLighting() const {
     return Photo::ParseLighting(text);
 }
 
+bool PhotoLight::WantsCasters() const noexcept {
+    return mode.Active() && (shown.CastsShadows() || PhotoPage::ShowsLights());
+}
+
 bool PhotoLight::WantsMaterials() const noexcept {
     return mode.Active() && (shown.count > 0 || PhotoPage::ShowsLights());
 }
@@ -160,8 +164,11 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
         PhotoPage::Clear();
     }
     PhotoPage::SetScene(mode.Shown(), camera);
-    if (!pipeline && mode.Active() && PhotoPage::ShowsLights()) {
-        CreatePipelines();
+    if (mode.Active() && PhotoPage::ShowsLights()) {
+        if (!pipeline) {
+            CreatePipelines();
+        }
+        shadow.Prepare();
     }
     if (const auto roll = PhotoPage::TakeRoll(); roll && mode.Shown()) {
         runtime_wipeout_set_photo_roll(float(*roll));

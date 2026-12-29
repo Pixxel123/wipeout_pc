@@ -71,10 +71,8 @@ public:
             camera->ApplyViewport(z_scale, z_offset);
         }
     }
-    /// The game's shadow casters are wanted: a lamp in photo mode casts shadows.
-    [[nodiscard]] bool WantsCasters() const noexcept {
-        return mode.Active() && shown.CastsShadows();
-    }
+    /// The game's shadow casters are wanted: a lamp in photo mode casts shadows, or may soon.
+    [[nodiscard]] bool WantsCasters() const noexcept;
     void OnCaster(const PhotoShadow::Caster& caster) {
         shadow.Add(caster);
     }
