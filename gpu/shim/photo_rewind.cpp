@@ -52,7 +52,8 @@ public:
         }
         if (start != heap_start || end != heap_end) {
             Restart();
-            heap_start = at = start;
+            heap_start = start;
+            at = start + 16; // the size of a block is before it
             heap_end = end;
         }
         const std::uintptr_t stop = std::min(at + PartBytes, heap_end);
@@ -60,9 +61,9 @@ public:
             if (const auto table = Read<std::uintptr_t>(at); InImage(table)) {
                 if (const auto name = Read<std::uintptr_t>(at + 0x58); InImage(name)) {
                     if (const Kind kind = KindOf(name); kind != Kind::None) {
-                        found.push_back(at);
                         Finish(at);
-                        object = {at, kind};
+                        found.push_back({.at = at, .table = table, .block = Read<std::uintptr_t>(at - 8)});
+                        last = kind;
                     }
                 }
             }
@@ -74,12 +75,60 @@ public:
         AddPools(particles);
         return true;
     }
-    Watch Take() {
-        Watch out = std::move(watch);
+    /// Watches what was found from now on.
+    void Update(History& history) {
+        std::unordered_map<std::uintptr_t, const Object*> before;
+        std::unordered_set<std::uintptr_t> places;
+        for (const Object& object : objects) {
+            before.emplace(object.at, &object);
+            places.insert({object.world, object.local});
+        }
+        history.Set(watch);
+        // Memory is used again: what is new has no past, whatever was there before.
+        for (const Object& object : found) {
+            const auto same = before.find(object.at);
+            if (same == before.end() || same->second->table != object.table ||
+                same->second->block >> 4 != object.block >> 4) {
+                history.ForgetPast(object.at, object.size);
+            }
+            if (object.world && !places.contains(object.world)) {
+                history.ForgetPast(object.world, 64);
+            }
+            if (object.local && !places.contains(object.local)) {
+                history.ForgetPast(object.local + 0x80, 64);
+            }
+        }
         objects = std::move(found);
         parts.clear();
         Restart();
-        return out;
+    }
+    /// What the game has removed since stays as it is: its memory may be used for something else.
+    void DropGone(History& history) {
+        std::vector<std::uintptr_t> old;
+        std::unordered_set<std::uintptr_t> used; // parts can share the place of what they are on
+        std::erase_if(objects, [&](Object& object) {
+            const bool gone = !object.IsThere();
+            const auto check = [&](std::uintptr_t& place, std::uintptr_t link, std::uintptr_t matrix) {
+                if (place && (gone || Read<std::uintptr_t>(object.at + link) != place)) {
+                    old.push_back(place + matrix);
+                    place = 0;
+                } else if (place) {
+                    used.insert(place + matrix);
+                }
+            };
+            check(object.world, 0x68, 0);
+            check(object.local, 0x78, 0x80);
+            if (gone) {
+                history.Drop(object.at, object.size);
+                parts.clear();
+            }
+            return gone;
+        });
+        for (const std::uintptr_t matrix : old) {
+            if (!used.contains(matrix)) {
+                history.Drop(matrix, 64);
+            }
+        }
     }
     /// The game places the parts of a ship only when it draws them, so what the race's steps hold of
     /// ships that were out of sight is old. Has the game place them all again.
@@ -102,7 +151,7 @@ public:
     void Restart() {
         found.clear();
         watch = {};
-        object = {};
+        last = Kind::None;
         heap_start = heap_end = at = 0;
     }
 
@@ -110,8 +159,12 @@ private:
     static constexpr std::uintptr_t PartBytes = 1 << 20;
     enum class Kind { None, Other, Node, Large };
     struct Object {
-        std::uintptr_t at = 0;
-        Kind kind = Kind::None;
+        std::uintptr_t at;
+        std::uintptr_t table, block; ///< its class, and the size of its block of the heap with some flags or 0
+        std::uintptr_t size = 0, world = 0, local = 0; ///< what is watched of it, 0 for nothing
+        [[nodiscard]] bool IsThere() const {
+            return Read<std::uintptr_t>(at) == table && (!block || Read<std::uintptr_t>(at - 8) >> 4 == block >> 4);
+        }
     };
 
     /// Everything below the eight ships that has been placed before.
@@ -120,16 +173,19 @@ private:
         if (!race || objects.empty()) {
             return;
         }
-        const std::unordered_set<std::uintptr_t> known(objects.begin(), objects.end());
+        std::unordered_set<std::uintptr_t> known;
+        for (const Object& object : objects) {
+            known.insert(object.at);
+        }
         const auto ships = Read<std::array<std::uintptr_t, 8>>(race + 0x17888);
         const auto is_ship = [&](std::uintptr_t at) { return std::ranges::find(ships, at) != ships.end(); };
-        for (const std::uintptr_t object : objects) {
-            std::uintptr_t up = object;
+        for (const Object& object : objects) {
+            std::uintptr_t up = object.at;
             for (int depth = 0; depth < 40 && known.contains(up) && !is_ship(up); ++depth) {
                 up = Read<std::uintptr_t>(up + 0x10);
             }
-            if (up != object && known.contains(up) && is_ship(up) && Read<std::uintptr_t>(object + 0x68)) {
-                parts.push_back(object);
+            if (up != object.at && known.contains(up) && is_ship(up) && Read<std::uintptr_t>(object.at + 0x68)) {
+                parts.push_back(object.at);
             }
         }
     }
@@ -165,37 +221,47 @@ private:
         return found->second;
     }
 
-    /// The last object found ends where the next one starts, at the latest.
+    /// The last object found ends with its block of the heap, or where the next one starts.
     void Finish(std::uintptr_t next) {
-        if (object.kind == Kind::Node || object.kind == Kind::Large) {
-            const std::uintptr_t size =
-                std::min<std::uintptr_t>(next - object.at, object.kind == Kind::Large ? 0xd000 : 0x400);
+        if (last == Kind::Node || last == Kind::Large) {
+            Object& object = found.back();
+            const std::uintptr_t most = last == Kind::Large ? 0xd000 : 0x400;
+            object.size = std::min(next - object.at, most);
+            // It and the block after it say that it is in use. Those without are part of a larger one.
+            const std::uintptr_t block = object.block & ~std::uintptr_t(15), after = object.at - 8 + block;
+            if ((object.block & 2) && block >= 0x80 && block < heap_end - object.at && (Read<std::uintptr_t>(after) & 1)) {
+                object.size = std::min(object.size, block - 8);
+            } else {
+                object.block = 0;
+                object.size = next - object.at <= most ? object.size : 0; // the last of an array
+            }
             // Without the object's links and what the drawing notes in it.
             constexpr std::uintptr_t parts[][2] = {{0x60, 0x68}, {0x70, 0x80}, {0x88, 0x134}, {0x140, 0xd000}};
             for (const auto& [from, to] : parts) {
-                if (from < size) {
-                    watch.Add(object.at + from, std::min(to, size) - from);
+                if (from < object.size) {
+                    watch.Add(object.at + from, std::min(to, object.size) - from);
                 }
             }
             // Its place in the world, and that in its parent.
             if (const auto world = Read<std::uintptr_t>(object.at + 0x68); InHeap(world, 64)) {
-                watch.Add(world, 64);
+                watch.Add(object.world = world, 64);
             }
             if (const auto local = Read<std::uintptr_t>(object.at + 0x78); InHeap(local, 0xc0)) {
+                object.local = local;
                 watch.Add(local + 0x80, 64);
             }
         }
-        object = {};
+        last = Kind::None;
     }
 
     /// Smoke, sparks and trails are in stores of their own.
     void AddPools(std::uintptr_t particles) {
         const auto add = [this](std::uintptr_t store, std::uintptr_t size) {
             if (InHeap(store & ~std::uintptr_t(15), size + 16)) {
-                watch.Add(store, size);
+                watch.Add(store, size, true);
             }
         };
-        add(particles, 0x4d08);
+        add(particles + 0x98, 0x4d08 - 0x98); // without its links as an object
         add(Read<std::uintptr_t>(Image(0x10fd7f8)), 0x1c8000);
         add(Read<std::uintptr_t>(particles + 0xb0), 0x500 * 0x260);
         add(Read<std::uintptr_t>(particles + 0xc0), 0x80 * 0xb0);
@@ -208,9 +274,9 @@ private:
     }
 
     Watch watch;
-    Object object;
+    Kind last = Kind::None; ///< of the last object found
     std::uintptr_t heap_start = 0, heap_end = 0, at = 0;
-    std::vector<std::uintptr_t> found, objects; ///< in this look, and in the last whole one
+    std::vector<Object> found, objects; ///< in this look, and in the last whole one
     std::vector<std::uintptr_t> parts;          ///< of the ships
     std::unordered_map<std::uintptr_t, Kind> kinds;
 };
@@ -257,6 +323,7 @@ void OnFrame() {
     const bool photo = paused && runtime_wipeout_photo_open() != 0;
     const int back = photo ? std::min(wanted.load(), history.Steps()) : 0;
     if (back != history.Shown()) {
+        finder.DropGone(history);
         history.Show(back);
         finder.PlaceShips();
         shown.store(back);
@@ -277,7 +344,7 @@ void OnFrame() {
         }
     } else {
         if (finder.Look()) {
-            history.Set(finder.Take());
+            finder.Update(history);
         }
         if (now - last_step >= std::chrono::milliseconds{1000 / StepsPerSecond - 8}) {
             Remember(now);

@@ -70,6 +70,30 @@ int main() {
     }
     history.Show(0);
     assert(now() == present);
+    // Links between objects stay, also new ones, and so does what has been removed.
+    history.Clear();
+    Watch links;
+    links.Add(at(100), 8 * 4);
+    links.Add(at(200), 2 * 4, true);
+    history.Set(links);
+    const auto put = [&](int i, std::uint64_t value) { std::memcpy(&memory[i], &value, 8); };
+    put(100, 0x1001234560), put(102, 0), put(104, 0x3f800000'3f000000), put(106, 5), put(200, 0x1001234560);
+    history.Record();
+    put(100, 0), put(102, 0x1007654320), put(104, 0x3f000000'3f800000), put(106, 6), put(200, 0);
+    history.Record();
+    history.Drop(at(106), 8);
+    history.Show(1);
+    const auto get = [&](int i) { std::uint64_t value; std::memcpy(&value, &memory[i], 8); return value; };
+    assert(get(100) == 0 && get(102) == 0x1007654320 && get(104) == 0x3f800000'3f000000 && get(106) == 6);
+    assert(get(200) == 0x1001234560);
+    history.Show(0);
+    assert(get(104) == 0x3f000000'3f800000 && get(200) == 0);
+    // Memory in use again has no past, up to the end of the new thing.
+    history.ForgetPast(at(104), 4);
+    history.Show(1);
+    assert(get(104) == 0x3f800000'3f800000);
+    history.Show(0);
+    assert(get(104) == 0x3f000000'3f800000);
     std::free(memory);
     std::puts("photo history: ok");
 }

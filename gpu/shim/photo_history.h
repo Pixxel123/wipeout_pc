@@ -3,6 +3,7 @@
 // changed pieces held before. Works on plain addresses, so tests/test_photo_history.cpp needs no game.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <cstdint>
@@ -20,16 +21,24 @@ public:
     static constexpr std::uintptr_t PageBytes = 4096;
     static constexpr int Values = PageBytes / 4;
 
-    void Add(std::uintptr_t at, std::uintptr_t size) {
+    struct Page {
+        std::bitset<Values> values;
+        std::bitset<Values> keep_addresses; ///< addresses among these stay as they are
+        bool operator==(const Page&) const = default;
+    };
+
+    /// `whole`: with the addresses in it, for memory that only points into itself.
+    void Add(std::uintptr_t at, std::uintptr_t size, bool whole = false) {
         for (std::uintptr_t a = at & ~std::uintptr_t(3); a < at + size;) {
-            auto& page = pages[a & ~(PageBytes - 1)];
+            Page& page = pages[a & ~(PageBytes - 1)];
             do {
-                page.set((a & (PageBytes - 1)) / 4);
+                page.values.set((a & (PageBytes - 1)) / 4);
+                page.keep_addresses.set((a & (PageBytes - 1)) / 4, !whole);
                 a += 4;
             } while (a < at + size && (a & (PageBytes - 1)));
         }
     }
-    std::unordered_map<std::uintptr_t, std::bitset<Values>> pages;
+    std::unordered_map<std::uintptr_t, Page> pages;
 };
 
 class History {
@@ -40,8 +49,8 @@ public:
     void Set(const Watch& watch) {
         for (auto& page : pages) {
             const auto found = watch.pages.find(page->at);
-            const auto wanted = found != watch.pages.end() ? found->second : std::bitset<Watch::Values>{};
-            if (page->values != wanted) {
+            const auto wanted = found != watch.pages.end() ? found->second : Watch::Page{};
+            if (page->watched != wanted) {
                 Fill(*page, wanted);
             }
         }
@@ -51,6 +60,36 @@ public:
                 pages.back()->at = at;
                 Fill(*pages.back(), wanted);
             }
+        }
+    }
+    /// Leaves this memory alone until the next Set: it belongs to something else by now.
+    void Drop(std::uintptr_t at, std::uintptr_t size) {
+        for (std::uintptr_t a = at & ~std::uintptr_t(3); a < at + size; a += 4) {
+            if (const auto found = index.find(a & ~(Watch::PageBytes - 1)); found != index.end()) {
+                pages[found->second]->watched.values.reset((a & (Watch::PageBytes - 1)) / 4);
+            }
+        }
+    }
+    /// Something new is in this memory: gives it the past of never having changed.
+    void ForgetPast(std::uintptr_t at, std::uintptr_t size) {
+        const std::uintptr_t end = at + size;
+        while (at < end) {
+            const std::uintptr_t start = at & ~(Watch::PageBytes - 1), stop = std::min(end, start + Watch::PageBytes);
+            if (const auto found = index.find(start); found != index.end()) {
+                const Page& page = *pages[found->second];
+                const int from = int(at - start) / 4, to = int(stop - start) / 4;
+                const auto key = [](const Piece& piece) { return Key(piece.page, piece.index); };
+                for (Step& step : steps) {
+                    auto piece = std::ranges::lower_bound(step, Key(found->second, from / PieceValues), {}, key);
+                    for (; piece != step.end() && key(*piece) <= Key(found->second, (to - 1) / PieceValues); ++piece) {
+                        const int first = int(piece->index) * PieceValues;
+                        for (int i = std::max(from, first); i < std::min(to, first + PieceValues); ++i) {
+                            piece->before[i - first] = page.present[i];
+                        }
+                    }
+                }
+            }
+            at = stop;
         }
     }
     void Clear() {
@@ -109,12 +148,18 @@ public:
         for (const auto& [key, values] : wanted) {
             const Page& page = *pages[key >> 8];
             const int first = int(key & 255) * PieceValues;
+            const auto known = touched.find(key);
+            const std::uint16_t changed = known != touched.end() ? known->second : 0;
             for (int i = 0; i < PieceValues; ++i) {
                 auto& value = *reinterpret_cast<std::uint32_t*>(page.at + (first + i) * 4);
                 const std::uint32_t present = page.present[first + i];
-                const auto known = touched.find(key);
-                const bool ours = known != touched.end() && (known->second >> i & 1);
-                if (!page.values[first + i] || (!ours && (values[i] == present || value != present))) {
+                const bool ours = changed >> i & 1;
+                if (!page.watched.values[first + i] || (!ours && (values[i] == present || value != present))) {
+                    continue;
+                }
+                const int pair = i & ~1;
+                if (page.watched.keep_addresses[first + i] &&
+                    (IsAddress(&values[pair]) || IsAddress(&page.present[first + pair]))) {
                     continue;
                 }
                 value = values[i];
@@ -132,7 +177,7 @@ private:
     struct Page {
         std::uintptr_t at = 0;
         std::uint64_t pieces = 0; ///< those with a watched value
-        std::bitset<Watch::Values> values;
+        Watch::Page watched;
         std::array<std::uint32_t, Watch::Values> present;
     };
     struct Piece {
@@ -144,12 +189,16 @@ private:
     static std::uint64_t Key(std::uint32_t page, std::uint32_t piece) noexcept {
         return std::uint64_t(page) << 8 | piece;
     }
-    static void Fill(Page& page, const std::bitset<Watch::Values>& wanted) {
-        page.values = wanted;
+    /// Of the game's program (0x800000000) or its memory (0x1000000000).
+    static bool IsAddress(const std::uint32_t* pair) noexcept {
+        return pair[0] >= 0x1000 && ((pair[1] == 0x8 && pair[0] < 0x2000000) || pair[1] == 0x10);
+    }
+    static void Fill(Page& page, const Watch::Page& wanted) {
+        page.watched = wanted;
         for (int i = 0; i < Pieces; ++i) {
             bool any = false;
             for (int k = 0; k < PieceValues && !any; ++k) {
-                any = wanted[i * PieceValues + k];
+                any = wanted.values[i * PieceValues + k];
             }
             const std::uint64_t bit = std::uint64_t(1) << i;
             if (any && !(page.pieces & bit)) {
