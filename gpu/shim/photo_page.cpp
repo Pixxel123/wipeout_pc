@@ -611,7 +611,7 @@ public:
     }
     /// Three or four corners in a row around it.
     void Face(std::span<const Vec3> corners, ImU32 fill, ImU32 edge) const {
-        constexpr int Parts = 12; // each corner of a part fades by itself
+        constexpr int Parts = 32; // each corner of a part fades by itself
         draw->PrimReserve(Parts * Parts * 6, (Parts + 1) * (Parts + 1));
         const auto first = draw->_VtxCurrentIdx;
         for (int j = 0; j <= Parts; ++j) {
