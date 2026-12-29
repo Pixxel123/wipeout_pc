@@ -557,12 +557,35 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     const bool housing = Dot(view, view) > 9.0f * size * size;
     const float back = -size * 2.2f, flap = size * 1.1f, open = size * 1.7f;
     const int corner_x[] = {-1, 1, 1, -1}, corner_y[] = {-1, -1, 1, 1};
+    const Vec3 middle = point(0, 0, back * 0.5f);
+    const auto box = [&](const std::array<Vec3, 4>& corners, float shade) {
+        // Only the sides towards the camera are filled: the angle between the side's outward
+        // direction and the way to the camera.
+        Vec3 out{}, eye{};
+        for (int i = 0; i < 3; ++i) {
+            const float centre = (corners[0][i] + corners[2][i]) * 0.5f;
+            out[i] = centre - middle[i];
+            eye[i] = camera->position[i] - centre;
+        }
+        auto tint = light.Tint();
+        for (float& part : tint) {
+            part *= shade;
+        }
+        scene.Face(corners, Dot(out, eye) > 0 ? Color(tint, light.visible ? 190 : 90) : 0, edge);
+    };
+    if (housing) {
+        box({point(-size, -size, back), point(size, -size, back), point(size, size, back), point(-size, size, back)},
+            0.25f);
+        // Where the light comes out.
+        box({point(-size, -size, 0), point(size, -size, 0), point(size, size, 0), point(-size, size, 0)}, 1.0f);
+    }
     for (int i = 0; housing && i < 4; ++i) {
         const int j = (i + 1) % 4;
         const float x0 = corner_x[i] * size, y0 = corner_y[i] * size;
         const float x1 = corner_x[j] * size, y1 = corner_y[j] * size;
-        scene.Face(std::array{point(x0, y0, back), point(x1, y1, back), point(x1, y1, 0), point(x0, y0, 0)},
-                   fill, edge);
+        // Its box is shaded and closed at the back, so that it does not look like the flaps.
+        const float shade = y0 != y1 ? 0.55f : y0 > 0 ? 0.75f : 0.35f;
+        box(std::array{point(x0, y0, back), point(x1, y1, back), point(x1, y1, 0), point(x0, y0, 0)}, shade);
         // A flap opens to its own side only.
         const bool level = y0 == y1;
         const auto outside = [&](float x, float y) {
