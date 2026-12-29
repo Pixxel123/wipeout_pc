@@ -9,6 +9,7 @@
 
 #include <fmt/format.h>
 
+#include "photo_game.h"
 #include "photo_page.h"
 #include "photo_picture.h"
 #include "photo_rewind.h"
@@ -17,15 +18,10 @@
 #include "video_core/host_shaders/photo_light_ms_comp.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
+#include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
-#include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/texture_cache/texture_cache.h"
-
-// src/probe.c
-extern "C" void runtime_wipeout_restart_photo(void);
-extern "C" int runtime_wipeout_photo_frames(int* all);
-extern "C" int runtime_wipeout_photo_settings(float values[5], int choices[4]);
 
 namespace Vulkan {
 
@@ -114,19 +110,8 @@ void PhotoLight::CreatePipelines() {
         .setLayoutCount = 1,
         .pSetLayouts = &*desc_layout,
     }));
-    const auto create = [&](vk::ShaderModule module) {
-        auto result = Check(device.createComputePipelineUnique(
-            {}, vk::ComputePipelineCreateInfo{
-                    .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
-                              .module = module,
-                              .pName = "main"},
-                    .layout = *pipeline_layout,
-                }));
-        device.destroyShaderModule(module);
-        return result;
-    };
-    pipeline = create(CompileSPV(PHOTO_LIGHT_COMP, device));
-    ms_pipeline = create(CompileSPV(PHOTO_LIGHT_MS_COMP, device));
+    pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_LIGHT_COMP);
+    ms_pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_LIGHT_MS_COMP);
 }
 
 void PhotoLight::Report(std::string state) {

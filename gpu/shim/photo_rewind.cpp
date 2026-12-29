@@ -19,13 +19,11 @@
 #include <vector>
 
 #include "photo_history.h"
+#include "photo_game.h"
 #include "photo_picture.h"
 
 // src/probe.c, src/runtime_memory.c
 extern "C" unsigned char* runtime_image_base(void);
-extern "C" int runtime_wipeout_paused(void);
-extern "C" int runtime_wipeout_photo_open(void);
-extern "C" int runtime_wipeout_racing(void);
 extern "C" int runtime_memory_mapping(uintptr_t address, uintptr_t* start, uintptr_t* end);
 
 namespace PhotoRewind {

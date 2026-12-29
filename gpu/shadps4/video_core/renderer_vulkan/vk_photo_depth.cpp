@@ -8,9 +8,9 @@
 #include "video_core/host_shaders/photo_depth_comp.h"
 #include "video_core/host_shaders/photo_depth_ms_comp.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
+#include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
-#include "video_core/renderer_vulkan/vk_shader_util.h"
 
 namespace Vulkan {
 
@@ -50,19 +50,8 @@ void PhotoDepth::CreatePipelines() {
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &constants,
     }));
-    const auto create = [&](vk::ShaderModule module) {
-        auto result = Check(device.createComputePipelineUnique(
-            {}, vk::ComputePipelineCreateInfo{
-                    .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
-                              .module = module,
-                              .pName = "main"},
-                    .layout = *pipeline_layout,
-                }));
-        device.destroyShaderModule(module);
-        return result;
-    };
-    pipeline = create(CompileSPV(PHOTO_DEPTH_COMP, device));
-    ms_pipeline = create(CompileSPV(PHOTO_DEPTH_MS_COMP, device));
+    pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_DEPTH_COMP);
+    ms_pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_DEPTH_MS_COMP);
 }
 
 void PhotoDepth::Read(VideoCore::Image& depth, const Photo::Camera& camera) {

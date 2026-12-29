@@ -17,6 +17,7 @@
 #include "damage_hook.h"
 #include "menu_hook.h"
 #include "gpu/gow3gpu.h"
+#include "gpu/shim/photo_game.h"
 #ifdef _WIN32
 #include "redzone.h"
 #endif

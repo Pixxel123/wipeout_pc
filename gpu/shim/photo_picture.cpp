@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "photo_game.h"
 #include "photo_picture.h"
 
 #include <atomic>
 #include <chrono>
-
-extern "C" int runtime_wipeout_paused(void);
-extern "C" int runtime_wipeout_photo_open(void);
-extern "C" int runtime_wipeout_reset_photo_settings(void);
-extern "C" void runtime_wipeout_restart_photo(void);
-extern "C" void runtime_wipeout_show_live(void);
 
 namespace PhotoPicture {
 namespace {

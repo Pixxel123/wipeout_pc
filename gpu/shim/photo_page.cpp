@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "photo_game.h"
 #include "photo_page.h"
 
 #include <algorithm>
@@ -20,11 +21,6 @@
 #include "video_core/renderer_vulkan/vk_photo_page.h"
 
 using namespace Vulkan::Photo;
-
-// src/probe.c
-extern "C" int runtime_wipeout_photo_settings(float values[5], int choices[4]);
-extern "C" int runtime_wipeout_photo_row(void);
-extern "C" const char* runtime_wipeout_photo_ship(void);
 
 namespace {
 

@@ -3,15 +3,12 @@
 
 #include <cstdio>
 
+#include "photo_game.h"
 #include "photo_page.h"
 #include "photo_picture.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/texture_cache.h"
 
-extern "C" int runtime_wipeout_photo_open(void);
-extern "C" void runtime_wipeout_restart_photo(void);
-extern "C" void runtime_wipeout_set_photo_roll(float degrees);
-extern "C" int runtime_wipeout_photo_frames(int* all);
 namespace Vulkan {
 
 PhotoMode::PhotoMode(const Instance& instance, Scheduler& scheduler,
