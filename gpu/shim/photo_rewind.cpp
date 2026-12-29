@@ -72,6 +72,8 @@ public:
             return false;
         }
         Finish(heap_end);
+        watch.Add(Image(0x1100e90), 4); // the time of the particles
+        watch.Add(Image(0xa8b230), 4);  // the race's frames
         AddPools(particles);
         AddOwned();
         return true;
@@ -178,12 +180,12 @@ public:
 
 private:
     static constexpr std::uintptr_t PartBytes = 1 << 20;
-    enum class Kind { None, Other, Node, Large };
+    enum class Kind { None, Other, Clock, Node, Large, Owner };
     struct Object {
         std::uintptr_t at;
         std::uintptr_t table, block; ///< its class, and the size of its block of the heap with some flags or 0
         std::uintptr_t size = 0, world = 0, local = 0; ///< what is watched of it, 0 for nothing
-        bool large = false;                            ///< of the race itself, not only of the picture
+        bool owner = false;                            ///< the data it points to is watched, too
         [[nodiscard]] bool IsThere() const {
             return Read<std::uintptr_t>(at) == table && (!block || Read<std::uintptr_t>(at - 8) >> 4 == block >> 4);
         }
@@ -241,12 +243,19 @@ private:
             const std::string_view file{text, strnlen(text, sizeof(text))};
             if (file.size() > 6 && file[1] == ':' && file.ends_with(".cpp")) {
                 found->second = file.contains("Backend") || file.contains("WOShips") ? Kind::Large : Kind::Node;
+                // Those whose own data shows. That of the computer's pilots and of the pad does not.
+                if (file.contains("\\Ships\\") || file.contains("\\Weapons\\") || file.contains("WOShips")) {
+                    found->second = file.contains("AIManager") || file.contains("Player") ? Kind::Large : Kind::Owner;
+                }
                 // Menus, the photo camera and what belongs to the machine stay in the present.
                 for (const char* other : {"Frontend", "Item", "Screen", "Camera", "Viewport", "Texture",
                                           "Sound", "Pad.cpp", "Root", "Network", "Plugin"}) {
                     if (file.contains(other)) {
                         found->second = Kind::Other;
                     }
+                }
+                if (file.ends_with("BackendRoot.cpp")) {
+                    found->second = Kind::Clock;
                 }
             }
         }
@@ -264,11 +273,11 @@ private:
 
     /// The last object found ends with its block of the heap, or where the next one starts.
     void Finish(std::uintptr_t next) {
-        if (last == Kind::Node || last == Kind::Large) {
+        if (last >= Kind::Node) {
             Object& object = found.back();
-            const std::uintptr_t most = last == Kind::Large ? 0xd000 : 0x400;
+            const std::uintptr_t most = last >= Kind::Large ? 0xd000 : 0x400;
             object.size = std::min(next - object.at, most);
-            object.large = last == Kind::Large;
+            object.owner = last == Kind::Owner;
             if (const std::uintptr_t room = Room(object.at)) {
                 object.size = std::min(object.size, room);
             } else { // in an array
@@ -291,6 +300,10 @@ private:
                 watch.Add(local + 0x80, 64);
             }
         }
+        if (last == Kind::Clock) { // the time of the animations, in frames and seconds
+            found.back().size = 0x7c;
+            watch.Add(found.back().at + 0x74, 8);
+        }
         last = Kind::None;
     }
 
@@ -303,7 +316,7 @@ private:
             return std::ranges::any_of(pools, [&](const auto& pool) { return data >= pool.first && data < pool.second; });
         };
         for (const Object& object : found) {
-            if (!object.large) {
+            if (!object.owner) {
                 continue;
             }
             for (std::uintptr_t link = object.at + 0x88; link + 8 <= object.at + object.size; link += 8) {
