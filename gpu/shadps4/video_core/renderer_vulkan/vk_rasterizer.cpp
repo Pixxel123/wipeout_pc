@@ -2355,20 +2355,17 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
     const auto model = std::exchange(photo_model, std::nullopt);
     const auto& fetch = pipeline->GetFetchShader();
     if (!fetch || (vs.pgm_hash == Photo::ModelCaster && !model)) {
-        photo_light->OnUnusableCaster();
         return;
     }
     const auto& regs = Regs();
     const auto topology = LiverpoolToVK::PrimitiveType(pipeline->GetGraphicsKey().prim_type);
     if (topology != vk::PrimitiveTopology::eTriangleList &&
         topology != vk::PrimitiveTopology::eTriangleStrip) {
-        photo_light->OnUnusableCaster();
         return;
     }
     const auto position = std::ranges::find(fetch->attributes, 0,
                                             [](const auto& attrib) { return int(attrib.semantic); });
     if (position == fetch->attributes.end()) {
-        photo_light->OnUnusableCaster();
         return;
     }
     const auto vertices = position->GetSharp(vs);
@@ -2376,7 +2373,6 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
     const VAddr indices =
         regs.index_base_address.Address<VAddr>() + VAddr(index_offset) * (index16 ? 2 : 4);
     if (!vertices.base_address || !vertices.GetSize() || !indices || !regs.num_indices) {
-        photo_light->OnUnusableCaster();
         return;
     }
     photo_light->OnCaster({
@@ -2395,7 +2391,9 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
 
 void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
                                     u64 size) {
-    if (PhotoCameraBuffer(stage, buffer_index, size)) {
+    if (size == Photo::CameraBufferSize && buffer_index == 0 && photo_light->WantsCamera() &&
+        stage.sw_stage == Shader::SwStage::Vertex && db_desc.first &&
+        db_desc.first == photo_light->Depth()) {
         // The game's clip space is -1 to 1, so its viewport halves the depth.
         const auto& regs = Regs();
         const auto& viewport = regs.viewports[0];
@@ -2406,13 +2404,6 @@ void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index,
                stage.pgm_hash == Photo::ModelCaster && photo_light->WantsCasters()) {
         std::memcpy(photo_model.emplace().data(), data, sizeof(Photo::Model));
     }
-}
-
-bool Rasterizer::PhotoCameraBuffer(const Shader::Info& stage, u32 buffer_index,
-                                   u64 size) const {
-    return size == Photo::CameraBufferSize && buffer_index == 0 && photo_light->WantsCamera() &&
-           stage.sw_stage == Shader::SwStage::Vertex && db_desc.first &&
-           db_desc.first == photo_light->Depth();
 }
 
 void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,

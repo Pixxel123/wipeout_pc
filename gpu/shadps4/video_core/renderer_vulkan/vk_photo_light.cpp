@@ -5,7 +5,6 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <utility>
 
 #include <fmt/format.h>
@@ -49,12 +48,9 @@ struct Constants {
     std::array<float, 2> depth_param;
     std::array<s32, 2> size;
     s32 count;
-    s32 show;
     float scene;
-    float paint;
-    std::array<float, 2> unused;
 };
-static_assert(sizeof(Constants) == 64 * Photo::MaxLamps + 96);
+static_assert(sizeof(Constants) == 64 * Photo::MaxLamps + 80);
 
 } // namespace
 
@@ -63,11 +59,7 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
                        VideoCore::BufferCache& buffer_cache_, Runtime& runtime_)
     : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_},
       buffer_cache{buffer_cache_}, runtime{runtime_},
-      shadow{instance_, scheduler_, buffer_cache_, runtime_}, material{instance_, scheduler_} {
-    if (const char* path = std::getenv("GOW3_PHOTO_LIGHT")) {
-        file = path;
-    }
-}
+      shadow{instance_, scheduler_, buffer_cache_, runtime_}, material{instance_, scheduler_} {}
 
 PhotoLight::~PhotoLight() = default;
 
@@ -75,20 +67,6 @@ bool PhotoLight::Enabled() noexcept {
     // Not in the constructor: the game may not be loaded then.
     int all = 0;
     return known || (known = runtime_wipeout_photo_frames(&all) >= 0);
-}
-
-Photo::Lighting PhotoLight::ReadLighting() const {
-    if (file.empty()) {
-        return PhotoPage::Lighting();
-    }
-    std::string text(4096, '\0');
-    FILE* f = std::fopen(file.c_str(), "r");
-    if (!f) {
-        return {};
-    }
-    text.resize(std::fread(text.data(), 1, text.size(), f));
-    std::fclose(f);
-    return Photo::ParseLighting(text);
 }
 
 bool PhotoLight::WantsCasters() const noexcept {
@@ -159,7 +137,6 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     mode.OnFrame(paused, runtime_wipeout_photo_open() != 0);
     if (mode.Active() != was_active) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
-        places = {};
         shadow.Forget();
         PhotoPage::Clear();
     }
@@ -175,17 +152,16 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
         runtime_wipeout_restart_photo();
     }
     // The picture's first frames were lit without some surfaces: take it again.
-    const bool known = surfaces > 0 && pending == 0;
-    if (known && !surfaces_known) {
+    const bool all_known = surfaces > 0 && pending == 0;
+    if (all_known && !surfaces_known) {
         std::printf("Photo light: the surfaces of %u draws are known\n", surfaces);
         runtime_wipeout_restart_photo();
     }
-    surfaces_known = known;
+    surfaces_known = all_known;
     material.OnFrame();
     camera.reset();
     color_id = depth_id = {};
     shadow.Clear();
-    unusable_casters = 0;
 }
 
 bool PhotoLight::Moving(int frame, int all, bool changed) {
@@ -223,10 +199,7 @@ void PhotoLight::Apply() {
         Report(!color_id || !depth_id ? "off, no scene pass" : "off, no camera");
         return;
     }
-    if (!places[0]) {
-        places[0] = camera;
-    }
-    const auto wanted = ReadLighting();
+    const auto wanted = PhotoPage::Lighting();
     const bool changed = wanted != shown;
     if (changed) {
         shown = wanted;
@@ -257,7 +230,7 @@ void PhotoLight::Apply() {
                            depth.info.size.height));
         return;
     }
-    if (!pipeline) {
+    if (!pipeline) { // a lamp in the frame the tab opened
         CreatePipelines();
     }
     Constants constants{
@@ -266,9 +239,7 @@ void PhotoLight::Apply() {
         .depth_param = {camera->depth_scale, camera->depth_offset},
         .size = {s32(width), s32(height)},
         .count = shown.count,
-        .show = shown.show,
         .scene = shown.scene,
-        .paint = shown.paint,
     };
     const std::array axes{camera->right, camera->up, camera->forward};
     for (int i = 0; i < 3; ++i) {
@@ -279,13 +250,6 @@ void PhotoLight::Apply() {
     for (int n = 0; n < shown.count; ++n) {
         const Photo::Lamp& lamp = shown.lamps[n];
         auto position = lamp.position;
-        if (lamp.place != Photo::Lamp::World) {
-            auto& place = places[lamp.place];
-            if (!place) {
-                place = camera;
-            }
-            position = place->ToWorld(lamp.position);
-        }
         auto& out = constants.lamps[n];
         for (int i = 0; i < 3; ++i) {
             position[i] += lamp.size * inside[i];
@@ -303,11 +267,6 @@ void PhotoLight::Apply() {
         }
     }
     shadow.Render(std::span{views}.first(shown.count));
-    if (++lit_frames == 300) {
-        std::printf("Photo light: %u shadow maps of %zu casters drawn in 300 frames\n",
-                    shadow.TakeDrawn(), shadow.Count());
-        lit_frames = 0;
-    }
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
     runtime.SetBackingSamples(&color, 1);
     const u32 depth_samples = depth.backing->num_samples;
@@ -373,10 +332,8 @@ void PhotoLight::Apply() {
         cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
         cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
     });
-    Report(fmt::format("on, {}x{} with {} depth samples, {} lamps, the game's light at {}, show {}, "
-                       "{} unusable casters",
-                       width, height, depth_samples, shown.count, shown.scene, shown.show,
-                       unusable_casters));
+    Report(fmt::format("on, {}x{} with {} depth samples, {} lamps, the game's light at {}",
+                       width, height, depth_samples, shown.count, shown.scene));
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

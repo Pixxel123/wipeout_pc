@@ -100,7 +100,7 @@ static int camera_kind(void) {
 }
 int runtime_wipeout_photo_open(void) {
     const int kind=camera_kind();
-    return kind>=3 && kind<=5 && runtime_wipeout_paused();
+    return kind>=3 && kind<=5;
 }
 /* Turns the photo camera around its own forward axis, 0 degrees with a level horizon. The game keeps
  * the angle in radians and turns it from there. */

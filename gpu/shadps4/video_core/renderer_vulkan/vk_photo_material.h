@@ -30,8 +30,7 @@ public:
 
 private:
     void Create(u32 width, u32 height, u32 samples);
-    [[nodiscard]] vk::ImageMemoryBarrier2 To(vk::ImageLayout layout, vk::PipelineStageFlags2 stage,
-                                             vk::AccessFlags2 access);
+    void To(vk::ImageLayout layout, vk::PipelineStageFlags2 stage, vk::AccessFlags2 access);
 
     const Instance& instance;
     Scheduler& scheduler;

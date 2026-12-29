@@ -311,24 +311,12 @@ void DrawButton(const Canvas& c, float x, float y, std::uint32_t button) {
     case Square:
         c.draw->AddRect(c.At(x - 5, y - 5), c.At(x + 5, y + 5), White, 0.0f, 0, 2.0f * c.scale);
         break;
-    case L2:
-        key("L2", 17);
-        break;
-    case R2:
-        key("R2", 17);
-        break;
-    case R1:
-        key("R1", 17);
-        break;
-    case L1:
-        key("L1", 17);
-        break;
-    case L3:
-        key("L3", 17);
-        break;
-    case R3:
-        key("R3", 17);
-        break;
+    case L1: return key("L1", 17);
+    case R1: return key("R1", 17);
+    case L2: return key("L2", 17);
+    case R2: return key("R2", 17);
+    case L3: return key("L3", 17);
+    case R3: return key("R3", 17);
     case LeftStick:
     case RightStick:
         c.draw->AddCircle(c.At(x, y), 11.0f * c.scale, White, 0, 2.0f * c.scale);
@@ -451,13 +439,11 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     const int alpha = light.visible ? 255 : 110;
     const ImU32 edge = Color(light.Tint(), alpha), fill = Color(light.Tint(), 80);
     const float depth = std::max(std::abs(view[2]), 0.05f);
-    ImVec2 at{view[0] * camera->scale_x / depth, view[1] * camera->scale_y / depth};
-    const float past = std::max(std::abs(at.x), std::abs(at.y));
+    const float past = std::max(std::abs(view[0] * camera->scale_x), std::abs(view[1] * camera->scale_y)) / depth;
     if (view[2] <= 0.05f || past > 1.0f) {
         // Out of the picture: a diamond at the edge, on the side the light is.
         const float to_edge = 0.96f / std::max(past, 1e-3f);
-        const ImVec2 p{picture.x + picture.width * 0.5f * (1.0f + at.x * to_edge),
-                       picture.y + picture.height * 0.5f * (1.0f - at.y * to_edge)};
+        const ImVec2 p = Scene::Project({view[0] * to_edge, view[1] * to_edge, depth});
         const float r = 8.0f * unit;
         const ImVec2 diamond[] = {{p.x, p.y - r}, {p.x + r, p.y}, {p.x, p.y + r}, {p.x - r, p.y}};
         draw->AddConvexPolyFilled(diamond, 4, edge);
@@ -512,7 +498,7 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     scene.Line(point(0, -cross, range), point(0, cross, range), edge, 1.6f);
     constexpr int Parts = 48;
     for (const int width : {light.inner, light.outer}) {
-        const float radius = reach * std::tan(float(width) * 0.00872665f);
+        const float radius = reach * std::tan(float(width) * HalfDegree);
         Vec3 last = point(radius, 0, reach);
         for (int i = 1; i <= Parts; ++i) {
             const float angle = 6.2831853f * float(i) / Parts;

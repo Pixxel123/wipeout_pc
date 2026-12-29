@@ -21,6 +21,7 @@ layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
 
 layout(binding = 2) uniform samplerCubeArrayShadow shadow_maps; // around the lamps, world axes
 
+const float Paint = 0.5;     // the least shine of a ship, most of them matt in the game
 const float HalfWhite = 0.3; // the scene brightness at which a surface counts as half white
 
 struct Lamp {
@@ -39,9 +40,7 @@ layout(binding = 4, std140) uniform Constants { // vk_photo_light.cpp
     vec2 depth_param; // depth = x + y / distance
     ivec2 size;
     int count;
-    int show;    // 0: the picture, 1: the normals, 2: what the lamps reach, 3: the surfaces
     float scene; // level of the game's own light
-    float paint; // the least shine that a ship has
 };
 
 vec3 ViewPosition(ivec2 pixel) {
@@ -134,19 +133,10 @@ void main() {
             smooth_normal = -smooth_normal; // the back of a surface
         }
     }
-    if (show == 1) {
-        imageStore(color_img, pixel, vec4(smooth_normal * 0.5 + 0.5, 0.0));
-        return;
-    }
-    if (show == 3) {
-        imageStore(color_img, pixel, vec4(float(ship), shines, float(kind == 1), 0.0));
-        return;
-    }
     const vec3 lit = imageLoad(color_img, pixel).rgb;
     const vec3 surface = lit / (max(lit.r, max(lit.g, lit.b)) + HalfWhite);
     const vec3 to_eye = normalize(-centre);
     vec3 added = vec3(0.0);
-    float any_reached = 0.0;
     for (int i = 0; i < count; ++i) {
         const Lamp lamp = lamps[i];
         const vec3 to_light = lamp.position.xyz - centre;
@@ -162,17 +152,16 @@ void main() {
             continue;
         }
         const float reached = beam * Reached(i, centre, normal);
-        any_reached = max(any_reached, reached);
         if (reached <= 0.0) {
             continue;
         }
         const float edge = dist2 / range2;
         const float window = (1.0 - edge * edge) * (1.0 - edge * edge);
-        const float polish = max(lamp.color.w * shines, ship ? paint : 0.0);
+        const float polish = max(lamp.color.w * shines, ship ? Paint : 0.0);
         const float gloss = polish * Shine(smooth_normal, normalize(to_light), to_eye);
         added += (surface + gloss) * lamp.color.rgb * (reached * facing * window / (dist2 + 1.0));
     }
-    const vec3 result = show == 2 ? vec3(any_reached) : lit * scene + added;
+    const vec3 result = lit * scene + added;
     if (result != lit) {
         imageStore(color_img, pixel, vec4(result, 0.0));
     }

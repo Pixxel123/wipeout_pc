@@ -55,9 +55,9 @@ void PhotoMaterial::Create(u32 width, u32 height, u32 samples) {
     written = false;
 }
 
-vk::ImageMemoryBarrier2 PhotoMaterial::To(vk::ImageLayout layout, vk::PipelineStageFlags2 stage,
-                                          vk::AccessFlags2 access) {
-    return {
+void PhotoMaterial::To(vk::ImageLayout layout, vk::PipelineStageFlags2 stage,
+                       vk::AccessFlags2 access) {
+    const vk::ImageMemoryBarrier2 barrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
         .srcAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
         .dstStageMask = stage,
@@ -67,6 +67,9 @@ vk::ImageMemoryBarrier2 PhotoMaterial::To(vk::ImageLayout layout, vk::PipelineSt
         .image = vk::Image(image),
         .subresourceRange = Whole,
     };
+    scheduler.Record([barrier](vk::CommandBuffer cmd) {
+        cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
+    });
 }
 
 void PhotoMaterial::Attach(RenderState& state, u32 samples) {
@@ -81,13 +84,9 @@ void PhotoMaterial::Attach(RenderState& state, u32 samples) {
         if (!written) {
             current = vk::ImageLayout::eUndefined; // the last frame's are not needed
         }
-        const auto barrier = To(vk::ImageLayout::eColorAttachmentOptimal,
-                                vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                vk::AccessFlagBits2::eColorAttachmentWrite |
-                                    vk::AccessFlagBits2::eColorAttachmentRead);
-        scheduler.Record([barrier](vk::CommandBuffer cmd) {
-            cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
-        });
+        To(vk::ImageLayout::eColorAttachmentOptimal,
+           vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+           vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eColorAttachmentRead);
         attachment.is_clear = !written;
         written = true;
     }
@@ -96,22 +95,17 @@ void PhotoMaterial::Attach(RenderState& state, u32 samples) {
 
 vk::ImageView PhotoMaterial::PrepareRead(u32 width, u32 height, u32 samples) {
     Create(width, height, samples);
-    const auto record = [this](const vk::ImageMemoryBarrier2& barrier) {
-        scheduler.Record([barrier](vk::CommandBuffer cmd) {
-            cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
-        });
-    };
     if (!written) {
         // No scene shader has its variant yet: nothing is known.
-        record(To(vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eClear,
-                  vk::AccessFlagBits2::eTransferWrite));
+        To(vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eClear,
+           vk::AccessFlagBits2::eTransferWrite);
         scheduler.Record([target = vk::Image(image), layout = current](vk::CommandBuffer cmd) {
             cmd.clearColorImage(target, layout, vk::ClearColorValue{}, Whole);
         });
     }
     // Not eGeneral: AMD's driver would unpack the compressed samples.
-    record(To(vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eComputeShader,
-              vk::AccessFlagBits2::eShaderRead));
+    To(vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eComputeShader,
+       vk::AccessFlagBits2::eShaderRead);
     return *view;
 }
 

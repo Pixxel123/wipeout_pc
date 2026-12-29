@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: the lamps placed in the game's photo mode and the level of the game's own light
-// (photo_light.comp). They come from the lighting page (shim/photo_page.h). For scripted tests
-// GOW3_PHOTO_LIGHT=<file> takes its place: its lines (vk_photo_lamps.h) are read again every frame
-// while photo mode is open. The lamps stay where they were placed while the camera moves. A change
-// starts the game's picture again.
+// (photo_light.comp). They come from the lighting page (shim/photo_page.h). The lamps stay
+// where they were placed while the camera moves. A change starts the game's picture again.
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -76,10 +73,6 @@ public:
     void OnCaster(const PhotoShadow::Caster& caster) {
         shadow.Add(caster);
     }
-    /// One this can't draw, for the log.
-    void OnUnusableCaster() noexcept {
-        ++unusable_casters;
-    }
     /// The scene's draws are to write their surfaces: a lamp is lit in photo mode, or is likely to
     /// be soon. Their first frame takes a quarter of a second.
     [[nodiscard]] bool WantsMaterials() const noexcept;
@@ -91,7 +84,6 @@ public:
     void OnFrame(bool paused, u32 surfaces, u32 pending);
 
 private:
-    [[nodiscard]] Photo::Lighting ReadLighting() const;
     void Apply();
     /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
     /// the shadow maps of those that stand still are kept. Counts finished_frames.
@@ -106,15 +98,12 @@ private:
     VideoCore::BufferCache& buffer_cache;
     Runtime& runtime;
     bool known = false; ///< what Enabled() found
-    std::string file;
     std::string reported;
     Photo::Lighting shown; ///< what the game's current picture is lit with
     Photo::Mode mode;
     PhotoShadow shadow;
     PhotoMaterial material;
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
-    u32 unusable_casters = 0; ///< this frame's
-    int lit_frames = 0;       ///< for the log, with the shadow maps drawn in them
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};
     bool preview = false;     ///< what Moving() last gave
@@ -122,8 +111,6 @@ private:
     int finished_frames = 0;  ///< since the game's picture was complete
     VideoCore::ImageId color_id{}, depth_id{}; ///< this frame's scene
     std::optional<Photo::Camera> camera;  ///< this frame's
-    /// Where the lamps were placed from; the first is the camera photo mode opened with.
-    std::array<std::optional<Photo::Camera>, Photo::MaxLamps> places;
     vk::UniqueDescriptorSetLayout desc_layout;
     vk::UniquePipelineLayout pipeline_layout;
     vk::UniquePipeline pipeline;

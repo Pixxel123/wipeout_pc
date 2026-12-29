@@ -51,9 +51,6 @@ public:
     void Clear() noexcept {
         casters.clear();
     }
-    [[nodiscard]] std::size_t Count() const noexcept {
-        return casters.size();
-    }
     /// Makes what Render needs for the casters of this frame, so that the first lamp need not wait.
     void Prepare();
     static constexpr float Near = 0.05f; ///< also in photo_shadow.vert
@@ -83,10 +80,6 @@ public:
     void Forget() noexcept {
         drawn = {};
     }
-    /// Maps drawn since the last call, for the log.
-    [[nodiscard]] u32 TakeDrawn() noexcept {
-        return std::exchange(maps_drawn, 0);
-    }
 
 private:
     [[nodiscard]] static float Far(float range) noexcept {
@@ -110,7 +103,6 @@ private:
     vk::UniqueShaderModule shader;
     vk::UniquePipelineLayout layout;
     std::array<std::optional<Source>, Photo::MaxLamps> drawn{}; ///< what each map shows
-    u32 maps_drawn = 0;
     std::vector<std::pair<vk::Format, vk::UniquePipeline>> pipelines; ///< by position format
 };
 

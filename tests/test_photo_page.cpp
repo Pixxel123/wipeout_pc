@@ -206,7 +206,7 @@ int main() {
         assert(!p.page.ToLighting().Changes());
         assert(p.Press(Cross) == 0 && p.page.Slot() == 0);
         auto lighting = p.page.ToLighting();
-        assert(lighting.count == 1 && lighting.lamps[0].place == Lamp::World);
+        assert(lighting.count == 1);
         assert(Near(lighting.lamps[0].position[2], 36.0f) && Near(lighting.lamps[0].color[0], 500.0f));
         // A stage light aims from its place to where the ship is.
         const auto& aim = lighting.lamps[0].direction;

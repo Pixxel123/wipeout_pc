@@ -31,6 +31,8 @@ struct Pad {
     bool operator==(const Pad&) const = default;
 };
 
+inline constexpr float HalfDegree = 0.00872665f; ///< beams are given in degrees across
+
 /// A lamp as the page shows it.
 struct Light {
     enum Type : int { Stage, Bulb, Types };
@@ -62,7 +64,6 @@ struct Light {
         const Vec3 tint = Tint();
         Lamp lamp;
         lamp.position = position;
-        lamp.place = Lamp::World;
         for (int i = 0; i < 3; ++i) {
             lamp.color[i] = 2000.0f * level * level * tint[i];
         }
@@ -71,7 +72,7 @@ struct Light {
         lamp.shadows = shadows;
         lamp.lights = lights;
         if (type == Stage) {
-            const auto cosine = [](int width) { return std::cos(float(width) * 0.00872665f); };
+            const auto cosine = [](int width) { return std::cos(float(width) * HalfDegree); };
             lamp.direction = direction;
             lamp.outer = cosine(outer);
             lamp.inner = std::max(cosine(inner), lamp.outer + 1e-3f);

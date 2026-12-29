@@ -214,7 +214,6 @@ vk::Pipeline PhotoShadow::Pipeline(vk::Format format) {
 
 void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
     std::vector<Run> runs;
-    u32 count = 0;
     for (u32 i = 0; i < sources.size(); ++i) {
         if (!sources[i] || (sources[i]->frame == 0 && drawn[i] == sources[i])) {
             continue;
@@ -225,7 +224,6 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
             runs.push_back({i, 1});
         }
         drawn[i] = sources[i];
-        ++count;
     }
     if (casters.empty()) {
         drawn = {}; // none were wanted yet when this frame drew them
@@ -233,10 +231,9 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
     if (!image) {
         Create();
     }
-    if (!count) {
+    if (runs.empty()) {
         return;
     }
-    maps_drawn += count;
 
     // Near the lamps the world's coordinates are large, so all is measured from one of them.
     const Photo::Vec3 origin = sources[runs.front().first]->position;
@@ -249,34 +246,32 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
     }
     std::vector<CasterDraw> draws;
     bool barrier = false;
-    if (count) {
-        draws.reserve(casters.size());
-        for (const Caster& c : casters) {
-            // Looked up again here: the handles of the game's own draws may be gone by now.
-            const u32 index_bytes =
-                c.index_count * (c.index_type == vk::IndexType::eUint16 ? 2 : 4);
-            const auto [vertices, vertex_offset] =
-                buffer_cache.ObtainBuffer(c.vertices, c.vertex_size, false);
-            barrier |= runtime.IsBufferAccessed(vertices, vertex_offset, c.vertex_size);
-            const vk::Buffer vertex_handle = vertices->Handle();
-            const auto [indices, index_offset] =
-                buffer_cache.ObtainBuffer(c.indices, index_bytes, false);
-            barrier |= runtime.IsBufferAccessed(indices, index_offset, index_bytes);
-            draws.push_back({
-                .pipeline = Pipeline(c.format),
-                .vertices = vertex_handle,
-                .indices = indices->Handle(),
-                .vertex_offset = vertex_offset,
-                .vertex_size = c.vertex_size,
-                .stride = c.stride,
-                .index_offset = index_offset,
-                .index_type = c.index_type,
-                .topology = c.topology,
-                .index_count = c.index_count,
-                .first_vertex = c.first_vertex,
-                .to_world = Photo::FromOrigin(origin, c.model),
-            });
-        }
+    draws.reserve(casters.size());
+    for (const Caster& c : casters) {
+        // Looked up again here: the handles of the game's own draws may be gone by now.
+        const u32 index_bytes =
+            c.index_count * (c.index_type == vk::IndexType::eUint16 ? 2 : 4);
+        const auto [vertices, vertex_offset] =
+            buffer_cache.ObtainBuffer(c.vertices, c.vertex_size, false);
+        barrier |= runtime.IsBufferAccessed(vertices, vertex_offset, c.vertex_size);
+        const vk::Buffer vertex_handle = vertices->Handle();
+        const auto [indices, index_offset] =
+            buffer_cache.ObtainBuffer(c.indices, index_bytes, false);
+        barrier |= runtime.IsBufferAccessed(indices, index_offset, index_bytes);
+        draws.push_back({
+            .pipeline = Pipeline(c.format),
+            .vertices = vertex_handle,
+            .indices = indices->Handle(),
+            .vertex_offset = vertex_offset,
+            .vertex_size = c.vertex_size,
+            .stride = c.stride,
+            .index_offset = index_offset,
+            .index_type = c.index_type,
+            .topology = c.topology,
+            .index_count = c.index_count,
+            .first_vertex = c.first_vertex,
+            .to_world = Photo::FromOrigin(origin, c.model),
+        });
     }
     scheduler.EndRendering();
     if (barrier) {

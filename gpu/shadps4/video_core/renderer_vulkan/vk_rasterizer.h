@@ -254,9 +254,6 @@ private:
     /// this binding holds one and photo mode wants it.
     void ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
                             u64 size);
-    /// wipeout: this binding holds the camera of the main scene and photo mode wants it.
-    [[nodiscard]] bool PhotoCameraBuffer(const Shader::Info& stage, u32 buffer_index,
-                                         u64 size) const;
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                      Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data, u32& write_index);
