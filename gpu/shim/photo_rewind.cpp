@@ -52,10 +52,9 @@ public:
             return false;
         }
         if (start != heap_start || end != heap_end) {
-            Restart();
             heap_start = start;
-            at = start + 16; // the size of a block is before it
             heap_end = end;
+            Restart();
         }
         const std::uintptr_t stop = std::min(at + PartBytes, heap_end);
         for (; at + 0x80 <= stop; at += 16) {
@@ -120,10 +119,12 @@ public:
     void DropGone(History& history) {
         std::vector<std::uintptr_t> old;
         std::unordered_set<std::uintptr_t> used; // parts can share the place of what they are on
+        const auto free = FreePlaces();
         std::erase_if(objects, [&](Object& object) {
-            const bool gone = !object.IsThere();
+            // Removed objects can look whole for a while, but their place is given back.
+            const bool gone = !object.IsThere() || free.contains(object.local);
             const auto check = [&](std::uintptr_t& place, std::uintptr_t link, std::uintptr_t matrix) {
-                if (place && (gone || Read<std::uintptr_t>(object.at + link) != place)) {
+                if (place && (gone || free.contains(place) || Read<std::uintptr_t>(object.at + link) != place)) {
                     old.push_back(place + matrix);
                     place = 0;
                 } else if (place) {
@@ -163,6 +164,10 @@ public:
             std::memcpy(reinterpret_cast<void*>(part + 0x60), &flags, sizeof(flags));
         }
     }
+    /// The race has gone on, and with it what the ships are made of.
+    void ForgetParts() {
+        parts.clear();
+    }
     /// Another race: other ships.
     void Forget() {
         Restart();
@@ -176,7 +181,7 @@ public:
         pools.clear();
         watch = {};
         last = Kind::None;
-        heap_start = heap_end = at = 0;
+        at = heap_start + 16; // the size of a block is before it
     }
 
 private:
@@ -201,6 +206,22 @@ private:
             return Read<std::uintptr_t>(link) == at && Read<std::uintptr_t>(at - 8) >> 4 == block >> 4;
         }
     };
+
+    /// The places in the world that the game has ready for new objects. They come in blocks of 64
+    /// with a list of the free ones (0x78c110), each of which starts with the address of the next.
+    [[nodiscard]] std::unordered_set<std::uintptr_t> FreePlaces() const {
+        constexpr std::uintptr_t Places = 0x4000, First = Places, NextBlock = Places + 0x10;
+        std::unordered_set<std::uintptr_t> free;
+        auto block = Read<std::uintptr_t>(Image(0x11adc60));
+        for (int blocks = 0; blocks < 10000 && InHeap(block, NextBlock + 8); ++blocks) {
+            auto place = Read<std::uintptr_t>(block + First);
+            while (place >= block && place < block + Places && free.insert(place).second) {
+                place = Read<std::uintptr_t>(place);
+            }
+            block = Read<std::uintptr_t>(block + NextBlock);
+        }
+        return free;
+    }
 
     /// Everything below the eight ships that has been placed before.
     void FindParts() {
@@ -431,6 +452,7 @@ void OnFrame() {
     }
     if (paused) {
         if (!was_paused) {
+            finder.ForgetParts();
             Remember(now, true); // the present that the photo leaves and returns to
         }
     } else if (!racing || now - last_frame > std::chrono::milliseconds{700}) {
