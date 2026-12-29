@@ -693,6 +693,9 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     const auto& graphics = Gow3Settings::Get();
     fsr_settings.enable = graphics.fsr1;
     fsr_settings.use_rcas = graphics.rcas;
+    if (Photo::whole_picture.load(std::memory_order_relaxed)) {
+        fsr_settings.enable = fsr_settings.use_rcas = false; // the parts of a photo are sharpened by none
+    }
     fsr_settings.rcas_attenuation = Gow3Graphics::RcasAttenuation(graphics.rcas_strength);
     Gow3Settings::Get().image_width = int(image_size.width);
     Gow3Settings::Get().image_height = int(image_size.height);
