@@ -125,42 +125,4 @@ inline constexpr unsigned CameraBufferOffset = 16;
     return camera;
 }
 
-/// Where in a ball of radius 1 the lamp stands for a frame of the photo: the game blends its frames,
-/// so a lamp moved through its own size gives soft shadows. The R3 sequence, started where the
-/// 42 frames balance around the centre. The first is the centre itself, so a picture that keeps
-/// starting again is steady.
-[[nodiscard]] inline Vec3 InsideLamp(int frame) noexcept {
-    if (frame <= 0) {
-        return {};
-    }
-    const auto part = [frame](float start, float step) {
-        return std::fmod(start + float(frame) * step, 1.0f);
-    };
-    const float radius = std::cbrt(part(0.25f, 0.8191725f));
-    const float z = 1.0f - 2.0f * part(0.4f, 0.6710436f);
-    const float angle = 6.2831853f * part(0.0f, 0.5497005f);
-    const float flat = std::sqrt(1.0f - z * z);
-    return {radius * flat * std::cos(angle), radius * flat * std::sin(angle), radius * z};
-}
-
-/// The vertex shaders of the game's sun shadow passes. All take the position from attribute 0.
-inline constexpr unsigned long long WorldCaster = 0xc9bff4fc; ///< world space (it can bend them)
-inline constexpr unsigned long long PlainCaster = 0x6395b93b; ///< world space
-inline constexpr unsigned long long ModelCaster = 0x0a19d2ab; ///< a model matrix in buffer 0
-inline constexpr unsigned ModelBufferSize = 64;
-
-/// Model to world as the game stores it: the x, y and z axes and the position, four floats each.
-using Model = std::array<float, 16>;
-inline constexpr Model Unmoved{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-
-/// Rows taking a vertex to the world's axes, measured from `origin`.
-[[nodiscard]] inline std::array<std::array<float, 4>, 3> FromOrigin(const Vec3& origin,
-                                                                   const Model& m) noexcept {
-    std::array<std::array<float, 4>, 3> rows;
-    for (int i = 0; i < 3; ++i) {
-        rows[i] = {m[i], m[4 + i], m[8 + i], m[12 + i] - origin[i]};
-    }
-    return rows;
-}
-
 } // namespace Vulkan::Photo

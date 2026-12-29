@@ -62,10 +62,8 @@ int runtime_wipeout_paused(void) {
     }
     return known && ((volatile unsigned char *)image)[0x1012712]==1;
 }
-/* WipEout: photo mode blends 42 frames into its picture and then keeps it until the camera or a
- * setting changes. Starts the picture again with the values the game's own reset (0x659bf0) stores:
- * the frame count, the place in the shutter time, "first frame" and "building". Only when the
- * reset's store of the count at 0x65a0cb is where expected. Call it in photo mode only. */
+/* WipEout: photo mode's state is where the functions below take it to be: the store of the frame
+ * count in the game's own reset (0x659bf0), at 0x65a0cb, is there. */
 static int photo_state_known(void) {
     static const unsigned char store[]={0xc6,0x05,0x6e,0x4b,0x9e,0x00,0x00}; /* movb $0, 0x103ec40 */
     static int known=-1;
@@ -75,6 +73,10 @@ static int photo_state_known(void) {
     }
     return known;
 }
+/* Photo mode blends many frames into its picture (42 at the usual shutter speed) and then keeps it
+ * until the camera or a setting changes. Starts the picture again with the values the game's reset
+ * stores: the frame count, the place in the shutter time, "first frame" and "building". Call it in
+ * photo mode only. */
 void runtime_wipeout_restart_photo(void) {
     if (!photo_state_known()) return;
     ((volatile unsigned char *)image)[0x103ec40]=0;

@@ -32,67 +32,6 @@ struct Pad {
     bool operator==(const Pad&) const = default;
 };
 
-inline constexpr float HalfDegree = 0.00872665f; ///< beams are given in degrees across
-
-/// A lamp as the page shows it.
-struct Light {
-    enum Type : int { Stage, Bulb, Types };
-
-    int type = Stage;
-    Vec3 position{};           ///< world space
-    Vec3 direction{0, 0, 1};   ///< of a stage light's beam
-    bool visible = true;
-    int brightness = 50;       ///< percent
-    int inner = 20, outer = 60; ///< the beam's width in degrees
-    int hue = 0;         ///< degrees
-    int saturation = 0;  ///< percent
-    int range = 30;
-    int softness = 3; ///< the lamp's radius in tenths
-    bool shadows = true;
-    int lights = Lamp::Everything;
-
-    [[nodiscard]] Vec3 Tint() const noexcept {
-        Vec3 out;
-        for (int i = 0; i < 3; ++i) {
-            const float at = std::fmod(float(hue) / 60.0f + (i == 0 ? 0.0f : i == 1 ? 4.0f : 2.0f), 6.0f);
-            const float full = std::clamp(std::abs(at - 3.0f) - 1.0f, 0.0f, 1.0f);
-            out[i] = 1.0f + (full - 1.0f) * float(saturation) / 100.0f;
-        }
-        return out;
-    }
-    [[nodiscard]] Lamp ToLamp() const noexcept {
-        const float level = float(brightness) / 100.0f;
-        const Vec3 tint = Tint();
-        Lamp lamp;
-        lamp.position = position;
-        for (int i = 0; i < 3; ++i) {
-            lamp.color[i] = 2000.0f * level * level * tint[i];
-        }
-        lamp.range = float(range);
-        lamp.size = float(softness) / 10.0f;
-        lamp.shadows = shadows;
-        lamp.lights = lights;
-        if (type == Stage) {
-            const auto cosine = [](int width) { return std::cos(float(width) * HalfDegree); };
-            lamp.direction = direction;
-            lamp.outer = cosine(outer);
-            lamp.inner = std::max(cosine(inner), lamp.outer + 1e-3f);
-        }
-        return lamp;
-    }
-    /// Which way the beam turns, 1 or -1, for its end to go to the right on the screen: the other
-    /// way when it points at the camera.
-    [[nodiscard]] float TurnOnScreen(const Vec3& camera_right) const noexcept {
-        return direction[2] * camera_right[0] - direction[0] * camera_right[2] < 0.0f ? -1.0f : 1.0f;
-    }
-    /// Turns the beam around the world's upright axis and up, in radians.
-    void Aim(float around, float up) noexcept {
-        const float yaw = std::atan2(direction[0], direction[2]) + around;
-        const float pitch = std::clamp(std::asin(std::clamp(direction[1], -1.0f, 1.0f)) + up, -1.55f, 1.55f);
-        direction = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
-    }
-};
-
 /// The settings of the game's own list.
 struct GameSettings {
     enum Kind : int { Close, Track, Internal, Kinds };

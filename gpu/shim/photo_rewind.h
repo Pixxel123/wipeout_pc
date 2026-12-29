@@ -14,13 +14,5 @@ void OnFrame();
 [[nodiscard]] int Shown();
 /// Any thread: how far back it is to be shown, 0 for the present. A frame later it is.
 void Want(int back);
-/// Any thread. Another moment was looked for just now: the photo shows single frames, and is started
-/// again after a rest. Settle: now, by the caller.
-[[nodiscard]] bool Moving();
-void Settle();
-/// Any thread: the photo is to show single frames until this is false again, for the lamps and the
-/// camera beside them. It is started again then. The game's thread does it: the game starts its
-/// picture by itself when its camera stands still.
-void Hold(bool hold);
 
 } // namespace PhotoRewind

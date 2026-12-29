@@ -79,7 +79,7 @@ void PhotoShadow::Add(const Caster& caster) {
     }
 }
 
-void PhotoShadow::Create() {
+void PhotoShadow::CreateMaps() {
     const auto device = instance.GetDevice();
     image = VideoCore::UniqueImage(device, instance.GetAllocator());
     image.Create(vk::ImageCreateInfo{
@@ -96,23 +96,25 @@ void PhotoShadow::Create() {
         .initialLayout = vk::ImageLayout::eUndefined,
     });
     cubes_view = View(vk::ImageViewType::eCubeArray, 0, Layers);
-    sampler = Check(device.createSamplerUnique({
-        .magFilter = vk::Filter::eLinear,
-        .minFilter = vk::Filter::eLinear,
-        .addressModeU = vk::SamplerAddressMode::eClampToEdge,
-        .addressModeV = vk::SamplerAddressMode::eClampToEdge,
-        .addressModeW = vk::SamplerAddressMode::eClampToEdge,
-        .compareEnable = true,
-        .compareOp = vk::CompareOp::eLessOrEqual,
-    }));
-    shader = vk::UniqueShaderModule{CompileSPV(PHOTO_SHADOW_VERT, device), device};
-    const vk::PushConstantRange range{.stageFlags = vk::ShaderStageFlagBits::eVertex,
-                                      .offset = 0,
-                                      .size = sizeof(PushConstants)};
-    layout = Check(device.createPipelineLayoutUnique({
-        .pushConstantRangeCount = 1,
-        .pPushConstantRanges = &range,
-    }));
+    if (!layout) {
+        sampler = Check(device.createSamplerUnique({
+            .magFilter = vk::Filter::eLinear,
+            .minFilter = vk::Filter::eLinear,
+            .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+            .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+            .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+            .compareEnable = true,
+            .compareOp = vk::CompareOp::eLessOrEqual,
+        }));
+        shader = vk::UniqueShaderModule{CompileSPV(PHOTO_SHADOW_VERT, device), device};
+        const vk::PushConstantRange range{.stageFlags = vk::ShaderStageFlagBits::eVertex,
+                                          .offset = 0,
+                                          .size = sizeof(PushConstants)};
+        layout = Check(device.createPipelineLayoutUnique({
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &range,
+        }));
+    }
     // The light pass binds all of them, drawn or not.
     scheduler.EndRendering();
     scheduler.Record([map = vk::Image(image)](vk::CommandBuffer cmdbuf) {
@@ -124,9 +126,20 @@ void PhotoShadow::Create() {
     });
 }
 
+void PhotoShadow::Release() {
+    drawn = {};
+    if (!image) {
+        return;
+    }
+    scheduler.Finish();
+    targets = {};
+    cubes_view.reset();
+    image = VideoCore::UniqueImage{};
+}
+
 void PhotoShadow::Prepare() {
     if (!image) {
-        Create();
+        CreateMaps();
     }
     for (const Caster& caster : casters) {
         Pipeline(caster.format);
@@ -229,7 +242,7 @@ void PhotoShadow::Render(std::span<const std::optional<Source>> sources) {
         drawn = {}; // none were wanted yet when this frame drew them
     }
     if (!image) {
-        Create();
+        CreateMaps();
     }
     if (runs.empty()) {
         return;

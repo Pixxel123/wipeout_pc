@@ -76,16 +76,14 @@ public:
     [[nodiscard]] vk::DescriptorImageInfo Maps() const noexcept {
         return {*sampler, *cubes_view, vk::ImageLayout::eShaderReadOnlyOptimal};
     }
-    /// Draws every map again, whatever it shows.
-    void Forget() noexcept {
-        drawn = {};
-    }
+    /// Frees the maps. Render and Prepare make them again.
+    void Release();
 
 private:
     [[nodiscard]] static float Far(float range) noexcept {
         return std::max(range, Near * 2.0f);
     }
-    void Create();
+    void CreateMaps();
     vk::UniqueImageView View(vk::ImageViewType type, u32 layer, u32 layers);
     /// The maps of neighbouring lamps, to draw into.
     vk::ImageView Target(u32 first, u32 count);

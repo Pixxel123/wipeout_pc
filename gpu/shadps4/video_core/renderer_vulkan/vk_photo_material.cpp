@@ -2,7 +2,6 @@
 #include "video_core/renderer_vulkan/vk_photo_material.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <utility>
 
 #include "shader_recompiler/runtime_info.h"
@@ -22,12 +21,7 @@ void PhotoMaterial::Create(u32 width, u32 height, u32 samples) {
     if (view && width == image_width && height == image_height && samples == image_samples) {
         return;
     }
-    if (view) {
-        scheduler.Finish();
-        view.reset();
-    }
-    // More than one line a visit: passes of different sizes take turns, and the lamps lose surfaces.
-    std::printf("Photo light: surfaces in %ux%u with %u samples\n", width, height, samples);
+    Release();
     const auto device = instance.GetDevice();
     image = VideoCore::UniqueImage(device, instance.GetAllocator());
     image.Create(vk::ImageCreateInfo{
@@ -53,6 +47,14 @@ void PhotoMaterial::Create(u32 width, u32 height, u32 samples) {
     image_height = height;
     image_samples = samples;
     written = false;
+}
+
+void PhotoMaterial::Release() {
+    if (view) {
+        scheduler.Finish();
+        view.reset();
+        image = VideoCore::UniqueImage{};
+    }
 }
 
 void PhotoMaterial::To(vk::ImageLayout layout, vk::PipelineStageFlags2 stage,

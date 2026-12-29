@@ -5,8 +5,10 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <optional>
 #include <set>
@@ -17,14 +19,13 @@
 #include <vector>
 
 #include "photo_history.h"
+#include "photo_picture.h"
 
 // src/probe.c, src/runtime_memory.c
 extern "C" unsigned char* runtime_image_base(void);
 extern "C" int runtime_wipeout_paused(void);
 extern "C" int runtime_wipeout_photo_open(void);
 extern "C" int runtime_wipeout_racing(void);
-extern "C" void runtime_wipeout_restart_photo(void);
-extern "C" void runtime_wipeout_show_live(void);
 extern "C" int runtime_memory_mapping(uintptr_t address, uintptr_t* start, uintptr_t* end);
 
 namespace PhotoRewind {
@@ -440,13 +441,8 @@ private:
 
 History history{MaxSteps};
 Finder finder;
-Clock::time_point last_frame, last_step, last_move;
-std::atomic<bool> moving{false}; ///< the photo shows single frames
-/// This long after the last move the photo is blended again, with its motion blur.
-constexpr std::chrono::seconds Rest{2};
+Clock::time_point last_frame, last_step;
 bool was_paused = true;
-std::atomic<bool> wants_hold{false};
-bool held = false;
 
 void Remember(Clock::time_point now, bool all) {
     history.Record(all);
@@ -489,21 +485,8 @@ void OnFrame() {
         history.Show(back);
         finder.PlaceShips();
         shown.store(back);
-        last_move = now;
-        moving = photo;
-    } else if (moving && now - last_move > Rest) {
-        moving = false;
-        if (photo) {
-            runtime_wipeout_restart_photo(); // all of its frames in full quality
-        }
+        PhotoPicture::Moved();
     }
-    const bool hold = photo && wants_hold;
-    if (photo && (moving || hold)) {
-        runtime_wipeout_show_live(); // every frame: the game starts blending when its camera stands still
-    } else if (photo && held) {
-        runtime_wipeout_restart_photo();
-    }
-    held = hold;
     if (paused) {
         if (!was_paused) {
             finder.ForgetParts();
@@ -533,15 +516,6 @@ int Steps() {
 }
 int Shown() {
     return shown.load();
-}
-bool Moving() {
-    return moving.load();
-}
-void Settle() {
-    moving.store(false);
-}
-void Hold(bool hold) {
-    wants_hold.store(hold);
 }
 void Want(int back) {
     wanted.store(back);

@@ -231,7 +231,7 @@ std::filesystem::path ScreenshotPath() {
     return dir / name;
 }
 
-/// Writes the PNG and tells the player.
+/// Writes the PNG.
 bool SaveScreenshot(const std::vector<u8>& rgba, u32 width, u32 height,
                     const std::filesystem::path& path) {
     size_t png_size = 0;
@@ -252,10 +252,8 @@ bool SaveScreenshot(const std::vector<u8>& rgba, u32 width, u32 height,
     }
     if (saved) {
         std::printf("Screenshot: %s (%ux%u)\n", Common::FS::PathToUTF8String(path).c_str(), width, height);
-        Gow3Overlay::ShowNotice("Screenshot saved: " + Common::FS::PathToUTF8String(path.filename()));
     } else {
         LOG_ERROR(Render_Vulkan, "Screenshot: cannot write {}", Common::FS::PathToUTF8String(path));
-        Gow3Overlay::ShowNotice("Screenshot failed: cannot write the file");
     }
     return saved;
 }
@@ -297,14 +295,17 @@ void CaptureScreenshot(const Instance& instance, Scheduler& scheduler, vk::Comma
         vmaDestroyBuffer(allocator, buffer, allocation);
         if (!converted) {
             LOG_ERROR(Render_Vulkan, "Screenshot: unsupported format {}", vk::to_string(format));
-            Gow3Overlay::ShowNotice("Screenshot failed: unsupported image format");
             if (part >= 0) {
                 PhotoPage::ShowPhotoNote("PHOTO NOT SAVED", 3000);
+            } else {
+                Gow3Overlay::ShowNotice("Screenshot failed: unsupported image format");
             }
             return;
         }
         if (part < 0) {
-            SaveScreenshot(rgba, width, height, path);
+            Gow3Overlay::ShowNotice(SaveScreenshot(rgba, width, height, path)
+                                        ? "Screenshot saved: " + Common::FS::PathToUTF8String(path.filename())
+                                        : "Screenshot failed: cannot write the file");
             return;
         }
         static std::vector<u8> whole; // only this thread's

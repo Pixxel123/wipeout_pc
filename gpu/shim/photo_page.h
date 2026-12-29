@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wipeout: the lighting page in the game's photo mode (vk_photo_page.h) between the threads that
+// wipeout: the page with three tabs in the game's photo mode (vk_photo_page.h) between the threads that
 // use it: the pad gives it input, the GPU thread takes its lamps, the presenter draws it in
 // place of the game's own list.
 #pragma once

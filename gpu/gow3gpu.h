@@ -73,7 +73,7 @@ void gow3gpu_mouse_pause_key(void);
 int gow3gpu_mouse_aim_style(void);
 /* L2 aim sensitivity in percent (10 to 200), set in the menu. */
 int gow3gpu_mouse_aim_sensitivity(void);
-/* wipeout: the lighting page in photo mode takes its buttons here and leaves the game the rest.
+/* wipeout: the page in photo mode takes its buttons here and leaves the game the rest.
  * axes: left x, y, right x, y; triggers: L2, R2. */
 void gow3gpu_photo_page_input(uint32_t *buttons, uint8_t *axes, uint8_t *triggers, uint64_t time_us);
 /* Number of symbols registered by the vendored libraries (diagnostics). */

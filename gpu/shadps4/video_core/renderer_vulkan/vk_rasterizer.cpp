@@ -88,7 +88,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     object_motion = std::make_unique<ObjectMotion>(instance, scheduler);
     camera_motion = std::make_unique<CameraMotion>(instance, scheduler, texture_cache, runtime);
     camera_motion->SetObjectMotion(object_motion.get());
-    photo_light = std::make_unique<PhotoLight>(instance, scheduler, texture_cache, buffer_cache,
+    photo_mode = std::make_unique<PhotoMode>(instance, scheduler, texture_cache, buffer_cache,
                                                runtime);
     upscaler = std::make_unique<TemporalUpscaler>(instance, scheduler, texture_cache, runtime,
                                                   *camera_motion, *scene_targets);
@@ -394,10 +394,10 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
             scene_targets->SetNative({depth.width, depth.height});
         }
     }
-    if (photo_light->WantsScene() &&
+    if (photo_mode->WantsScene() &&
         WipeoutScenePass(texture_cache, key.GameTargets(), cb_descs[0].first, cb_descs[2].first,
                          db_desc.first)) {
-        photo_light->OnScene(cb_descs[0].first, db_desc.first);
+        photo_mode->OnScene(cb_descs[0].first, db_desc.first);
     }
     if (upscaler->Enabled() && cb_descs[0].first) {
         upscaler->OnColorTarget(cb_descs[0].first);
@@ -1119,10 +1119,11 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     const bool new_display_frame = display && display != last_display_buffer;
     if (new_display_frame) {
         last_display_buffer = display;
-        if (photo_light->Enabled()) {
+        if (photo_mode->Enabled()) {
             const auto draws = pipeline_cache.TakePhotoDraws();
-            photo_light->OnFrame(runtime_wipeout_paused() != 0, draws.drawn, draws.pending);
-            pipeline_cache.WantPhotoMaterials(photo_light->WantsMaterials());
+            photo_mode->OnFrame(runtime_wipeout_paused() != 0, draws.drawn, draws.pending);
+            pipeline_cache.WantPhotoMaterials(photo_mode->WantsMaterials());
+            upscaler->Pause(photo_mode->Active());
         }
     }
     if (new_display_frame && camera_motion->Enabled()) {
@@ -1152,10 +1153,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         ResetBindings(false);
         return;
     }
-    if (photo_light->Enabled() && std::popcount(pipeline->GetGraphicsKey().mrt_mask) == 1) {
+    if (photo_mode->Enabled() && std::popcount(pipeline->GetGraphicsKey().mrt_mask) == 1) {
         // Before the upscaler, which smooths the lit scene with the rest.
-        photo_light->OnPixelShader(pipeline->GetStage(Shader::SwStage::Fragment).pgm_hash,
-                                   upscaler->Enabled() && scene_targets->Reduced());
+        photo_mode->OnPixelShader(pipeline->GetStage(Shader::SwStage::Fragment).pgm_hash);
     }
     if (upscaler->Enabled() && std::popcount(pipeline->GetGraphicsKey().mrt_mask) == 1) {
         // wipeout: before the first pass reading the finished scene (a color target means a
@@ -1177,7 +1177,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (!bound) {
         return;
     }
-    if (is_indexed && photo_light->WantsCasters()) {
+    if (is_indexed && photo_mode->WantsCasters()) {
         RecordPhotoCaster(pipeline, index_offset);
     }
     const auto state = BeginRendering(pipeline);
@@ -1811,7 +1811,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     }
 
     // wipeout: a photo of twice the size also shows the finer textures of that size.
-    if (!pipeline->IsCompute() && photo_light->Shift(db_desc.first)[0] != 0.0f) {
+    if (!pipeline->IsCompute() && photo_mode->Shift(db_desc.first)[0] != 0.0f) {
         sampler_lod_bias -= 1.0f;
     }
 
@@ -2356,7 +2356,7 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
 }
 
 void Rasterizer::ShiftForPhoto() {
-    const auto shift = photo_light->Shift(db_desc.first);
+    const auto shift = photo_mode->Shift(db_desc.first);
     draw_jitter[0] += shift[0];
     draw_jitter[1] += shift[1];
 }
@@ -2390,7 +2390,7 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
     if (!vertices.base_address || !vertices.GetSize() || !indices || !regs.num_indices) {
         return;
     }
-    photo_light->OnCaster({
+    photo_mode->Light().OnCaster({
         .indices = indices,
         .index_count = regs.num_indices,
         .vertices = vertices.base_address,
@@ -2406,17 +2406,17 @@ void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_o
 
 void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
                                     u64 size) {
-    if (size == Photo::CameraBufferSize && buffer_index == 0 && photo_light->WantsCamera() &&
+    if (size == Photo::CameraBufferSize && buffer_index == 0 && photo_mode->WantsCamera() &&
         stage.sw_stage == Shader::SwStage::Vertex && db_desc.first &&
-        db_desc.first == photo_light->Depth()) {
+        db_desc.first == photo_mode->Depth()) {
         // The game's clip space is -1 to 1, so its viewport halves the depth.
         const auto& regs = Regs();
         const auto& viewport = regs.viewports[0];
-        photo_light->OnCamera(static_cast<const float*>(data) + Photo::CameraBufferOffset,
+        photo_mode->OnCamera(static_cast<const float*>(data) + Photo::CameraBufferOffset,
                               regs.viewport_control.zscale_enable ? viewport.zscale : 1.0f,
                               regs.viewport_control.zoffset_enable ? viewport.zoffset : 0.0f);
     } else if (size == Photo::ModelBufferSize && buffer_index == 0 &&
-               stage.pgm_hash == Photo::ModelCaster && photo_light->WantsCasters()) {
+               stage.pgm_hash == Photo::ModelCaster && photo_mode->WantsCasters()) {
         std::memcpy(photo_model.emplace().data(), data, sizeof(Photo::Model));
     }
 }
@@ -2502,7 +2502,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
-            if ((photo_light->WantsCamera() || photo_light->WantsCasters()) &&
+            if ((photo_mode->WantsCamera() || photo_mode->WantsCasters()) &&
                 vsharp.base_address != 0 &&
                 memory->IsValidGpuMapping(vsharp.base_address, vsharp.GetSize())) {
                 ReadPhotoConstants(stage, buffer_index,
@@ -3526,7 +3526,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
         object_motion->Attach(state, state.width, state.height);
     }
     if (key.photo_material) {
-        photo_light->Materials().Attach(state,
+        photo_mode->Light().Materials().Attach(state,
                                         key.color_samples[Shader::PhotoMaterial::Output]);
     }
     return state;

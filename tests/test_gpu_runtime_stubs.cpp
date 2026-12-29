@@ -31,6 +31,11 @@ int runtime_wipeout_photo_settings(float*, int*) { return 0; }
 void runtime_wipeout_set_photo_roll(float) {}
 int runtime_wipeout_photo_open() { return 0; }
 int runtime_wipeout_photo_frames(int*) { return -1; }
+int runtime_wipeout_photo_row() { return -1; }
+const char* runtime_wipeout_photo_ship() { return nullptr; }
+int runtime_wipeout_racing() { return -1; }
+int runtime_memory_mapping(uintptr_t, uintptr_t*, uintptr_t*) { return 0; }
+unsigned char* runtime_image_base() { return nullptr; }
 void runtime_set_target_fps(double) {}
 void runtime_restart() { std::abort(); }
 void runtime_report() {}

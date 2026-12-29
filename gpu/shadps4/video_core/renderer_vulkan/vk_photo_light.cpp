@@ -9,8 +9,8 @@
 
 #include <fmt/format.h>
 
-#include "gow3_overlay.h"
 #include "photo_page.h"
+#include "photo_picture.h"
 #include "photo_rewind.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_light_comp.h"
@@ -23,9 +23,7 @@
 #include "video_core/texture_cache/texture_cache.h"
 
 // src/probe.c
-extern "C" int runtime_wipeout_photo_open(void);
 extern "C" void runtime_wipeout_restart_photo(void);
-extern "C" void runtime_wipeout_set_photo_roll(float degrees);
 extern "C" int runtime_wipeout_photo_frames(int* all);
 
 namespace Vulkan {
@@ -64,18 +62,12 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
 
 PhotoLight::~PhotoLight() = default;
 
-bool PhotoLight::Enabled() noexcept {
-    // Not in the constructor: the game may not be loaded then.
-    int all = 0;
-    return known || (known = runtime_wipeout_photo_frames(&all) >= 0);
-}
-
 bool PhotoLight::WantsCasters() const noexcept {
-    return mode.Active() && (shown.CastsShadows() || PhotoPage::ShowsLights());
+    return shown.CastsShadows() || PhotoPage::ShowsLights();
 }
 
 bool PhotoLight::WantsMaterials() const noexcept {
-    return mode.Active() && (shown.count > 0 || PhotoPage::ShowsLights());
+    return shown.count > 0 || PhotoPage::ShowsLights();
 }
 
 void PhotoLight::CreatePipelines() {
@@ -133,104 +125,33 @@ void PhotoLight::Report(std::string state) {
     }
 }
 
-void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
-    const bool was_active = mode.Active();
-    mode.OnFrame(paused, runtime_wipeout_photo_open() != 0);
-    if (mode.Active() != was_active) {
-        std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
-        shadow.Forget();
-        PhotoPage::Clear();
+void PhotoLight::Prepare() {
+    if (!pipeline) {
+        CreatePipelines();
     }
-    PhotoPage::SetScene(mode.Shown(), camera);
-    if (mode.Active() && PhotoPage::ShowsLights()) {
-        if (!pipeline) {
-            CreatePipelines();
-        }
-        shadow.Prepare();
-    }
-    if (const auto roll = PhotoPage::TakeRoll(); roll && mode.Shown()) {
-        runtime_wipeout_set_photo_roll(float(*roll));
-        runtime_wipeout_restart_photo();
-    }
-    TakePhoto();
+    shadow.Prepare();
+}
+
+void PhotoLight::Close() {
+    shadow.Release();
+    material.Release();
+    shown = {};
+}
+
+void PhotoLight::OnFrame(u32 surfaces, u32 pending, bool blends) {
     // The picture's first frames were lit without some surfaces: take it again.
     const bool all_known = surfaces > 0 && pending == 0;
-    if (all_known && !surfaces_known) {
-        std::printf("Photo light: the surfaces of %u draws are known\n", surfaces);
-        if (!PhotoRewind::Moving() && !preview) {
-            settled = std::chrono::steady_clock::now(); // no move of a lamp
-            runtime_wipeout_restart_photo();
-        }
+    if (all_known && !surfaces_known && !PhotoPicture::Moving() && !preview) {
+        PictureStarted();
+        runtime_wipeout_restart_photo();
     }
     surfaces_known = all_known;
-    PhotoRewind::Hold(preview && !winds && !shot.Active() && mode.Shown());
+    PhotoPicture::Hold(preview && !winds && blends);
     material.OnFrame();
-    camera.reset();
-    color_id = depth_id = {};
     shadow.Clear();
 }
 
-std::array<float, 2> PhotoLight::Shift(VideoCore::ImageId depth) const {
-    if (!shot.Active() || !depth || depth != depth_id) {
-        return {};
-    }
-    return Photo::ToScene(shot.Shift(), texture_cache.GetImage(depth).info.size.width);
-}
-
-void PhotoLight::StopShot() {
-    if (shot.Active()) {
-        shot.Stop();
-        Photo::wanted_part = -1;
-    }
-}
-
-void PhotoLight::ShowShot() {
-    PhotoPage::SetTakesPhoto(shot.Active());
-    Photo::whole_picture.store(shot.Active(), std::memory_order_relaxed);
-}
-
-void PhotoLight::TakePhoto() {
-    if (PhotoPage::TakePhoto() && mode.Shown()) {
-        shot.Start();
-        (void)PhotoPage::CancelsPhoto(); // Circle of before
-    } else if (!mode.Shown()) {
-        StopShot();
-    } else if (shot.Active() && PhotoPage::CancelsPhoto()) {
-        StopShot();
-        PhotoPage::ShowPhotoNote("NO PHOTO TAKEN", 2000);
-        runtime_wipeout_restart_photo();
-    }
-    ShowShot();
-    if (shot.Active() && PhotoRewind::Moving()) {
-        PhotoRewind::Settle(); // the shot starts its pictures itself, from the next frame on
-        return;
-    }
-    int all = 0;
-    const int frame = runtime_wipeout_photo_frames(&all);
-    const bool taking = shot.Active();
-    PhotoPage::SetPhotoProgress(shot.Progress(all));
-    switch (shot.OnFrame(frame > 0 && frame >= all, Photo::wanted_part.load() < 0)) {
-    case Photo::Shot::Step::Restart:
-        settled = std::chrono::steady_clock::now(); // no move of a lamp
-        runtime_wipeout_restart_photo();
-        break;
-    case Photo::Shot::Step::Capture:
-        Photo::wanted_part = shot.Part();
-        break;
-    case Photo::Shot::Step::Failed:
-        Photo::wanted_part = -1;
-        PhotoPage::ShowPhotoNote("PHOTO FAILED", 3000);
-        break;
-    default:
-        if (taking && !shot.Active()) {
-            PhotoPage::ShowPhotoNote("SAVING PHOTO", 30000); // until it is saved
-        }
-        break;
-    }
-    ShowShot();
-}
-
-bool PhotoLight::Moving(int frame, int all, bool changed) {
+bool PhotoLight::Moving(const Photo::Camera& camera, int frame, int all, bool changed, bool takes_photo) {
     using namespace std::chrono_literals;
     const auto now = std::chrono::steady_clock::now();
     if (all == 1) { // every frame is a whole picture, as those of a move are
@@ -239,10 +160,10 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
         finished_frames = 0;
         return preview = true;
     }
-    if (PhotoRewind::Moving()) { // which starts the picture again itself
+    if (PhotoPicture::Moving()) { // it starts the picture again itself
         winds = preview = true;
         finished_frames = 0;
-        last_camera = *camera;
+        last_camera = camera;
         return true;
     }
     if (std::exchange(winds, false)) {
@@ -250,19 +171,19 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
         settled = now;
     }
     // While a lamp or the camera moves, and for a rest after it, the game is to show its frames as
-    // they are (PhotoRewind::Hold), and starts its picture again once that ends, with all of the
+    // they are (PhotoPicture::Hold), and starts its picture again once that ends, with all of the
     // photo's frames in full quality.
     const bool finished = frame > 0 && frame >= all;
     // While it blends, the game moves the camera through the shutter time: outside such a rest only
     // the cameras of a picture that has been full for a few frames are compared.
     full_frames = finished ? full_frames + 1 : 0;
     const bool compares = preview ? now - preview_since > 100ms : full_frames > 5;
-    const bool turned = compares && !camera->IsNear(last_camera);
+    const bool turned = compares && !camera.IsNear(last_camera);
     // By the game, for a setting. The restart below is no move; the game needs a few frames to show it.
     const bool restarted = !preview && frame < last_frame && frame < all && now - settled > 250ms;
     last_frame = frame;
-    last_camera = *camera;
-    if (shot.Active()) {
+    last_camera = camera;
+    if (takes_photo) {
         preview = false; // it starts its pictures itself
     } else if (changed || turned || restarted) {
         if (!std::exchange(preview, true)) {
@@ -281,12 +202,10 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
     return preview;
 }
 
-void PhotoLight::Apply() {
-    if (!mode.Active()) {
-        return;
-    }
-    if (!color_id || !depth_id || !camera) {
-        Report(!color_id || !depth_id ? "off, no scene pass" : "off, no camera");
+void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
+    const auto& camera = scene.camera;
+    if (!scene.color || !scene.depth || !camera) {
+        Report(!scene.color || !scene.depth ? "off, no scene pass" : "off, no camera");
         return;
     }
     const auto wanted = PhotoPage::Lighting();
@@ -306,12 +225,12 @@ void PhotoLight::Apply() {
     }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
-    const bool moving = Moving(frame, all, changed);
+    const bool moving = Moving(*camera, frame, all, changed, takes_photo);
     if (finished_frames > 4) {
         return;
     }
-    auto& color = texture_cache.GetImage(color_id);
-    auto& depth = texture_cache.GetImage(depth_id);
+    auto& color = texture_cache.GetImage(scene.color);
+    auto& depth = texture_cache.GetImage(scene.depth);
     const u32 width = color.info.size.width, height = color.info.size.height;
     if (color.info.pixel_format != vk::Format::eB10G11R11UfloatPack32 ||
         depth.info.pixel_format != vk::Format::eD32Sfloat || depth.info.size.width != width ||
@@ -425,8 +344,7 @@ void PhotoLight::Apply() {
         cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
         cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
     });
-    Report(fmt::format("on, {}x{} with {} depth samples, {} lamps, the game's light at {}",
-                       width, height, depth_samples, shown.count, shown.scene));
+    Report("on");
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);

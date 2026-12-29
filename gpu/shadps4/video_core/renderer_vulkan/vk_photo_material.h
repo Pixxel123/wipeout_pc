@@ -24,6 +24,8 @@ public:
     /// The surfaces of this frame for a compute shader, in the layout
     /// eShaderReadOnlyOptimal. Outside a pass.
     [[nodiscard]] vk::ImageView PrepareRead(u32 width, u32 height, u32 samples);
+    /// Frees the target. Attach and PrepareRead make it again.
+    void Release();
     void OnFrame() noexcept {
         written = false;
     }

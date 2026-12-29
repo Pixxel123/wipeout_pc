@@ -10,7 +10,7 @@
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/vk_bind_helper.h"
 #include "video_core/renderer_vulkan/vk_camera_motion.h"
-#include "video_core/renderer_vulkan/vk_photo_light.h"
+#include "video_core/renderer_vulkan/vk_photo_mode.h"
 #include "video_core/renderer_vulkan/vk_constant_ring.h"
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
 #include "video_core/renderer_vulkan/vk_object_motion.h"
@@ -346,7 +346,7 @@ private:
     PipelineCache pipeline_cache;
     std::unique_ptr<DrawPreparation> draw_prep;
     std::unique_ptr<CameraMotion> camera_motion; // gow3: motion vectors (docs/upscaler.md)
-    std::unique_ptr<PhotoLight> photo_light; // wipeout: a light placed in photo mode
+    std::unique_ptr<PhotoMode> photo_mode; // wipeout: photo mode and the lights placed in it
     std::optional<Photo::Model> photo_model; ///< of the shadow caster being bound
     std::unique_ptr<SceneTargets> scene_targets;
     bool scene_started = false;

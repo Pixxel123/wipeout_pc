@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_lamps.h"
 
 using namespace Vulkan::Photo;
 

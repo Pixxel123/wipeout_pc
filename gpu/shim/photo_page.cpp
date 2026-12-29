@@ -42,7 +42,7 @@ GameSettings Game() {
 std::mutex mutex;
 Page page;                    // all under mutex
 bool photo_open = false;
-std::atomic<bool> page_open{false}, lights_open{false}; // read for every draw
+std::atomic<bool> page_open{false}, lights_open{false}, hud_shown{true}; // read for every draw
 std::atomic<bool> takes_photo{false}, cancels_photo{false};
 std::atomic<float> photo_progress{0};
 const char* photo_note = nullptr; // both under mutex
@@ -95,13 +95,19 @@ struct Canvas {
             draw->AddPolyline(shape, 6, color, ImDrawFlags_Closed, scale);
         }
     }
-    /// Dim on the side where there is nothing more.
+    /// A bar filled up to `level`, 0 to 1. What is written on it stays readable.
+    void Level(float x0, float x1, float y, float level, ImU32 color) const {
+        Bar(x0, x1, y, 18, IM_COL32(0, 0, 0, 120));
+        Bar(x0, std::max(x0 + (x1 - x0) * std::clamp(level, 0.0f, 1.0f), x0 + 1), y, 18, color);
+        Bar(x0, x1, y, 18, color, false);
+    }
     /// Points to the right with side 1, to the left with -1.
     void Arrow(float x, float y, float side, ImU32 color) const {
         const ImVec2 shape[] = {At(x + side, y - 5.5f), At(x + side * 6, y - 5.5f), At(x + side * 12, y),
                                 At(x + side * 6, y + 5.5f), At(x + side, y + 5.5f)};
         draw->AddConvexPolyFilled(shape, 5, color);
     }
+    /// Dim on the side where there is nothing more.
     void Arrows(float x, float y, bool less, bool more) const {
         Arrow(x, y, -1.0f, less ? White : Dim);
         Arrow(x, y, 1.0f, more ? White : Dim);
@@ -154,9 +160,7 @@ void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
     if (row.level < 0.0f || !row.enabled) {
         c.Bar(Values, right, y, 18, color);
     } else {
-        c.Bar(Values, right, y, 18, IM_COL32(0, 0, 0, 120)); // the text is read on it, too
-        c.Bar(Values, right, y, 18, color, false);
-        c.Bar(Values, Values + (right - Values) * std::clamp(row.level, 0.0f, 1.0f), y, 18, color);
+        c.Level(Values, right, y, row.level, color);
     }
     c.Text(Values + 8, y, text, row.value.c_str(), 18);
     if (row.tint) {
@@ -270,9 +274,7 @@ void DrawTimeline(const Canvas& c) {
     const auto at = [](int step) { return Right - (Right - Left) * float(step) / PhotoRewind::MaxSteps; };
     const int steps = PhotoRewind::Steps();
     const float x = at(page.Back());
-    c.Bar(Left, Right, Line, 18, IM_COL32(0, 0, 0, 115));
-    c.Bar(Left, std::max(x, Left + 1), Line, 18, Red);
-    c.Bar(Left, Right, Line, 18, Red, false);
+    c.Level(Left, Right, Line, (x - Left) / (Right - Left), Red);
     for (int second = 0; second * Past::Second <= PhotoRewind::MaxSteps; ++second) {
         // Dim where the race has not yet gone on for as long.
         const ImU32 color = second * Past::Second <= steps ? White : Dim;
@@ -470,10 +472,7 @@ void DrawHelp(const Canvas& c) {
 /// While a photo is taken: how much of it is done, in the look of the timeline.
 void DrawPhoto(const Canvas& c) {
     constexpr float Left = 390, Right = 890, Line = 640;
-    const float done = std::clamp(photo_progress.load(std::memory_order_relaxed), 0.0f, 1.0f);
-    c.Bar(Left, Right, Line, 18, IM_COL32(0, 0, 0, 150));
-    c.Bar(Left, std::max(Left + (Right - Left) * done, Left + 1), Line, 18, Red);
-    c.Bar(Left, Right, Line, 18, Red, false);
+    c.Level(Left, Right, Line, photo_progress.load(std::memory_order_relaxed), Red);
     c.Text(Left + 12, Line, White, "TAKING PHOTO", 18);
     DrawButton(c, 603, 672, Circle);
     c.Text(622, 672, White, "CANCEL", 24);
@@ -722,7 +721,7 @@ bool ShowsLights() {
 }
 
 bool ShowsHud() {
-    return Game().hud;
+    return hud_shown.load(std::memory_order_relaxed);
 }
 
 bool Visible() {
@@ -792,7 +791,9 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
     Pad pad{*buttons, axes[0], axes[1], axes[2], axes[3], triggers[0], triggers[1]};
     {
         std::scoped_lock lock{mutex};
-        page.OnPad(pad, time_us, photo_open, camera, Game(), {PhotoRewind::Steps(), PhotoRewind::Shown()});
+        const auto game = Game();
+        page.OnPad(pad, time_us, photo_open, camera, game, {PhotoRewind::Steps(), PhotoRewind::Shown()});
+        hud_shown.store(game.hud, std::memory_order_relaxed);
         PhotoRewind::Want(page.Back());
         page_open.store(page.Open(), std::memory_order_relaxed);
         lights_open.store(page.Open() && page.CurrentTab() == Page::Tab::Lighting, std::memory_order_relaxed);
