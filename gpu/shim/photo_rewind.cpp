@@ -487,16 +487,16 @@ void OnFrame() {
         history.Show(back);
         finder.PlaceShips();
         shown.store(back);
-        if (photo) {
-            runtime_wipeout_show_live();
-            last_move = now;
-        }
+        last_move = now;
         moving = photo;
     } else if (moving && now - last_move > Rest) {
         moving = false;
         if (photo) {
             runtime_wipeout_restart_photo(); // all of its frames in full quality
         }
+    }
+    if (photo && moving) {
+        runtime_wipeout_show_live(); // every frame: the game starts blending when its camera stands still
     }
     if (paused) {
         if (!was_paused) {

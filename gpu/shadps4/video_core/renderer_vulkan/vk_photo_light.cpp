@@ -179,8 +179,10 @@ void PhotoLight::TakePhoto() {
         Gow3Overlay::ShowNotice("No photo taken", 2000);
         runtime_wipeout_restart_photo();
     }
-    if (shot.Active()) {
-        PhotoRewind::Settle(); // the shot starts its pictures itself
+    PhotoPage::SetTakesPhoto(shot.Active());
+    if (shot.Active() && PhotoRewind::Moving()) {
+        PhotoRewind::Settle(); // the shot starts its pictures itself, from the next frame on
+        return;
     }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
@@ -214,6 +216,7 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
     if (PhotoRewind::Moving()) { // which starts the picture again itself
         winds = preview = true;
         finished_frames = 0;
+        last_camera = *camera;
         return true;
     }
     if (std::exchange(winds, false)) {
