@@ -6,6 +6,7 @@
 
 extern "C" int runtime_wipeout_paused(void);
 extern "C" int runtime_wipeout_photo_open(void);
+extern "C" int runtime_wipeout_reset_photo_settings(void);
 extern "C" void runtime_wipeout_restart_photo(void);
 extern "C" void runtime_wipeout_show_live(void);
 
@@ -18,16 +19,17 @@ using Clock = std::chrono::steady_clock;
 constexpr std::chrono::seconds Rest{2};
 Clock::time_point last_move;
 std::atomic<bool> moving{false}, wants_hold{false};
-bool held = false;
+bool held = false, reset = false; ///< `reset`: the settings, since photo mode was opened
 
 } // namespace
 
 void OnFrame() {
     const bool photo = runtime_wipeout_paused() != 0 && runtime_wipeout_photo_open() != 0;
     if (!photo) {
-        moving = held = false;
+        moving = held = reset = false;
         return;
     }
+    reset = reset || runtime_wipeout_reset_photo_settings() != 0;
     if (moving && Clock::now() - last_move > Rest) {
         moving = false;
         runtime_wipeout_restart_photo(); // all of its frames in full quality

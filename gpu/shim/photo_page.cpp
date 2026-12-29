@@ -24,7 +24,6 @@ using namespace Vulkan::Photo;
 // src/probe.c
 extern "C" int runtime_wipeout_photo_settings(float values[5], int choices[4]);
 extern "C" int runtime_wipeout_photo_row(void);
-extern "C" int runtime_wipeout_reset_photo_settings(void);
 extern "C" const char* runtime_wipeout_photo_ship(void);
 
 namespace {
@@ -935,8 +934,6 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
     Pad pad{*buttons, axes[0], axes[1], axes[2], axes[3], triggers[0], triggers[1]};
     {
         std::scoped_lock lock{mutex};
-        static bool reset = false; // since photo mode was opened
-        reset = photo_open && (reset || runtime_wipeout_reset_photo_settings() > 0);
         const auto game = Game();
         page.OnPad(pad, time_us, photo_open, camera, game, {PhotoRewind::Steps(), PhotoRewind::Shown()});
         hud_shown.store(game.hud, std::memory_order_relaxed);

@@ -163,8 +163,13 @@ public:
                 pressed = 0;
             }
             // The game's RESET CAMERA, also for a new photo mode: the game keeps the camera as it was left.
-            if (time_us >= reset_at && game.camera != GameSettings::Close && time_us < reset_at + 2'000'000) {
-                Pulse(Left, time_us); // its list starts with CAMERA selected
+            // Only that of CAMERA CLOSE is complete.
+            to_close = time_us >= reset_at && time_us - reset_at < 3'000'000 && game.camera != GameSettings::Close;
+            if (to_close) {
+                // Follow brings the game to the row. It takes a moment to show a press.
+                if (game.row == CameraKind && time_us >= pulse_next + 200'000) {
+                    Pulse(Left, time_us);
+                }
             } else if ((pressed & L3) || time_us >= reset_at) {
                 if (Pulse(Triangle, time_us)) {
                     reset_at = Never;
@@ -283,7 +288,7 @@ private:
             parked_until = now + 300'000;
         }
         const bool parked = game_row == Focus && (tab != Tab::Game || bare || now < parked_until);
-        const int wanted = game_row >= Ship || parked ? int(CameraKind) : game_row;
+        const int wanted = game_row >= Ship || parked || to_close ? int(CameraKind) : game_row;
         if (game.row >= 0 && now >= arrives_at) {
             at_row = game.row;
         }
@@ -591,6 +596,7 @@ private:
     float played = 0; ///< parts of a step, while the race plays
     bool hide_l2 = false, hide_r2 = false;
     std::uint64_t reset_at = 0; ///< the camera, once after photo mode was opened
+    bool to_close = false;      ///< CAMERA goes to CLOSE for it
     std::uint64_t last_time = 0, repeat_at = 0, reopen_at = 0, pulse_until = 0, pulse_next = 0;
 };
 

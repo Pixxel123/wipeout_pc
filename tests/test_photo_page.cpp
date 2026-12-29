@@ -64,6 +64,9 @@ struct Player {
             if (tells && (pressed & (Left | Right))) {
                 changed = row;
             }
+            if (row == Page::CameraKind && (pressed & Left)) {
+                game.camera = (game.camera + GameSettings::Kinds - 1) % GameSettings::Kinds;
+            }
             late_row = row;
             for (const int way : {pressed & Down ? 1 : 0, pressed & Up ? -1 : 0}) {
                 for (bool on = way != 0; on; on = !Page::HasRow(game, row)) {
@@ -176,7 +179,7 @@ int main() {
     }
     { // On the game's rows it changes the values itself; sticks, triggers and pan stay its own.
         Player p;
-        p.Hold({});
+        p.Hold({}, 1000);
         assert(p.Press(Right) == Right && p.Press(Left) == Left && p.Press(Cross) == 0 && p.Press(Square) == Square);
         assert(p.Press(Options) == Options);
         const Pad sticks{.left_x = 200, .left_y = 10, .right_x = 3, .right_y = 90, .l2 = 80, .r2 = 0};
@@ -206,6 +209,16 @@ int main() {
         p.photo = true;
         p.Hold({}, 1000);
         assert(p.first_resets == 2 && p.resets == 0 && p.page.ToLighting().count == 0);
+    }
+    { // From another camera it goes to CLOSE first, also with another row selected in the game.
+        for (const int first_row : {0, 3}) {
+            Player p;
+            p.game.camera = GameSettings::Kinds - 1;
+            p.row = p.late_row = first_row;
+            p.Hold({}, 5000);
+            assert(p.game.camera == GameSettings::Close && p.first_resets == 1);
+            assert(p.changed == Page::CameraKind && p.row == p.page.Row());
+        }
     }
     { // SHIP and ROLL.
         Player p;
