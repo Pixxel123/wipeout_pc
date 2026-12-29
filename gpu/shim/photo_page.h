@@ -25,6 +25,10 @@ void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
 /// GPU thread: one is being taken, the pad does nothing but cancel it with Circle.
 void SetTakesPhoto(bool takes);
 [[nodiscard]] bool CancelsPhoto();
+/// GPU thread: how much of it is done, 0 to 1. The page shows only this meanwhile.
+void SetPhotoProgress(float progress);
+/// Any thread: what became of it. `text` is a literal.
+void ShowPhotoNote(const char* text, int milliseconds);
 /// GPU thread: the page is on its LIGHTING tab.
 [[nodiscard]] bool ShowsLights();
 /// GPU thread: the pause ended, the lamps go.

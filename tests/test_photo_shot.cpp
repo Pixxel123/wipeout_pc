@@ -20,8 +20,11 @@ int main() {
     std::vector<std::uint8_t> whole;
     int count = 0, restarts = 0, captures = 0;
     bool taken = true;
+    float progress = 0.0f;
     for (int frame = 0; shot.Active() && frame < 2000; ++frame) {
         const int part = shot.Part();
+        assert(shot.Progress(42) >= progress && shot.Progress(42) <= 1.0f);
+        progress = shot.Progress(42);
         const auto step = shot.OnFrame(count >= 42, taken);
         count = std::min(count + 1, 42);
         if (step == Shot::Step::Restart) {

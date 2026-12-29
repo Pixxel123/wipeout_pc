@@ -232,7 +232,7 @@ std::filesystem::path ScreenshotPath() {
 }
 
 /// Writes the PNG and tells the player.
-void SaveScreenshot(const std::vector<u8>& rgba, u32 width, u32 height,
+bool SaveScreenshot(const std::vector<u8>& rgba, u32 width, u32 height,
                     const std::filesystem::path& path) {
     size_t png_size = 0;
     void* png = tdefl_write_image_to_png_file_in_memory_ex(rgba.data(), int(width), int(height), 4,
@@ -257,6 +257,7 @@ void SaveScreenshot(const std::vector<u8>& rgba, u32 width, u32 height,
         LOG_ERROR(Render_Vulkan, "Screenshot: cannot write {}", Common::FS::PathToUTF8String(path));
         Gow3Overlay::ShowNotice("Screenshot failed: cannot write the file");
     }
+    return saved;
 }
 
 /// Records the copy of `image` (layout TransferSrcOptimal) and saves it once the GPU is done.
@@ -297,6 +298,9 @@ void CaptureScreenshot(const Instance& instance, Scheduler& scheduler, vk::Comma
         if (!converted) {
             LOG_ERROR(Render_Vulkan, "Screenshot: unsupported format {}", vk::to_string(format));
             Gow3Overlay::ShowNotice("Screenshot failed: unsupported image format");
+            if (part >= 0) {
+                PhotoPage::ShowPhotoNote("PHOTO NOT SAVED", 3000);
+            }
             return;
         }
         if (part < 0) {
@@ -308,7 +312,9 @@ void CaptureScreenshot(const Instance& instance, Scheduler& scheduler, vk::Comma
         if (part + 1 == Photo::Shot::Parts) {
             // Some seconds of work, during which the game goes on.
             std::thread{[whole = std::move(whole), width, height, path] {
-                SaveScreenshot(whole, width * Photo::Shot::Side, height * Photo::Shot::Side, path);
+                const bool saved =
+                    SaveScreenshot(whole, width * Photo::Shot::Side, height * Photo::Shot::Side, path);
+                PhotoPage::ShowPhotoNote(saved ? "PHOTO SAVED" : "PHOTO NOT SAVED", 3000);
             }}.detach();
             whole = {};
         }

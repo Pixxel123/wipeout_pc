@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -43,6 +44,9 @@ Page page;                    // all under mutex
 bool photo_open = false;
 std::atomic<bool> page_open{false}, lights_open{false}; // read for every draw
 std::atomic<bool> takes_photo{false}, cancels_photo{false};
+std::atomic<float> photo_progress{0};
+const char* photo_note = nullptr; // both under mutex
+std::chrono::steady_clock::time_point photo_note_until;
 std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 
 struct Picture {
@@ -463,6 +467,28 @@ void DrawHelp(const Canvas& c) {
     }
 }
 
+/// While a photo is taken: how much of it is done, in the look of the timeline.
+void DrawPhoto(const Canvas& c) {
+    constexpr float Left = 390, Right = 890, Line = 640;
+    const float done = std::clamp(photo_progress.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    c.Bar(Left, Right, Line, 18, IM_COL32(0, 0, 0, 150));
+    c.Bar(Left, std::max(Left + (Right - Left) * done, Left + 1), Line, 18, Red);
+    c.Bar(Left, Right, Line, 18, Red, false);
+    c.Text(Left + 12, Line, White, "TAKING PHOTO", 18);
+    DrawButton(c, 603, 672, Circle);
+    c.Text(622, 672, White, "CANCEL", 24);
+}
+
+/// In the corner no tab uses.
+void DrawPhotoNote(const Canvas& c) {
+    if (!photo_note || std::chrono::steady_clock::now() > photo_note_until) {
+        return;
+    }
+    const float width = c.Width(photo_note, 18);
+    c.Bar(1240 - width - 36, 1240, 58, 18, Red);
+    c.Text(1240 - width - 24, 58, White, photo_note, 18);
+}
+
 /// Lines and faces of the scene, over the picture: nothing hides them, so a lamp inside a wall is
 /// found.
 struct Scene {
@@ -677,6 +703,16 @@ void SetTakesPhoto(bool takes) {
     takes_photo.store(takes, std::memory_order_relaxed);
 }
 
+void SetPhotoProgress(float progress) {
+    photo_progress.store(progress, std::memory_order_relaxed);
+}
+
+void ShowPhotoNote(const char* text, int milliseconds) {
+    std::scoped_lock lock{mutex};
+    photo_note = text;
+    photo_note_until = std::chrono::steady_clock::now() + std::chrono::milliseconds{milliseconds};
+}
+
 bool CancelsPhoto() {
     return cancels_photo.exchange(false);
 }
@@ -696,7 +732,7 @@ bool Visible() {
 
 void Draw(ImDrawList* draw) {
     std::scoped_lock lock{mutex};
-    if (!font || !page.Open() || page.Bare() || picture.height <= 0.0f) {
+    if (!font || !page.Open() || picture.height <= 0.0f) {
         return;
     }
     const float scale = std::min(picture.width / 1280.0f, picture.height / 720.0f);
@@ -704,6 +740,14 @@ void Draw(ImDrawList* draw) {
                         {picture.x + (picture.width - 1280.0f * scale) * 0.5f,
                          picture.y + (picture.height - 720.0f * scale) * 0.5f},
                         scale};
+    if (takes_photo.load(std::memory_order_relaxed)) {
+        DrawPhoto(canvas);
+        return;
+    }
+    DrawPhotoNote(canvas);
+    if (page.Bare()) {
+        return;
+    }
     const bool lighting = page.CurrentTab() == Page::Tab::Lighting;
     if (const int at = page.Slot() >= 0 ? page.Slot() : page.Row(); lighting && at < MaxLamps && page.Slots()[at]) {
         DrawIcon(draw, *page.Slots()[at], scale);

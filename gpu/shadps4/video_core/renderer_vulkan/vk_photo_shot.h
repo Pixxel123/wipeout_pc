@@ -4,6 +4,7 @@
 // four become one picture. No Vulkan here, so tests/test_photo_shot.cpp runs without a device.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -31,6 +32,10 @@ public:
     }
     [[nodiscard]] int Part() const noexcept {
         return part;
+    }
+    /// 0 to 1, for the player: a part takes the `all` frames the game blends, and about 12 more.
+    [[nodiscard]] float Progress(int all) const noexcept {
+        return (float(part) + std::min(float(frames) / float(all + 12), 1.0f)) / Parts;
     }
     /// How far the scene moves on the screen for this part, in pixels of the picture: the middle of pixel x of
     /// part 0 then shows what is a quarter of a pixel left of it, that of part 1 a quarter right.

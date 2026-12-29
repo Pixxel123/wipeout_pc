@@ -197,7 +197,7 @@ void PhotoLight::TakePhoto() {
         StopShot();
     } else if (shot.Active() && PhotoPage::CancelsPhoto()) {
         StopShot();
-        Gow3Overlay::ShowNotice("No photo taken", 2000);
+        PhotoPage::ShowPhotoNote("NO PHOTO TAKEN", 2000);
         runtime_wipeout_restart_photo();
     }
     ShowShot();
@@ -207,21 +207,24 @@ void PhotoLight::TakePhoto() {
     }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
+    const bool taking = shot.Active();
+    PhotoPage::SetPhotoProgress(shot.Progress(all));
     switch (shot.OnFrame(frame > 0 && frame >= all, Photo::wanted_part.load() < 0)) {
     case Photo::Shot::Step::Restart:
         settled = std::chrono::steady_clock::now(); // no move of a lamp
         runtime_wipeout_restart_photo();
-        Gow3Overlay::ShowNotice(
-            fmt::format("Taking the photo: {} of {}   (Circle: cancel)", shot.Part() + 1, Photo::Shot::Parts), 16000);
         break;
     case Photo::Shot::Step::Capture:
         Photo::wanted_part = shot.Part();
         break;
     case Photo::Shot::Step::Failed:
         Photo::wanted_part = -1;
-        Gow3Overlay::ShowNotice("The photo could not be taken", 3000);
+        PhotoPage::ShowPhotoNote("PHOTO FAILED", 3000);
         break;
     default:
+        if (taking && !shot.Active()) {
+            PhotoPage::ShowPhotoNote("SAVING PHOTO", 30000); // until it is saved
+        }
         break;
     }
     ShowShot();
