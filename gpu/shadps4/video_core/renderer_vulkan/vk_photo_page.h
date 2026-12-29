@@ -119,8 +119,18 @@ public:
             back = 0;
             leave = 0;
             photo_due = false;
+            reset_at = 0;
         } else if (!open && time_us >= reopen_at) {
             open = true;
+            if (!reset_at) { // photo mode is new: everything as it is the first time
+                // Not in the game's first frames of photo mode, which can miss it.
+                reset_at = time_us + 300'000;
+                slots = {};
+                scene = 100;
+                list_row = FirstSlot;
+                light_row = Brightness;
+                moves_camera = false;
+            }
             tab = Tab::Game;
             slot = -1;
             bare = false;
@@ -152,8 +162,13 @@ public:
                 bare = !(pressed & Circle);
                 pressed = 0;
             }
-            if (pressed & L3) {
-                Pulse(Triangle, time_us); // the game's RESET CAMERA
+            // The game's RESET CAMERA, also for a new photo mode: the game keeps the camera as it was left.
+            if (time_us >= reset_at && game.camera != GameSettings::Close && time_us < reset_at + 2'000'000) {
+                Pulse(Left, time_us); // its list starts with CAMERA selected
+            } else if ((pressed & L3) || time_us >= reset_at) {
+                if (Pulse(Triangle, time_us)) {
+                    reset_at = Never;
+                }
                 roll.reset();
             }
             if (slot >= 0) {
@@ -553,6 +568,7 @@ private:
     }
 
     static constexpr float Nearest = 0.5f, Farthest = 60.0f;
+    static constexpr std::uint64_t Never = ~std::uint64_t(0);
 
     bool open = false;
     bool bare = false, takes_photo = false;
@@ -574,6 +590,7 @@ private:
     int repeats = 0;
     float played = 0; ///< parts of a step, while the race plays
     bool hide_l2 = false, hide_r2 = false;
+    std::uint64_t reset_at = 0; ///< the camera, once after photo mode was opened
     std::uint64_t last_time = 0, repeat_at = 0, reopen_at = 0, pulse_until = 0, pulse_next = 0;
 };
 

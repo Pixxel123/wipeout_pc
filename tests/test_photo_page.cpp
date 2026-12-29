@@ -27,6 +27,8 @@ struct Player {
     Page page;
     GameSettings game;
     int row = 0, ship = 0, resets = 0;
+    int first_resets = 0; ///< those of the page itself, one after photo mode was opened
+    bool opened = true;
     int misses = 0;    ///< presses of up and down the game does not see
     bool tells = true; ///< which of its rows is selected
     float roll = 0;
@@ -48,7 +50,13 @@ struct Player {
             past.shown = late_back;
             late_back = page.Back();
             const std::uint32_t pressed = out.buttons & ~last;
+            const bool lets_go = last & ~out.buttons & Triangle;
             last = out.buttons;
+            opened = !photo || (opened && !lets_go);
+            if (opened && photo) {
+                first_resets += pressed & Triangle ? 1 : 0;
+                out.buttons &= ~Triangle;
+            }
             if ((pressed & (Up | Down)) && misses > 0) {
                 --misses;
                 continue;
@@ -63,7 +71,7 @@ struct Player {
                 }
             }
             ship += (pressed & R1 ? 1 : 0) - (pressed & L1 ? 1 : 0);
-            resets += pressed & Triangle ? 1 : 0;
+            resets += (pressed & Triangle) && !opened ? 1 : 0;
             if (page.WantedRoll()) {
                 roll = float(*page.WantedRoll());
             }
@@ -176,6 +184,28 @@ int main() {
         assert(p.ship == 0 && p.resets == 0);
         p.Press(L3);
         assert(p.resets == 1);
+    }
+    { // The camera is where it belongs each time photo mode is opened, and is left alone then.
+        Player p;
+        p.Hold({}, 200);
+        assert(p.first_resets == 0);
+        p.Hold({}, 5000);
+        assert(p.first_resets == 1 && p.resets == 0);
+        p.ToLighting();
+        p.Hold({}, 1000);
+        assert(p.first_resets == 1 && p.resets == 0);
+        p.Press(Down);
+        p.Press(Cross);
+        assert(p.page.ToLighting().count == 1);
+        p.Press(Circle);
+        p.Press(Circle);
+        assert(p.page.ToLighting().count == 1);
+        p.Press(Circle);
+        p.photo = false;
+        p.Hold({}, 100);
+        p.photo = true;
+        p.Hold({}, 1000);
+        assert(p.first_resets == 2 && p.resets == 0 && p.page.ToLighting().count == 0);
     }
     { // SHIP and ROLL.
         Player p;

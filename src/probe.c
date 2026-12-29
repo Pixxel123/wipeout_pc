@@ -174,6 +174,71 @@ int runtime_wipeout_photo_row(void) {
         if (items[i]==item) return i;
     return -1;
 }
+/* Selects the option with this value in a row of the menu, as the game's 0x3e2b90 does: the option's
+ * mark, and its number and value in the row. */
+static int select_photo_option(unsigned char *row, const char *value) {
+    unsigned char *list, *option, *found=NULL;
+    const char *found_value=NULL;
+    int number=0, found_number=0;
+    if (!runtime_memory_is_mapped((uintptr_t)row,0x120)) return 0;
+    memcpy(&list,row+0x110,sizeof(list));
+    if (!list || !runtime_memory_is_mapped((uintptr_t)list,0x28)) return 0;
+    memcpy(&option,list+0x20,sizeof(option));
+    unsigned char *const first=option;
+    for (int i=0; option && i<1000; i++) {
+        int flags;
+        const char *text;
+        if (!runtime_memory_is_mapped((uintptr_t)option,0x88)) return 0;
+        memcpy(&flags,option+0x60,sizeof(flags));
+        memcpy(&text,option+0x80,sizeof(text));
+        if (flags&0x2000) {
+            if (!text || !runtime_memory_is_mapped((uintptr_t)text,16)) return 0;
+            if (!found && !strncmp(text,value,16)) found=option, found_number=number, found_value=text;
+            number++;
+        }
+        memcpy(&option,option+0x18,sizeof(option));
+    }
+    if (!found) return 0;
+    for (option=first; option; memcpy(&option,option+0x18,sizeof(option))) {
+        int flags;
+        memcpy(&flags,option+0x60,sizeof(flags));
+        if (!(flags&0x2000)) continue;
+        flags=option==found ? flags|0x200 : flags&~0x200;
+        memcpy(option+0x60,&flags,sizeof(flags));
+    }
+    memcpy(row+0x118,&found_number,sizeof(found_number));
+    memcpy(row+0xe0,&found_value,sizeof(found_value));
+    return 1;
+}
+/* Puts photo mode's settings back to those of the first time: the game keeps them, and takes them from
+ * its menu's rows in every frame. How many it has set, 0 when the menu is not known yet. */
+int runtime_wipeout_reset_photo_settings(void) {
+    static const struct { const char *name, *value; } rows[]={
+        {"Photo Hud Display","FE_OFF"}, {"Exposure","50"}, {"Photo Use MB","FE_ON"}, {"Shutter Speed","70"},
+        {"Photo Use DOF","FE_ON"}, {"DOF Aperture","40"}, {"DOF Focus Distance","5"}};
+    static const unsigned char select[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56}; /* the start of 0x3e2b90 */
+    const unsigned char *menu=photo_menu(), *node=menu;
+    int set=0;
+    if (!menu || memcmp(image+0x3e2b90,select,sizeof(select))) return 0;
+    for (int i=0; node && i<20000; i++) {
+        const unsigned char *code, *next;
+        if (!runtime_memory_is_mapped((uintptr_t)node,0xb0)) break;
+        memcpy(&code,node+0x8,sizeof(code));
+        for (size_t k=0; code==image+0x3e2ce0 && k<sizeof(rows)/sizeof(rows[0]); k++)
+            if (!strncmp((const char *)node+0x8c,rows[k].name,32))
+                set+=select_photo_option((unsigned char *)(uintptr_t)node,rows[k].value);
+        memcpy(&next,node+0x20,sizeof(next)); /* as in photo_menu, but only below the menu */
+        while (!next && node!=menu) {
+            memcpy(&next,node+0x18,sizeof(next));
+            if (!next) {
+                memcpy(&node,node+0x10,sizeof(node));
+                if (!node) return set;
+            }
+        }
+        node=next;
+    }
+    return set;
+}
 /* The team of the ship photo mode looks at, as the game names it in its files ("AG_Systems",
  * "Feisar2048_S"), NULL when not known. */
 const char *runtime_wipeout_photo_ship(void) {
