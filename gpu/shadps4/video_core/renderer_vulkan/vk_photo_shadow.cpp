@@ -2,6 +2,7 @@
 #include "video_core/renderer_vulkan/vk_photo_shadow.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_shadow_vert.h"
@@ -15,7 +16,7 @@ namespace Vulkan {
 
 namespace {
 
-constexpr u32 MapSize = 1024;
+const u32 MapSize = std::getenv("GOW3_PHOTO_MAP") ? u32(std::atoi(std::getenv("GOW3_PHOTO_MAP"))) : 1024; // for a measurement
 constexpr u32 Faces = 6;
 constexpr u32 Layers = Faces * Photo::MaxLamps;
 constexpr vk::Format MapFormat = vk::Format::eD32Sfloat;
