@@ -76,6 +76,10 @@ public:
     [[nodiscard]] vk::DescriptorImageInfo Maps() const noexcept {
         return {*sampler, *cubes_view, vk::ImageLayout::eShaderReadOnlyOptimal};
     }
+    /// The casters are elsewhere than in the last frame: draws every map again.
+    void Forget() noexcept {
+        drawn = {};
+    }
     /// Frees the maps. Render and Prepare make them again.
     void Release();
 

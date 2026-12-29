@@ -84,6 +84,7 @@ private:
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};
     int shown_back = 0;       ///< how far back the race was
+    int moved_casters = 0;    ///< frames left in which the shadow maps are not kept, after that changed
     bool preview = false;     ///< what Moving() last gave
     bool winds = false;       ///< because another moment of the race was looked for
     std::chrono::steady_clock::time_point last_move{}, settled{}, preview_since{};

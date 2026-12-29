@@ -211,7 +211,11 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     const auto wanted = PhotoPage::Lighting();
     // The past that is shown moves as a lamp does.
     const int back = PhotoRewind::Shown();
-    const bool changed = wanted != shown || back != std::exchange(shown_back, back);
+    const bool wound = back != std::exchange(shown_back, back);
+    const bool changed = wanted != shown || wound;
+    if (wound) {
+        moved_casters = 4; // the game is a few frames ahead of this thread
+    }
     if (wanted != shown) {
         shown = wanted;
         if (!shown.Changes()) {
@@ -277,6 +281,10 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
             out.shadow_param = PhotoShadow::DepthParam(lamp.range);
             views[n] = {.position = position, .range = lamp.range, .frame = moving ? 0 : frame};
         }
+    }
+    if (moved_casters > 0) {
+        --moved_casters;
+        shadow.Forget();
     }
     shadow.Render(std::span{views}.first(shown.count));
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
