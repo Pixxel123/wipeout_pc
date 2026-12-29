@@ -7,7 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -75,7 +77,13 @@ public:
         watch.Add(Image(0x1100e90), 4); // the time of the particles
         watch.Add(Image(0xa8b230), 4);  // the race's frames
         AddPools(particles);
-        AddOwned();
+        std::unordered_set<std::uintptr_t> known;
+        for (const Object& object : found) {
+            known.insert(object.at);
+        }
+        AddPlaces();
+        AddMovement(known);
+        AddOwned(std::move(known));
         return true;
     }
     /// Watches what was found from now on.
@@ -119,12 +127,12 @@ public:
     void DropGone(History& history) {
         std::vector<std::uintptr_t> old;
         std::unordered_set<std::uintptr_t> used; // parts can share the place of what they are on
-        const auto free = FreePlaces();
+        const Places places = FindPlaces();
         std::erase_if(objects, [&](Object& object) {
             // Removed objects can look whole for a while, but their place is given back.
-            const bool gone = !object.IsThere() || free.contains(object.local);
+            const bool gone = !object.IsThere() || (object.local && !places.InUse(object.local));
             const auto check = [&](std::uintptr_t& place, std::uintptr_t link, std::uintptr_t matrix) {
-                if (place && (gone || free.contains(place) || Read<std::uintptr_t>(object.at + link) != place)) {
+                if (place && (gone || !places.InUse(place) || Read<std::uintptr_t>(object.at + link) != place)) {
                     old.push_back(place + matrix);
                     place = 0;
                 } else if (place) {
@@ -207,20 +215,32 @@ private:
         }
     };
 
-    /// The places in the world that the game has ready for new objects. They come in blocks of 64
-    /// with a list of the free ones (0x78c110), each of which starts with the address of the next.
-    [[nodiscard]] std::unordered_set<std::uintptr_t> FreePlaces() const {
-        constexpr std::uintptr_t Places = 0x4000, First = Places, NextBlock = Places + 0x10;
+    /// The game's store of places in the world: blocks of 64 with a list of the free ones (0x78c110),
+    /// each of which starts with the address of the next. Empty blocks go back to the heap.
+    struct Places {
+        static constexpr std::uintptr_t Bytes = 0x4000, FirstFree = Bytes, NextBlock = Bytes + 0x10;
+        std::set<std::uintptr_t> blocks;
         std::unordered_set<std::uintptr_t> free;
+        [[nodiscard]] bool InUse(std::uintptr_t place) const {
+            const auto after = blocks.upper_bound(place);
+            if (after == blocks.begin()) {
+                return false;
+            }
+            const std::uintptr_t offset = place - *std::prev(after);
+            return offset < Bytes && offset % 0x100 == 0 && !free.contains(place);
+        }
+    };
+    [[nodiscard]] Places FindPlaces() const {
+        Places places;
         auto block = Read<std::uintptr_t>(Image(0x11adc60));
-        for (int blocks = 0; blocks < 10000 && InHeap(block, NextBlock + 8); ++blocks) {
-            auto place = Read<std::uintptr_t>(block + First);
-            while (place >= block && place < block + Places && free.insert(place).second) {
+        while (InHeap(block, Places::NextBlock + 8) && places.blocks.insert(block).second) {
+            auto place = Read<std::uintptr_t>(block + Places::FirstFree);
+            while (place >= block && place < block + Places::Bytes && places.free.insert(place).second) {
                 place = Read<std::uintptr_t>(place);
             }
-            block = Read<std::uintptr_t>(block + NextBlock);
+            block = Read<std::uintptr_t>(block + Places::NextBlock);
         }
-        return free;
+        return places;
     }
 
     /// Everything below the eight ships that has been placed before.
@@ -270,7 +290,7 @@ private:
                     found->second = file.contains("AIManager") || file.contains("Player") ? Kind::Large : Kind::Owner;
                 }
                 // Menus, the photo camera and what belongs to the machine stay in the present.
-                for (const char* other : {"Frontend", "Item", "Screen", "Camera", "Viewport", "Texture",
+                for (const char* other : {"Frontend", "Container", "Item", "Screen", "Camera", "Viewport", "Texture",
                                           "Sound", "Pad.cpp", "Root", "Network", "Plugin"}) {
                     if (file.contains(other)) {
                         found->second = Kind::Other;
@@ -313,14 +333,6 @@ private:
                     watch.Add(object.at + from, std::min(to, object.size) - from);
                 }
             }
-            // Its place in the world, and that in its parent.
-            if (const auto world = Read<std::uintptr_t>(object.at + 0x68); InHeap(world, 64)) {
-                watch.Add(object.world = world, 64);
-            }
-            if (const auto local = Read<std::uintptr_t>(object.at + 0x78); InHeap(local, 0xc0)) {
-                object.local = local;
-                watch.Add(local + 0x80, 64);
-            }
         }
         if (last == Kind::Clock) { // the time of the animations, in frames and seconds
             found.back().size = 0x7c;
@@ -329,11 +341,45 @@ private:
         last = Kind::None;
     }
 
-    void AddOwned() {
-        std::unordered_set<std::uintptr_t> known;
-        for (const Object& object : found) {
-            known.insert(object.at);
+    /// The objects' places in the world, and those in their parents.
+    void AddPlaces() {
+        const Places places = FindPlaces();
+        for (Object& object : found) {
+            if (!object.size) {
+                continue;
+            }
+            if (const auto world = Read<std::uintptr_t>(object.at + 0x68); places.InUse(world)) {
+                watch.Add(object.world = world, 64);
+            }
+            if (const auto local = Read<std::uintptr_t>(object.at + 0x78); places.InUse(local)) {
+                object.local = local;
+                watch.Add(local + 0x80, 64);
+            }
         }
+    }
+
+    /// How far the objects moved in a frame, for the photo's motion blur: at +0x310 in their rows of
+    /// the table of what is drawn. A patch can move and enlarge the table, so its code is read.
+    void AddMovement(const std::unordered_set<std::uintptr_t>& known) {
+        constexpr std::uintptr_t Row = 0x360;
+        if (Read<std::uint32_t>(Image(0x627ba2)) >> 8 != 0x358d4c || // lea table(%rip), %r14
+            Read<std::uint16_t>(Image(0x626604)) != 0x3d48) {        // cmp $rows, %rax
+            return;
+        }
+        const std::uintptr_t table = Image(0x627baa) + std::intptr_t(Read<std::int32_t>(Image(0x627ba6)));
+        const std::uintptr_t size = Read<std::uint32_t>(Image(0x626606)) * Row;
+        std::uintptr_t start, end;
+        if (!runtime_memory_mapping(table, &start, &end) || size > end - table) {
+            return;
+        }
+        for (std::uintptr_t row = table; row < table + size; row += Row) {
+            if (Read<std::uint8_t>(row + 0x114) && known.contains(Read<std::uintptr_t>(row + 0x2a0))) {
+                watch.Add(row + 0x310, 0x50);
+            }
+        }
+    }
+
+    void AddOwned(std::unordered_set<std::uintptr_t> known) {
         const auto in_pool = [this](std::uintptr_t data) {
             return std::ranges::any_of(pools, [&](const auto& pool) { return data >= pool.first && data < pool.second; });
         };
