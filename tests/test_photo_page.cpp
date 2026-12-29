@@ -301,6 +301,16 @@ int main() {
         assert(p.page.Slots()[0]->direction[0] > aim[0] + 0.1f && Near(p.page.Slots()[0]->direction[1], aim[1]));
         p.Hold({.right_y = 0}, 200);
         assert(p.page.Slots()[0]->direction[1] > aim[1] + 0.1f);
+        // Held, it goes around until it points at the camera; then right is still right on the screen.
+        const auto beam = [&] { return p.page.Slots()[0]->direction; };
+        for (int i = 0; i < 400 && beam()[2] > -0.6f; ++i) {
+            p.Hold({.right_x = 255}, 16);
+        }
+        assert(beam()[2] <= -0.6f);
+        p.Hold({}, 50);
+        const float toward = beam()[0];
+        p.Hold({.right_x = 255}, 100);
+        assert(beam()[0] > toward + 0.05f && beam()[2] < 0);
         p.Press(Right); // a bulb
         Pad game = p.Hold({.left_x = 255, .right_x = 200, .right_y = 40}, 200);
         assert((game == Pad{.left_x = 200, .left_y = 40}));

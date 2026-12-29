@@ -80,9 +80,14 @@ struct Light {
         }
         return lamp;
     }
-    /// Turns the beam to the right and up, in radians.
-    void Aim(float right, float up) noexcept {
-        const float yaw = std::atan2(direction[0], direction[2]) + right;
+    /// Which way the beam turns, 1 or -1, for its end to go to the right on the screen: the other
+    /// way when it points at the camera.
+    [[nodiscard]] float TurnOnScreen(const Vec3& camera_right) const noexcept {
+        return direction[2] * camera_right[0] - direction[0] * camera_right[2] < 0.0f ? -1.0f : 1.0f;
+    }
+    /// Turns the beam around the world's upright axis and up, in radians.
+    void Aim(float around, float up) noexcept {
+        const float yaw = std::atan2(direction[0], direction[2]) + around;
         const float pitch = std::clamp(std::asin(std::clamp(direction[1], -1.0f, 1.0f)) + up, -1.55f, 1.55f);
         direction = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
     }
@@ -505,7 +510,12 @@ private:
         if (camera && !moves_camera) {
             Move(light, raw, seconds, *camera);
             if (light.type == Light::Stage) {
-                light.Aim(Axis(raw.right_x) * 1.5f * seconds, -Axis(raw.right_y) * 1.5f * seconds);
+                const float side_way = Axis(raw.right_x);
+                // Kept while the stick is held, so that the beam can go all the way around.
+                if (side_way == 0.0f) {
+                    turn_way = light.TurnOnScreen(camera->right);
+                }
+                light.Aim(turn_way * side_way * 1.5f * seconds, -Axis(raw.right_y) * 1.5f * seconds);
             }
         }
     }
@@ -587,6 +597,7 @@ private:
     Tab tab = Tab::Game;
     int game_row = CameraKind, list_row = FirstSlot, light_row = Brightness, slot = -1;
     bool moves_camera = false;
+    float turn_way = 1; ///< of the light's aim, see TurnOnScreen
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
     int back = 0;            ///< steps into the past
