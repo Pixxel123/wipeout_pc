@@ -572,7 +572,7 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
         for (float& part : tint) {
             part *= shade;
         }
-        scene.Face(corners, Dot(out, eye) > 0 ? Color(tint, light.visible ? 190 : 90) : 0, edge);
+        scene.Face(corners, Dot(out, eye) > 0 ? Color(tint, light.visible ? 225 : 100) : 0, edge);
     };
     if (housing) {
         box({point(-size, -size, back), point(size, -size, back), point(size, size, back), point(-size, size, back)},
