@@ -4,7 +4,7 @@
 
 namespace PhotoRewind {
 
-inline constexpr int StepsPerSecond = 10, MaxSteps = 5 * StepsPerSecond;
+inline constexpr int StepsPerSecond = 30, MaxSteps = 5 * StepsPerSecond;
 
 /// The game's thread, at the end of each of its frames: nothing of the race runs then.
 void OnFrame();

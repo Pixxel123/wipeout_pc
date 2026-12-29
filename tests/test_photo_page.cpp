@@ -351,23 +351,29 @@ int main() {
     {
         // Into the past, and the present is back before the game hears of leaving.
         Player p;
-        p.past.steps = 20;
+        p.past.steps = 60;
         p.Hold({});
         p.Press(L1);
         assert(p.page.CurrentTab() == Page::Tab::Rewind && p.page.Back() == 0);
         p.Press(Right);
         assert(p.page.Back() == 0);
-        assert(p.Press(Left) == 0 && p.Press(Left) == 0 && p.page.Back() == 2);
+        assert(p.Press(Left) == 0 && p.Press(Left) == 0 && p.page.Back() == 6);
         p.Press(Right);
-        assert(p.page.Back() == 1);
-        assert(p.Press(Down) == 0 && p.page.Back() == 11);
-        assert(p.Press(Up) == 0 && p.page.Back() == 1);
+        assert(p.page.Back() == 3);
+        assert(p.Press(Down) == 0 && p.page.Back() == 33);
+        assert(p.Press(Up) == 0 && p.page.Back() == 3);
         (void)p.page.TakePhoto();
         assert(p.Press(Cross) == 0 && p.page.TakePhoto());
         p.Press(Square);
         assert(p.page.Back() == 0);
+        p.Hold({.buttons = Left}, 1352); // held, it plays for a second
+        assert(std::abs(p.page.Back() - 33) <= 1);
+        p.Hold({});
+        const int before = p.page.Back();
+        p.Hold({.buttons = Right}, 852);
+        assert(std::abs(before - p.page.Back() - 18) <= 1);
         p.Hold({.buttons = Left}, 5000);
-        assert(p.page.Back() == 20);
+        assert(p.page.Back() == 60);
         const Pad sticks{.left_x = 200, .right_y = 90, .l2 = 80};
         assert(p.Hold(sticks) == sticks); // for the camera
         for (const auto button : {Circle, Options}) {

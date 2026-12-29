@@ -11,6 +11,7 @@
 
 #include "gow3_overlay.h"
 #include "photo_page.h"
+#include "photo_rewind.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_light_comp.h"
 #include "video_core/host_shaders/photo_light_ms_comp.h"
@@ -229,8 +230,10 @@ void PhotoLight::Apply() {
         return;
     }
     const auto wanted = PhotoPage::Lighting();
-    const bool changed = wanted != shown;
-    if (changed) {
+    // The past that is shown moves as a lamp does.
+    const int back = PhotoRewind::Shown();
+    const bool changed = wanted != shown || back != std::exchange(shown_back, back);
+    if (wanted != shown) {
         shown = wanted;
         // Moving() starts the picture again once this ends.
         shown.Changes() ? runtime_wipeout_show_live() : runtime_wipeout_restart_photo();

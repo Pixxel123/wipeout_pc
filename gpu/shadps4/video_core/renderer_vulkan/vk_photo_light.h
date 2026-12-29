@@ -114,6 +114,7 @@ private:
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};
+    int shown_back = 0;       ///< how far back the race was
     bool preview = false;     ///< what Moving() last gave
     std::chrono::steady_clock::time_point last_move{}, settled{};
     int finished_frames = 0;  ///< since the game's picture was complete

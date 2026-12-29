@@ -22,6 +22,7 @@ extern "C" int runtime_wipeout_paused(void);
 extern "C" int runtime_wipeout_photo_open(void);
 extern "C" int runtime_wipeout_racing(void);
 extern "C" void runtime_wipeout_restart_photo(void);
+extern "C" void runtime_wipeout_show_live(void);
 extern "C" int runtime_memory_mapping(uintptr_t address, uintptr_t* start, uintptr_t* end);
 
 namespace PhotoRewind {
@@ -372,11 +373,12 @@ private:
 
 History history{MaxSteps};
 Finder finder;
-Clock::time_point last_frame, last_step;
+Clock::time_point last_frame, last_step, last_move;
+bool moving = false; ///< the photo shows single frames
 bool was_paused = true;
 
-void Remember(Clock::time_point now) {
-    history.Record();
+void Remember(Clock::time_point now, bool all) {
+    history.Record(all);
     steps.store(history.Steps());
     last_step = now;
     // GOW3_FRAME_STATS=1: what this costs the race.
@@ -417,12 +419,19 @@ void OnFrame() {
         finder.PlaceShips();
         shown.store(back);
         if (photo) {
-            runtime_wipeout_restart_photo();
+            runtime_wipeout_show_live();
+            last_move = now;
+        }
+        moving = photo;
+    } else if (moving && now - last_move > std::chrono::milliseconds{250}) {
+        moving = false;
+        if (photo) {
+            runtime_wipeout_restart_photo(); // all of its frames in full quality
         }
     }
     if (paused) {
         if (!was_paused) {
-            Remember(now); // the present that the photo leaves and returns to
+            Remember(now, true); // the present that the photo leaves and returns to
         }
     } else if (!racing || now - last_frame > std::chrono::milliseconds{700}) {
         // No race, or another one has been loaded.
@@ -436,7 +445,7 @@ void OnFrame() {
             finder.Update(history);
         }
         if (now - last_step >= std::chrono::milliseconds{1000 / StepsPerSecond - 8}) {
-            Remember(now);
+            Remember(now, false);
         }
     }
     was_paused = paused;

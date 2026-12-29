@@ -95,11 +95,18 @@ public:
     void Clear() {
         *this = History{limit};
     }
-    /// One step: remembers what has changed since the last one.
-    void Record() {
+    /// One step: remembers what has changed since the last one. Without `all`, pages that have been
+    /// still for a while take turns, so a change there can be found two steps late.
+    void Record(bool all = true) {
+        constexpr int Still = 15, Turns = 3;
+        ++turn;
         Step step;
         for (std::uint32_t p = 0; p < pages.size(); ++p) {
             Page& page = *pages[p];
+            if (!all && page.still >= Still && (p + turn) % Turns) {
+                continue;
+            }
+            const std::size_t before = step.size();
             for (int i = 0; i < Pieces; ++i) {
                 if (!(page.pieces >> i & 1)) {
                     continue;
@@ -112,6 +119,7 @@ public:
                     std::memcpy(held, memory, PieceValues * 4);
                 }
             }
+            page.still = step.size() == before ? std::min(page.still + 1, Still) : 0;
         }
         steps.push_back(std::move(step));
         if (int(steps.size()) > limit) {
@@ -134,41 +142,20 @@ public:
     /// Puts memory to where it was `back` steps ago, 0 for the present. A value the paused game
     /// has changed itself since the last Record is left alone.
     void Show(int back) {
-        std::unordered_map<std::uint64_t, std::array<std::uint32_t, PieceValues>> wanted;
-        // What an earlier Show changed goes back to the present, unless a step says otherwise.
-        for (const auto& [key, changed] : touched) {
-            std::memcpy(wanted[key].data(), &pages[key >> 8]->present[(key & 255) * PieceValues],
-                        PieceValues * 4);
+        back = std::clamp(back, 0, Steps());
+        // A step holds the values of its other side: those before it, or after it once it is undone.
+        while (shown < back) {
+            Step& step = steps[steps.size() - 1 - shown++];
+            std::ranges::for_each(step, [this](Piece& piece) { Swap(piece); });
         }
-        for (int i = 0; i < back && i < Steps(); ++i) {
-            for (const Piece& piece : steps[steps.size() - 1 - i]) {
-                wanted[Key(piece.page, piece.index)] = piece.before;
+        while (shown > back) {
+            Step& step = steps[steps.size() - shown--];
+            std::ranges::for_each(step, [this](Piece& piece) { Swap(piece); });
+        }
+        if (shown == 0) {
+            for (auto& page : pages) {
+                page->ours.reset();
             }
-        }
-        for (const auto& [key, values] : wanted) {
-            const Page& page = *pages[key >> 8];
-            const int first = int(key & 255) * PieceValues;
-            const auto known = touched.find(key);
-            const std::uint16_t changed = known != touched.end() ? known->second : 0;
-            for (int i = 0; i < PieceValues; ++i) {
-                auto& value = *reinterpret_cast<std::uint32_t*>(page.at + (first + i) * 4);
-                const std::uint32_t present = page.present[first + i];
-                const bool ours = changed >> i & 1;
-                if (!page.watched.values[first + i] || (!ours && (values[i] == present || value != present))) {
-                    continue;
-                }
-                const int pair = i & ~1;
-                if (page.watched.keep_addresses[first + i] &&
-                    (IsAddress(&values[pair]) || IsAddress(&page.present[first + pair]))) {
-                    continue;
-                }
-                value = values[i];
-                touched[key] |= std::uint16_t(1u << i);
-            }
-        }
-        shown = back;
-        if (back == 0) {
-            touched.clear();
         }
     }
 
@@ -178,7 +165,9 @@ private:
         std::uintptr_t at = 0;
         std::uint64_t pieces = 0; ///< those with a watched value
         Watch::Page watched;
-        std::array<std::uint32_t, Watch::Values> present;
+        std::bitset<Watch::Values> ours; ///< put there by Show
+        int still = 0;                   ///< steps without a change, up to a limit
+        std::array<std::uint32_t, Watch::Values> present; ///< or the moment that is shown
     };
     struct Piece {
         std::uint32_t page, index;
@@ -188,6 +177,26 @@ private:
 
     static std::uint64_t Key(std::uint32_t page, std::uint32_t piece) noexcept {
         return std::uint64_t(page) << 8 | piece;
+    }
+    void Swap(Piece& piece) {
+        Page& page = *pages[piece.page];
+        const int first = int(piece.index) * PieceValues;
+        std::array<std::uint32_t, PieceValues> old;
+        std::memcpy(old.data(), &page.present[first], PieceValues * 4);
+        std::memcpy(&page.present[first], piece.before.data(), PieceValues * 4);
+        const auto& values = piece.before;
+        for (int i = 0; i < PieceValues; ++i) {
+            auto& value = *reinterpret_cast<std::uint32_t*>(page.at + (first + i) * 4);
+            const int pair = i & ~1;
+            if (!page.watched.values[first + i] ||
+                (!page.ours[first + i] && (values[i] == old[i] || value != old[i])) ||
+                (page.watched.keep_addresses[first + i] && (IsAddress(&values[pair]) || IsAddress(&old[pair])))) {
+                continue;
+            }
+            value = values[i];
+            page.ours.set(first + i);
+        }
+        piece.before = old;
     }
     /// Of the game's program (0x800000000) or its memory (0x1000000000).
     static bool IsAddress(const std::uint32_t* pair) noexcept {
@@ -211,10 +220,10 @@ private:
 
     int limit;
     int shown = 0;
+    unsigned turn = 0;
     std::vector<std::unique_ptr<Page>> pages;
     std::unordered_map<std::uintptr_t, std::uint32_t> index;
     std::deque<Step> steps;
-    std::unordered_map<std::uint64_t, std::uint16_t> touched; ///< values that Show has changed
 };
 
 } // namespace PhotoRewind

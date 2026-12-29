@@ -94,6 +94,29 @@ int main() {
     assert(get(104) == 0x3f800000'3f800000);
     history.Show(0);
     assert(get(104) == 0x3f000000'3f800000);
+    // Pages that were still take turns; what changes there is found a little later, and goes back.
+    history.Clear();
+    Watch still;
+    still.Add(at(0), Count * 4);
+    history.Set(still);
+    for (int i = 0; i < 40; ++i) {
+        history.Record(false);
+    }
+    const auto before = now();
+    memory[5] = 1, memory[1500] = 2;
+    const auto after = now();
+    history.Record(false), history.Record(false), history.Record(false);
+    history.Show(3);
+    assert(now() == before);
+    history.Show(0);
+    assert(now() == after);
+    memory[5] = 3, memory[1500] = 4;
+    const auto last = now();
+    history.Record(true);
+    history.Show(1);
+    assert(now() == after);
+    history.Show(0);
+    assert(now() == last);
     std::free(memory);
     std::puts("photo history: ok");
 }

@@ -124,7 +124,7 @@ struct GameSettings {
 
 /// The race's last moments, in steps.
 struct Past {
-    static constexpr int Second = 10;
+    static constexpr int Second = 30, Tap = 3; ///< steps
     int steps = 0; ///< there are to go back
     int shown = 0; ///< the race is now
 };
@@ -217,7 +217,7 @@ public:
             } else if (tab == Tab::Lighting) {
                 OnList(pressed, camera);
             } else if (tab == Tab::Rewind) {
-                OnRewind(pressed, past);
+                OnRewind(pressed, raw, seconds, past);
             } else {
                 OnGame(pressed, time_us, camera, game);
             }
@@ -351,7 +351,8 @@ private:
     }
 
     /// Left and right by a step, up and down by a second. The moment stays on the other tabs.
-    void OnRewind(std::uint32_t pressed, const Past& past) {
+    /// A tap goes a tenth of a second; held, the race plays as fast as it was, either way.
+    void OnRewind(std::uint32_t pressed, const Pad& raw, float seconds, const Past& past) {
         if (NextTab(pressed)) {
             return;
         }
@@ -360,7 +361,14 @@ private:
             return;
         }
         const int second = (pressed & Up ? 1 : 0) - (pressed & Down ? 1 : 0);
-        back = pressed & Square ? 0 : std::clamp(back - Side(pressed) - second * Past::Second, 0, past.steps);
+        int steps = Side(pressed) * Past::Tap;
+        const int playing = repeats ? Side(raw.buttons) : 0;
+        played = playing ? played + float(playing) * seconds * Past::Second : 0;
+        if (playing) {
+            steps = int(played);
+            played -= float(steps);
+        }
+        back = pressed & Square ? 0 : std::clamp(back - steps - second * Past::Second, 0, past.steps);
     }
 
     void OnGame(std::uint32_t pressed, std::uint64_t now, const std::optional<Camera>& camera,
@@ -590,6 +598,7 @@ private:
     std::uint64_t roll_until = 0;
     std::uint32_t last_buttons = 0, hidden = 0, pulse = 0;
     int repeats = 0;
+    float played = 0; ///< parts of a step, while the race plays
     bool hide_l2 = false, hide_r2 = false;
     std::uint64_t last_time = 0, repeat_at = 0, reopen_at = 0, pulse_until = 0, pulse_next = 0;
 };
