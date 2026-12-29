@@ -21,6 +21,7 @@ using namespace Vulkan::Photo;
 
 // src/probe.c
 extern "C" int runtime_wipeout_photo_settings(float values[5], int choices[4]);
+extern "C" const char* runtime_wipeout_photo_ship(void);
 
 namespace {
 
@@ -195,6 +196,27 @@ void DrawTabs(const Canvas& c) {
     key("R1");
 }
 
+/// The ship's team as the game's menus write it.
+std::string Team() {
+    const char* const known = runtime_wipeout_photo_ship();
+    if (!known) {
+        return "SWITCH";
+    }
+    // Without the kind of ship: Feisar2048_S, Feisar_C1.
+    std::string team{known};
+    team.resize(std::min({team.size(), team.find("2048"), team.find("_C1"), team.find("_VR"), team.find("_Proto")}));
+    for (const auto& [name, shown] : {std::pair{"AG_Systems", "AG-SYSTEMS"}, {"Ag_Systems", "AG-SYSTEMS"},
+                                      {"EGX", "EG-X"}, {"Goteki", "GOTEKI 45"}, {"VanUber", "VAN-UBER"}}) {
+        if (team == name) {
+            return shown;
+        }
+    }
+    for (char& letter : team) {
+        letter = letter >= 'a' && letter <= 'z' ? char(letter - 'a' + 'A') : letter;
+    }
+    return team;
+}
+
 void DrawGame(const Canvas& c) {
     const GameSettings game = Game();
     char roll[16];
@@ -219,7 +241,7 @@ void DrawGame(const Canvas& c) {
         choice("DEPTH OF FIELD", game.depth_of_field, true),
         percent("APERTURE", game.aperture),
         percent("FOCUS", game.focus),
-        {.name = "SHIP", .value = "SWITCH"},
+        {.name = "SHIP", .value = Team()},
         {.name = "ROLL", .value = roll, .level = float(degrees + 180) / 360, .wraps = true},
     };
     static_assert(std::size(rows) == Page::GameRows);

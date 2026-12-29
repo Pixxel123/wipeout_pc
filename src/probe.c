@@ -134,6 +134,24 @@ int runtime_wipeout_photo_settings(float values[5], int choices[4]) {
     choices[3]=image[0x1049cef];
     return 1;
 }
+/* The team of the ship photo mode looks at, as the game names it in its files ("AG_Systems",
+ * "Feisar2048_S"), NULL when not known. */
+const char *runtime_wipeout_photo_ship(void) {
+    const unsigned char *camera=photo_camera(), *race, *ship, *ships[8];
+    const char *team;
+    if (!camera || !runtime_wipeout_photo_open()) return NULL;
+    memcpy(&race,image+0xa78e98,sizeof(race));
+    memcpy(&ship,camera+0x3c8,sizeof(ship));
+    if (!race || !ship) return NULL;
+    memcpy(ships,race+0x17888,sizeof(ships));
+    for (int i=0; i<8; i++) {
+        if (ships[i]!=ship) continue;
+        memcpy(&team,ship+0x75e0,sizeof(team));
+        const uintptr_t at=(uintptr_t)team-(uintptr_t)image;
+        return at>=0x840000 && at<0x99c000 ? team : NULL;
+    }
+    return NULL;
+}
 /* Shows the frames as they are, as the game does while its photo camera turns: cheaper than starting
  * the picture again every frame. The bytes are those its camera code writes then. */
 void runtime_wipeout_show_live(void) {
