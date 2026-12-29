@@ -148,7 +148,7 @@ const char *runtime_wipeout_photo_ship(void) {
         if (ships[i]!=ship) continue;
         memcpy(&team,ship+0x75e0,sizeof(team));
         const uintptr_t at=(uintptr_t)team-(uintptr_t)image;
-        return at>=0x840000 && at<0x99c000 ? team : NULL;
+        return at<image_size-0x20 ? team : NULL; /* its names of a race take 0x20 bytes each */
     }
     return NULL;
 }
