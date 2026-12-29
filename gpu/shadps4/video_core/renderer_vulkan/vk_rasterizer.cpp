@@ -2496,7 +2496,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
-            if (photo_light->WantsCasters() && vsharp.base_address != 0 &&
+            if ((photo_light->WantsCamera() || photo_light->WantsCasters()) &&
+                vsharp.base_address != 0 &&
                 memory->IsValidGpuMapping(vsharp.base_address, vsharp.GetSize())) {
                 ReadPhotoConstants(stage, buffer_index,
                                    reinterpret_cast<const void*>(vsharp.base_address),
