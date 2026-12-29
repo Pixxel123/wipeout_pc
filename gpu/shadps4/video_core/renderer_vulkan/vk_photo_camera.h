@@ -53,12 +53,12 @@ struct Camera {
 
     /// The same but for rounding.
     [[nodiscard]] bool IsNear(const Camera& other) const noexcept {
-        const auto near = [](const Vec3& a, const Vec3& b, float limit) {
+        const auto within = [](const Vec3& a, const Vec3& b, float limit) {
             const Vec3 d{a[0] - b[0], a[1] - b[1], a[2] - b[2]};
             return Dot(d, d) < limit * limit;
         };
-        return near(position, other.position, 2e-3f) && near(right, other.right, 2e-4f) &&
-               near(up, other.up, 2e-4f) && std::abs(scale_x - other.scale_x) < 1e-3f;
+        return within(position, other.position, 2e-3f) && within(right, other.right, 2e-4f) &&
+               within(up, other.up, 2e-4f) && std::abs(scale_x - other.scale_x) < 1e-3f;
     }
 
     /// Around its forward axis in degrees, 0 with a level horizon.

@@ -112,15 +112,15 @@ static void TestIsNear() {
 static void TestInsideLamp() {
     const Vec3 first = InsideLamp(0), unknown = InsideLamp(-1);
     Vec3 mean{};
-    float far = 0;
+    float farthest = 0;
     for (int n = 0; n < 42; ++n) {
         const Vec3 p = InsideLamp(n);
         assert(Dot(p, p) <= 1.0001f);
-        far = std::max(far, Dot(p, p));
+        farthest = std::max(farthest, Dot(p, p));
         for (int i = 0; i < 3; ++i) mean[i] += p[i] / 42;
     }
     assert(Dot(first, first) == 0.0f && Dot(unknown, unknown) == 0.0f);
-    assert(far > 0.9f);
+    assert(farthest > 0.9f);
     assert(std::sqrt(Dot(mean, mean)) < 0.03f);
 }
 

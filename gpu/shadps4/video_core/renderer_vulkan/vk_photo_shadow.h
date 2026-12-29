@@ -70,8 +70,8 @@ public:
 
     /// depth = first + second / distance along the axis.
     [[nodiscard]] static std::array<float, 2> DepthParam(float range) noexcept {
-        const float far = Far(range);
-        return {far / (far - Near), -far * Near / (far - Near)};
+        const float end = Far(range);
+        return {end / (end - Near), -end * Near / (end - Near)};
     }
     [[nodiscard]] vk::DescriptorImageInfo Maps() const noexcept {
         return {*sampler, *cubes_view, vk::ImageLayout::eShaderReadOnlyOptimal};
