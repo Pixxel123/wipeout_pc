@@ -180,7 +180,7 @@ public:
             if (slot >= 0) {
                 OnLight(pressed, raw, seconds, camera, game);
             } else if (tab == Tab::Lighting) {
-                OnList(pressed, camera);
+                OnList(pressed, camera, game);
             } else if (tab == Tab::Rewind) {
                 OnRewind(pressed, raw, seconds, past);
             } else {
@@ -391,7 +391,7 @@ private:
         }
     }
 
-    void OnList(std::uint32_t pressed, const std::optional<Camera>& camera) {
+    void OnList(std::uint32_t pressed, const std::optional<Camera>& camera, const GameSettings& game) {
         if (NextTab(pressed)) {
             return;
         }
@@ -408,9 +408,13 @@ private:
                 light.reset();
             } else if ((pressed & Cross) && (light || camera)) {
                 if (!light) {
-                    // Beside the ship, towards it.
-                    light.emplace().position = camera->ToWorld({3.0f, 2.0f, 6.0f});
-                    Vec3 aim = camera->ToWorld({0.0f, -1.0f, 10.0f});
+                    // Beside the ship, towards it; the internal camera has none in front of it.
+                    Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
+                    if (ship[2] < 5.0f) {
+                        ship = {0.0f, -1.0f, 10.0f};
+                    }
+                    light.emplace().position = camera->ToWorld({ship[0] + 3.0f, ship[1] + 3.0f, ship[2] - 4.0f});
+                    Vec3 aim = camera->ToWorld(ship);
                     for (int i = 0; i < 3; ++i) {
                         aim[i] = (aim[i] - light->position[i]) / std::sqrt(34.0f);
                     }

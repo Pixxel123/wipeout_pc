@@ -368,6 +368,19 @@ int main() {
         p.Press(Square);
         assert(!p.page.Slots()[0] && !p.page.ToLighting().Changes());
     }
+    { // A new lamp is beside the ship, however far that is; with none in front, near the camera.
+        Player p;
+        p.ToLighting();
+        p.game.ship = TestCamera().ToWorld({5, -20, 200});
+        p.Press(Cross);
+        assert(Near(p.page.Slots()[0]->position[0], 18) && Near(p.page.Slots()[0]->position[1], 3));
+        assert(Near(p.page.Slots()[0]->position[2], 226));
+        p.Press(Circle);
+        p.Press(Square);
+        p.game.ship = TestCamera().position;
+        p.Press(Cross);
+        assert(Near(p.page.Slots()[0]->position[2], 36));
+    }
     { // Moving it: left stick on the screen, triggers in and out, right stick to the game's camera.
         Player p;
         p.ToLighting();
