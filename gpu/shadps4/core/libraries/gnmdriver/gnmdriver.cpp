@@ -2359,8 +2359,13 @@ s32 PS4_SYSV_ABI sceGnmSubmitCommandBuffers(u32 count, const u32* dcb_gpu_addrs[
 s32 PS4_SYSV_ABI sceGnmSubmitDone() {
     HLE_TRACE;
     LOG_DEBUG(Lib_GnmDriver, "called");
-    PhotoRewind::OnFrame(); // wipeout: between two frames of the game
-    PhotoPicture::OnFrame();
+    // wipeout: between two frames of the game. While a race is loaded or left, the loading screen's
+    // thread ends frames, too.
+    static std::mutex photo_mode;
+    if (const std::unique_lock lock{photo_mode, std::try_to_lock}; lock) {
+        PhotoRewind::OnFrame();
+        PhotoPicture::OnFrame();
+    }
     std::scoped_lock lk{m_submit_lock};
     WaitGpuIdle();
     if (!liverpool->IsGpuIdle()) {
