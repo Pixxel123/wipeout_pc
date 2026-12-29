@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "photo_rewind.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -9,6 +11,8 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include "photo_history.h"
 
@@ -56,6 +60,7 @@ public:
             if (const auto table = Read<std::uintptr_t>(at); InImage(table)) {
                 if (const auto name = Read<std::uintptr_t>(at + 0x58); InImage(name)) {
                     if (const Kind kind = KindOf(name); kind != Kind::None) {
+                        found.push_back(at);
                         Finish(at);
                         object = {at, kind};
                     }
@@ -71,10 +76,31 @@ public:
     }
     Watch Take() {
         Watch out = std::move(watch);
+        objects = std::move(found);
+        parts.clear();
         Restart();
         return out;
     }
+    /// The game places the parts of a ship only when it draws them, so what the race's steps hold of
+    /// ships that were out of sight is old. Has the game place them all again.
+    void PlaceShips() {
+        if (parts.empty()) {
+            FindParts();
+        }
+        for (const std::uintptr_t part : parts) {
+            constexpr std::uint32_t ToPlace = 0x1000; // tested and cleared at 0x78be40
+            const auto flags = Read<std::uint32_t>(part + 0x60) | ToPlace;
+            std::memcpy(reinterpret_cast<void*>(part + 0x60), &flags, sizeof(flags));
+        }
+    }
+    /// Another race: other ships.
+    void Forget() {
+        Restart();
+        objects.clear();
+        parts.clear();
+    }
     void Restart() {
+        found.clear();
         watch = {};
         object = {};
         heap_start = heap_end = at = 0;
@@ -87,6 +113,26 @@ private:
         std::uintptr_t at = 0;
         Kind kind = Kind::None;
     };
+
+    /// Everything below the eight ships that has been placed before.
+    void FindParts() {
+        const auto race = Read<std::uintptr_t>(Image(0xa78e98));
+        if (!race || objects.empty()) {
+            return;
+        }
+        const std::unordered_set<std::uintptr_t> known(objects.begin(), objects.end());
+        const auto ships = Read<std::array<std::uintptr_t, 8>>(race + 0x17888);
+        const auto is_ship = [&](std::uintptr_t at) { return std::ranges::find(ships, at) != ships.end(); };
+        for (const std::uintptr_t object : objects) {
+            std::uintptr_t up = object;
+            for (int depth = 0; depth < 40 && known.contains(up) && !is_ship(up); ++depth) {
+                up = Read<std::uintptr_t>(up + 0x10);
+            }
+            if (up != object && known.contains(up) && is_ship(up) && Read<std::uintptr_t>(object + 0x68)) {
+                parts.push_back(object);
+            }
+        }
+    }
 
     static std::uintptr_t Image(std::uintptr_t offset) {
         return reinterpret_cast<std::uintptr_t>(runtime_image_base()) + offset;
@@ -164,6 +210,8 @@ private:
     Watch watch;
     Object object;
     std::uintptr_t heap_start = 0, heap_end = 0, at = 0;
+    std::vector<std::uintptr_t> found, objects; ///< in this look, and in the last whole one
+    std::vector<std::uintptr_t> parts;          ///< of the ships
     std::unordered_map<std::uintptr_t, Kind> kinds;
 };
 
@@ -210,6 +258,7 @@ void OnFrame() {
     const int back = photo ? std::min(wanted.load(), history.Steps()) : 0;
     if (back != history.Shown()) {
         history.Show(back);
+        finder.PlaceShips();
         shown.store(back);
         if (photo) {
             runtime_wipeout_restart_photo();
@@ -223,7 +272,7 @@ void OnFrame() {
         // No race, or another one has been loaded.
         if (history.Steps()) {
             history.Clear();
-            finder.Restart();
+            finder.Forget();
             steps.store(0);
         }
     } else {
