@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wipeout: a photo with twice the width and height of the game's picture. The game's finished
+// wipeout: a photo with twice the width and height of the game's picture, 3840x2160. The game's finished
 // picture is taken four times, the scene each time a part of a pixel further, and the pixels of the
 // four become one picture. No Vulkan here, so tests/test_photo_shot.cpp runs without a device.
 #pragma once
@@ -80,8 +80,9 @@ private:
     int part = 0, settled = 0, frames = 0;
 };
 
-/// The width of the presenter's picture. The game's own is scaled to it, so a pixel of the photo can
-/// be more than one of the scene.
+/// A photo is being taken: the presenter's picture is to have the size of the game's.
+inline std::atomic<bool> whole_picture{false};
+/// The width of the presenter's picture. The scene can have another one.
 inline std::atomic<unsigned> picture_width{0};
 [[nodiscard]] inline std::array<float, 2> ToScene(std::array<float, 2> shift, unsigned scene_width) noexcept {
     if (const unsigned width = picture_width.load(std::memory_order_relaxed)) {

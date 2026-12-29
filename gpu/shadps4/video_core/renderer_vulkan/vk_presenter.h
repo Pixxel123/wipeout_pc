@@ -107,7 +107,7 @@ public:
     Frame* PrepareLastFrame();
 
 private:
-    Frame* GetRenderFrame();
+    Frame* GetRenderFrame(u32 width, u32 height);
 
     void RecreateFrame(Frame* frame, u32 width, u32 height);
 

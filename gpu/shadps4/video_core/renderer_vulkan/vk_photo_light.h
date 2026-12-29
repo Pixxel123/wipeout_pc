@@ -90,6 +90,7 @@ public:
 private:
     void Apply();
     void TakePhoto();
+    void ShowShot();
     /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
     /// the shadow maps of those that stand still are kept. Counts finished_frames.
     bool Moving(int frame, int all, bool changed);

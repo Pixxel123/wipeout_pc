@@ -177,6 +177,11 @@ std::array<float, 2> PhotoLight::Shift(VideoCore::ImageId depth) const {
     return Photo::ToScene(shot.Shift(), texture_cache.GetImage(depth).info.size.width);
 }
 
+void PhotoLight::ShowShot() {
+    PhotoPage::SetTakesPhoto(shot.Active());
+    Photo::whole_picture.store(shot.Active(), std::memory_order_relaxed);
+}
+
 void PhotoLight::TakePhoto() {
     if (PhotoPage::TakePhoto() && mode.Shown()) {
         shot.Start();
@@ -187,7 +192,7 @@ void PhotoLight::TakePhoto() {
         Gow3Overlay::ShowNotice("No photo taken", 2000);
         runtime_wipeout_restart_photo();
     }
-    PhotoPage::SetTakesPhoto(shot.Active());
+    ShowShot();
     if (shot.Active() && PhotoRewind::Moving()) {
         PhotoRewind::Settle(); // the shot starts its pictures itself, from the next frame on
         return;
@@ -210,7 +215,7 @@ void PhotoLight::TakePhoto() {
     default:
         break;
     }
-    PhotoPage::SetTakesPhoto(shot.Active());
+    ShowShot();
 }
 
 bool PhotoLight::Moving(int frame, int all, bool changed) {

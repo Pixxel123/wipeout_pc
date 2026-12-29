@@ -590,7 +590,20 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         texture_cache.UpdateImage(image_id);
     }
 
-    Frame* frame = GetRenderFrame();
+    // wipeout: a photo is made of the game's whole picture, not of one in the window's size.
+    u32 frame_width = expected_frame_width, frame_height = expected_frame_height;
+    if (Photo::whole_picture.load(std::memory_order_relaxed)) {
+        if (upscaled) {
+            frame_width = display.width;
+            frame_height = display.height;
+        } else {
+            const auto& size = texture_cache.GetImage(image_id).info.size;
+            frame_width = size.width;
+            frame_height = size.height;
+        }
+    }
+    Photo::picture_width.store(frame_width, std::memory_order_relaxed);
+    Frame* frame = GetRenderFrame(frame_width, frame_height);
 
     const auto frame_subresources = vk::ImageSubresourceRange{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -745,7 +758,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 
 Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     // Request a free presentation frame.
-    Frame* frame = GetRenderFrame();
+    Frame* frame = GetRenderFrame(expected_frame_width, expected_frame_height);
 
     auto& scheduler = present_thread ? present_scheduler : draw_scheduler;
     scheduler.EndRendering();
@@ -974,7 +987,6 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         if (VideoCore::ConsumeGameOnlyScreenshotRequests() != 0) {
             CaptureScreenshot(instance, scheduler, cmdbuf, *frame, -1);
         }
-        Photo::picture_width.store(frame->width, std::memory_order_relaxed);
         if (const int part = Photo::wanted_part.exchange(-1); part >= 0) {
             CaptureScreenshot(instance, scheduler, cmdbuf, *frame, part);
         }
@@ -1055,7 +1067,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     }
 }
 
-Frame* Presenter::GetRenderFrame() {
+Frame* Presenter::GetRenderFrame(u32 width, u32 height) {
     // Wait for free presentation frames
     Frame* frame;
     {
@@ -1086,9 +1098,8 @@ Frame* Presenter::GetRenderFrame() {
         }
     }
 
-    if (frame->width != expected_frame_width || frame->height != expected_frame_height ||
-        frame->is_hdr != swapchain.GetHDR()) {
-        RecreateFrame(frame, expected_frame_width, expected_frame_height);
+    if (frame->width != width || frame->height != height || frame->is_hdr != swapchain.GetHDR()) {
+        RecreateFrame(frame, width, height);
     }
 
     return frame;
