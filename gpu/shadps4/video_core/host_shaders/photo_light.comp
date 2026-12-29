@@ -41,6 +41,7 @@ layout(binding = 4, std140) uniform Constants { // vk_photo_light.cpp
     ivec2 size;
     int count;
     float scene; // level of the game's own light
+    float brightest; // the game shows no more of a channel
 };
 
 vec3 ViewPosition(ivec2 pixel) {
@@ -137,6 +138,7 @@ void main() {
     const vec3 surface = lit / (max(lit.r, max(lit.g, lit.b)) + HalfWhite);
     const vec3 to_eye = normalize(-centre);
     vec3 added = vec3(0.0);
+    float tinted = 0.0; // how much of it is from coloured lamps, times their saturation
     for (int i = 0; i < count; ++i) {
         const Lamp lamp = lamps[i];
         const vec3 to_light = lamp.position.xyz - centre;
@@ -159,9 +161,20 @@ void main() {
         const float window = (1.0 - edge * edge) * (1.0 - edge * edge);
         const float polish = max(lamp.color.w * shines, ship ? Paint : 0.0);
         const float gloss = polish * Shine(smooth_normal, normalize(to_light), to_eye);
-        added += (surface + gloss) * lamp.color.rgb * (reached * facing * window / (dist2 + 1.0));
+        const vec3 light = (surface + gloss) * lamp.color.rgb * (reached * facing * window / (dist2 + 1.0));
+        const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
+        const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
+        added += light;
+        tinted += max(light.r, max(light.g, light.b)) * (1.0 - least / max(most, 1e-6));
     }
-    const vec3 result = lit * scene + added;
+    vec3 result = lit * scene + added;
+    // The game cuts each channel off by itself, which turns a strong coloured light white. This keeps
+    // its hue. White lamps burn out as the game's own lights do.
+    const float full = max(result.r, max(result.g, result.b));
+    if (tinted > 0.0 && full > brightest) {
+        const float strength = max(added.r, max(added.g, added.b));
+        result *= mix(1.0, brightest / full, smoothstep(0.0, 0.25, tinted / strength));
+    }
     if (result != lit) {
         imageStore(color_img, pixel, vec4(result, 0.0));
     }

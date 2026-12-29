@@ -65,6 +65,7 @@ struct Light {
     bool shadows = true;
     int lights = Lamp::Everything;
 
+    /// The colour as the screen shows it.
     [[nodiscard]] Vec3 Tint() const noexcept {
         Vec3 out;
         for (int i = 0; i < 3; ++i) {
@@ -80,7 +81,10 @@ struct Light {
         Lamp lamp;
         lamp.position = position;
         for (int i = 0; i < 3; ++i) {
-            lamp.color[i] = 2000.0f * level * level * tint[i];
+            // Added to linear light: as it is, a pale tint would be much paler than the page shows.
+            const float linear = tint[i] <= 0.04045f ? tint[i] / 12.92f
+                                                     : std::pow((tint[i] + 0.055f) / 1.055f, 2.4f);
+            lamp.color[i] = 2000.0f * level * level * linear;
         }
         lamp.range = float(range);
         lamp.size = float(softness) / 10.0f;

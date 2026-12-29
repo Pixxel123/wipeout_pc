@@ -25,6 +25,7 @@
 // src/probe.c
 extern "C" void runtime_wipeout_restart_photo(void);
 extern "C" int runtime_wipeout_photo_frames(int* all);
+extern "C" int runtime_wipeout_photo_settings(float values[5], int choices[4]);
 
 namespace Vulkan {
 
@@ -48,8 +49,18 @@ struct Constants {
     std::array<s32, 2> size;
     s32 count;
     float scene;
+    float brightest;
+    std::array<float, 3> unused;
 };
-static_assert(sizeof(Constants) == 64 * Photo::MaxLamps + 80);
+static_assert(sizeof(Constants) == 64 * Photo::MaxLamps + 96);
+
+/// About where the game's tone curve ends, in the scene's light. EXPOSURE is 1 in the middle.
+float Brightest() {
+    float values[5];
+    int choices[4];
+    const float exposure = runtime_wipeout_photo_settings(values, choices) ? values[4] : 1.0f;
+    return 1.6f / std::max(exposure, 0.1f);
+}
 
 } // namespace
 
@@ -256,6 +267,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         .size = {s32(width), s32(height)},
         .count = shown.count,
         .scene = shown.scene,
+        .brightest = Brightest(),
+        .unused = {},
     };
     const std::array axes{camera->right, camera->up, camera->forward};
     for (int i = 0; i < 3; ++i) {

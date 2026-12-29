@@ -390,6 +390,12 @@ int main() {
     Light light;
     light.saturation = 100;
     assert((light.Tint() == Vec3{1, 0, 0}));
+    assert(Near(light.ToLamp().color[0], 500.0f) && light.ToLamp().color[1] == 0.0f);
+    light.saturation = 50; // half on the screen is a fifth of the light
+    assert(std::abs(light.ToLamp().color[1] / light.ToLamp().color[0] - 0.214f) < 0.001f);
+    light.saturation = 0;
+    assert(light.ToLamp().color[0] == light.ToLamp().color[2]);
+    light.saturation = 100;
     light.hue = 120;
     assert((light.Tint() == Vec3{0, 1, 0}));
     light.hue = 240;
