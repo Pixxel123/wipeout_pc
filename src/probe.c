@@ -135,7 +135,7 @@ int runtime_wipeout_photo_settings(float values[5], int choices[4]) {
     return 1;
 }
 /* Photo mode's menu: the node below the root of the menus (0xaf1a88) that has the name the game's test
- * at 0x580f44 looks for, and its code. It stays while the race is loaded. */
+ * at 0x580f44 looks for, and its code. It stays while the race is loaded. NULL outside photo mode. */
 static int is_photo_menu(const unsigned char *node) {
     const unsigned char *code;
     memcpy(&code,node+0x8,sizeof(code));
@@ -144,11 +144,13 @@ static int is_photo_menu(const unsigned char *node) {
 static const unsigned char *photo_menu(void) {
     static const unsigned char *_Atomic known;
     const unsigned char *root, *node=known;
+    if (!runtime_wipeout_photo_open()) return known=NULL; /* another race can have another one */
     if (node && is_photo_menu(node)) return node;
     memcpy(&root,image+0xaf1a88,sizeof(root));
     node=root;
     for (int i=0; node && i<20000; i++) {
         const unsigned char *next;
+        if (!runtime_memory_is_mapped((uintptr_t)node,0x140)) break; /* the game changes its menus */
         if (node!=root && is_photo_menu(node)) return known=node;
         memcpy(&next,node+0x20,sizeof(next)); /* its first child, else the next one beside or above it */
         while (!next && node && node!=root) {
@@ -163,7 +165,7 @@ static const unsigned char *photo_menu(void) {
  * and these are those of the rows. */
 int runtime_wipeout_photo_row(void) {
     static const int items[]={3,13,23,131,140,248,257,365};
-    const unsigned char *menu=runtime_wipeout_photo_open() ? photo_menu() : NULL;
+    const unsigned char *menu=photo_menu();
     if (!menu) return -1;
     const int item=*(const volatile int *)(const void *)(menu+0x138);
     for (int i=0; i<8; i++)

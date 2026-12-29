@@ -29,11 +29,12 @@ namespace {
 GameSettings Game() {
     float values[5];
     int choices[4];
+    const int row = runtime_wipeout_photo_row(); // outside photo mode, too: it forgets the menu there
     if (!runtime_wipeout_photo_settings(values, choices)) {
         return {};
     }
     auto game = GameSettings::From(values, choices);
-    game.row = runtime_wipeout_photo_row();
+    game.row = row;
     return game;
 }
 
