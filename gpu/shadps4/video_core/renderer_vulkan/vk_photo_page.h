@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
@@ -171,6 +172,10 @@ public:
             pressed = 0;
         }
         if (open) {
+            if ((pressed & Cross) && (bare || (tab == Tab::Game && slot < 0))) {
+                takes_photo = true;
+                pressed &= ~Cross;
+            }
             if (pressed & Triangle) {
                 bare = !bare;
             } else if (bare) {
@@ -212,6 +217,10 @@ public:
     /// The roll in degrees the camera is to have, while it is new.
     [[nodiscard]] std::optional<int> WantedRoll() const noexcept {
         return roll;
+    }
+    /// Whether a photo is to be taken, once for each press of Cross.
+    [[nodiscard]] bool TakePhoto() noexcept {
+        return std::exchange(takes_photo, false);
     }
     [[nodiscard]] int ShownRoll(const std::optional<Camera>& camera) const noexcept {
         return roll ? *roll : camera ? int(std::lround(camera->Roll())) : 0;
@@ -441,9 +450,9 @@ private:
     void Hide(Pad& pad, const Pad& raw) noexcept {
         std::uint32_t mask = 0;
         if (open && tab == Tab::Game) {
-            mask = Up | Down | L1 | R1 | L3 | Triangle;
-            mask |= bare             ? Left | Right | Circle | Cross
-                    : game_row >= Ship ? Left | Right | Cross
+            mask = Up | Down | L1 | R1 | L3 | Triangle | Cross;
+            mask |= bare             ? Left | Right | Circle
+                    : game_row >= Ship ? Left | Right
                                        : 0;
         } else if (open) {
             mask = slot < 0 ? All & ~(L2 | R2 | R3) : moves_camera ? All & ~(L2 | R2 | Square) : All;
@@ -490,7 +499,7 @@ private:
     static constexpr float Nearest = 0.5f, Farthest = 60.0f;
 
     bool open = false;
-    bool bare = false;
+    bool bare = false, takes_photo = false;
     Tab tab = Tab::Game;
     int game_row = CameraKind, list_row = FirstSlot, light_row = Brightness, slot = -1;
     bool moves_camera = false;

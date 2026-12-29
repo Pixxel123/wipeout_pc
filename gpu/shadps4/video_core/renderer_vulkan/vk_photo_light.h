@@ -4,6 +4,7 @@
 // where they were placed while the camera moves. A change starts the game's picture again.
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -13,6 +14,7 @@
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
 #include "video_core/renderer_vulkan/vk_photo_material.h"
 #include "video_core/renderer_vulkan/vk_photo_shadow.h"
+#include "video_core/renderer_vulkan/vk_photo_shot.h"
 #include "video_core/texture_cache/image.h"
 
 namespace VideoCore {
@@ -79,12 +81,17 @@ public:
     [[nodiscard]] PhotoMaterial& Materials() noexcept {
         return material;
     }
+    /// A photo is taken: the scene's draws, those with this depth, are this many pixels further.
+    [[nodiscard]] std::array<float, 2> Shift(VideoCore::ImageId depth) const noexcept {
+        return shot.Active() && depth && depth == depth_id ? shot.Shift() : std::array<float, 2>{};
+    }
     /// A finished frame is copied to the display. Of its scene draws `surfaces` wrote their
     /// surface, `pending` could not yet.
     void OnFrame(bool paused, u32 surfaces, u32 pending);
 
 private:
     void Apply();
+    void TakePhoto();
     /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
     /// the shadow maps of those that stand still are kept. Counts finished_frames.
     bool Moving(int frame, int all, bool changed);
@@ -101,6 +108,7 @@ private:
     std::string reported;
     Photo::Lighting shown; ///< what the game's current picture is lit with
     Photo::Mode mode;
+    Photo::Shot shot;
     PhotoShadow shadow;
     PhotoMaterial material;
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs

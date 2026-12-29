@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: a photo with twice the width and height of the game's picture. The game's finished
+// picture is taken four times, the scene each time a part of a pixel further, and the pixels of the
+// four become one picture. No Vulkan here, so tests/test_photo_shot.cpp runs without a device.
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace Vulkan::Photo {
+
+class Shot {
+public:
+    static constexpr int Side = 2, Parts = Side * Side;
+    enum class Step { None, Restart, Capture, Failed };
+
+    void Start() noexcept {
+        part = 0;
+        state = State::Begin;
+        frames = 0;
+    }
+    void Stop() noexcept {
+        state = State::Idle;
+    }
+    [[nodiscard]] bool Active() const noexcept {
+        return state != State::Idle;
+    }
+    [[nodiscard]] int Part() const noexcept {
+        return part;
+    }
+    /// How far the scene moves on the screen for this part, in pixels: the middle of pixel x of
+    /// part 0 then shows what is a quarter of a pixel left of it, that of part 1 a quarter right.
+    [[nodiscard]] std::array<float, 2> Shift() const noexcept {
+        if (!Active()) {
+            return {};
+        }
+        return {0.25f - 0.5f * float(part % Side), 0.25f - 0.5f * float(part / Side)};
+    }
+    /// Once a frame. `finished`: the game has blended all frames of its picture. `taken`: the last
+    /// Capture is done. Restart: the game is to begin its picture again.
+    Step OnFrame(bool finished, bool taken) noexcept {
+        if (!Active()) {
+            return Step::None;
+        }
+        if (++frames > 900) {
+            Stop();
+            return Step::Failed;
+        }
+        switch (state) {
+        case State::Begin:
+            settled = 0;
+            state = State::Blending;
+            return Step::Restart;
+        case State::Blending:
+            // The picture on the screen is a few frames behind.
+            settled = finished ? settled + 1 : 0;
+            if (settled < 10) {
+                return Step::None;
+            }
+            state = State::Taking;
+            return Step::Capture;
+        case State::Taking:
+            if (taken) {
+                frames = 0;
+                state = ++part < Parts ? State::Begin : State::Idle;
+            }
+            return Step::None;
+        default:
+            return Step::None;
+        }
+    }
+
+private:
+    enum class State { Idle, Begin, Blending, Taking };
+    State state = State::Idle;
+    int part = 0, settled = 0, frames = 0;
+};
+
+/// The part the presenter is to take from the next frame, -1 for none.
+inline std::atomic<int> wanted_part{-1};
+
+/// Puts the RGBA pixels of `part` in their places in `whole`, Side times as wide and high.
+inline void Weave(std::vector<std::uint8_t>& whole, const std::vector<std::uint8_t>& pixels,
+                  std::size_t width, std::size_t height, int part) {
+    constexpr std::size_t side = Shot::Side;
+    whole.resize(width * height * side * side * 4);
+    for (std::size_t y = 0; y < height; ++y) {
+        const std::uint8_t* from = &pixels[y * width * 4];
+        std::uint8_t* to =
+            &whole[((y * side + part / side) * width * side + part % side) * 4];
+        for (std::size_t x = 0; x < width; ++x, from += 4, to += side * 4) {
+            std::memcpy(to, from, 4);
+        }
+    }
+}
+
+} // namespace Vulkan::Photo

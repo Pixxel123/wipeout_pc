@@ -33,6 +33,7 @@ std::mutex mutex;
 Page page;                    // all under mutex
 bool photo_open = false;
 std::atomic<bool> page_open{false}, lights_open{false}; // read for every draw
+std::atomic<bool> takes_photo{false};
 std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 
 struct Picture {
@@ -360,6 +361,10 @@ void DrawHelp(const Canvas& c) {
                : page.Slots()[row]     ? std::span<const Help>(used)
                                        : std::span<const Help>(empty);
     }
+    if (page.CurrentTab() == Page::Tab::Game) {
+        DrawButton(c, 846, 672, Cross);
+        c.Text(865, 672, White, "TAKE PHOTO", 24);
+    }
     DrawButton(c, 1031, 672, Triangle);
     c.Text(1050, 672, White, "HIDE UI", 24);
     DrawButton(c, 1168, 672, Circle);
@@ -561,6 +566,15 @@ bool HidesMenu() {
     return page_open.load(std::memory_order_relaxed);
 }
 
+bool TakePhoto() {
+    std::scoped_lock lock{mutex};
+    return page.TakePhoto();
+}
+
+void SetTakesPhoto(bool takes) {
+    takes_photo.store(takes, std::memory_order_relaxed);
+}
+
 bool ShowsLights() {
     return lights_open.load(std::memory_order_relaxed);
 }
@@ -607,6 +621,12 @@ void Draw(ImDrawList* draw) {
 /// Pad thread, for every sample: `axes` left x, y, right x, y; `triggers` L2, R2.
 extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8_t *triggers,
                                          uint64_t time_us) {
+    if (takes_photo.load(std::memory_order_relaxed)) {
+        *buttons = 0;
+        std::fill_n(axes, 4, std::uint8_t(128));
+        std::fill_n(triggers, 2, std::uint8_t(0));
+        return;
+    }
     Pad pad{*buttons, axes[0], axes[1], axes[2], axes[3], triggers[0], triggers[1]};
     {
         std::scoped_lock lock{mutex};

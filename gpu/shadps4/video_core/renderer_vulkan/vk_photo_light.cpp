@@ -9,6 +9,7 @@
 
 #include <fmt/format.h>
 
+#include "gow3_overlay.h"
 #include "photo_page.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_light_comp.h"
@@ -151,6 +152,7 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
         runtime_wipeout_set_photo_roll(float(*roll));
         runtime_wipeout_restart_photo();
     }
+    TakePhoto();
     // The picture's first frames were lit without some surfaces: take it again.
     const bool all_known = surfaces > 0 && pending == 0;
     if (all_known && !surfaces_known) {
@@ -162,6 +164,33 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     camera.reset();
     color_id = depth_id = {};
     shadow.Clear();
+}
+
+void PhotoLight::TakePhoto() {
+    if (PhotoPage::TakePhoto() && mode.Shown()) {
+        shot.Start();
+    } else if (!mode.Shown()) {
+        shot.Stop();
+    }
+    int all = 0;
+    const int frame = runtime_wipeout_photo_frames(&all);
+    switch (shot.OnFrame(frame > 0 && frame >= all, Photo::wanted_part.load() < 0)) {
+    case Photo::Shot::Step::Restart:
+        settled = std::chrono::steady_clock::now(); // no move of a lamp
+        runtime_wipeout_restart_photo();
+        Gow3Overlay::ShowNotice(
+            fmt::format("Taking the photo: {} of {}", shot.Part() + 1, Photo::Shot::Parts), 5000);
+        break;
+    case Photo::Shot::Step::Capture:
+        Photo::wanted_part = shot.Part();
+        break;
+    case Photo::Shot::Step::Failed:
+        Gow3Overlay::ShowNotice("The photo could not be taken", 3000);
+        break;
+    default:
+        break;
+    }
+    PhotoPage::SetTakesPhoto(shot.Active());
 }
 
 bool PhotoLight::Moving(int frame, int all, bool changed) {

@@ -248,6 +248,8 @@ private:
     AmdGpu::CbDbExtent CbExtent(u32 index) const;
     AmdGpu::CbDbExtent DbExtent() const;
 
+    /// wipeout: moves a draw of the scene by a part of a pixel while a photo is taken.
+    void ShiftForPhoto();
     /// wipeout: hands a draw of the game's sun shadow passes to the lamps of photo mode.
     void RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_offset);
     /// wipeout: keeps the camera of the main scene and the model matrix of a shadow caster when

@@ -1292,6 +1292,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         (regs.num_indices > 6 || regs.num_instances.NumInstances() > 1)) {
         draw_jitter = upscaler->Jitter();
     }
+    if (regs.num_indices > 6 || regs.num_instances.NumInstances() > 1) {
+        ShiftForPhoto();
+    }
     UpdateDynamicState(pipeline, is_indexed);
     MarkPass(pipeline, state);
     scheduler.BeginRendering(state);
@@ -1456,6 +1459,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     if (upscaler->Enabled() && db_desc.first && db_desc.first == camera_motion->Depth()) {
         draw_jitter = upscaler->Jitter();
     }
+    ShiftForPhoto();
     UpdateDynamicState(pipeline, is_indexed);
     MarkPass(pipeline, state);
     scheduler.BeginRendering(state);
@@ -1804,6 +1808,11 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
             reported = sampler_lod_bias;
             std::printf("Upscaler: scene texture LOD bias %.2f\n", sampler_lod_bias);
         }
+    }
+
+    // wipeout: a photo of twice the size also shows the finer textures of that size.
+    if (!pipeline->IsCompute() && photo_light->Shift(db_desc.first)[0] != 0.0f) {
+        sampler_lod_bias -= 1.0f;
     }
 
     bool uses_dma = false;
@@ -2344,6 +2353,12 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
     };
     runtime.ClearImage(&image1, range, clear);
     return true;
+}
+
+void Rasterizer::ShiftForPhoto() {
+    const auto shift = photo_light->Shift(db_desc.first);
+    draw_jitter[0] += shift[0];
+    draw_jitter[1] += shift[1];
 }
 
 void Rasterizer::RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_offset) {
