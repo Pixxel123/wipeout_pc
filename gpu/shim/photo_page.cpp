@@ -82,12 +82,15 @@ struct Canvas {
         }
     }
     /// Dim on the side where there is nothing more.
+    /// Points to the right with side 1, to the left with -1.
+    void Arrow(float x, float y, float side, ImU32 color) const {
+        const ImVec2 shape[] = {At(x + side, y - 5.5f), At(x + side * 6, y - 5.5f), At(x + side * 12, y),
+                                At(x + side * 6, y + 5.5f), At(x + side, y + 5.5f)};
+        draw->AddConvexPolyFilled(shape, 5, color);
+    }
     void Arrows(float x, float y, bool less, bool more) const {
-        for (const float side : {-1.0f, 1.0f}) {
-            const ImVec2 shape[] = {At(x + side, y - 5.5f), At(x + side * 6, y - 5.5f), At(x + side * 12, y),
-                                    At(x + side * 6, y + 5.5f), At(x + side, y + 5.5f)};
-            draw->AddConvexPolyFilled(shape, 5, (side < 0 ? less : more) ? White : Dim);
-        }
+        Arrow(x, y, -1.0f, less ? White : Dim);
+        Arrow(x, y, 1.0f, more ? White : Dim);
     }
     /// More rows above (-1) or below (1).
     void More(float x, float y, float way) const {
@@ -122,6 +125,9 @@ void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
     const ImU32 color = selected ? Red : row.enabled ? Black : Off;
     const ImU32 text = row.enabled ? White : IM_COL32(205, 205, 205, 255);
     c.Bar(ListLeft, 376, y, 6, color);
+    if (selected) {
+        c.Arrow(ListLeft + 8, y, 1.0f, White);
+    }
     c.Text(ListLeft + 25, y, text, row.name.c_str(), 18);
     if (row.arrows) {
         c.Arrows(361, y, row.enabled && row.less && (row.wraps || row.level != 0.0f),
