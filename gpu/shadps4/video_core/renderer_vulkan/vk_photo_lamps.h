@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 
 namespace Vulkan::Photo {
 
@@ -26,19 +25,6 @@ struct Lamp {
     std::array<float, 3> direction{0.0f, 0.0f, 1.0f};
     float inner = -2.0f, outer = -3.0f;
     bool operator==(const Lamp&) const = default;
-
-    /// The faces of a cube around it that the light falls on, a bit each: +x -x +y -y +z -z.
-    [[nodiscard]] unsigned Faces() const noexcept {
-        // A face reaches 54.7 degrees from its axis, at its corners. A little more, as the map is
-        // read next to the surface.
-        const float widest = std::acos(std::max(outer, -1.0f)) + 0.9553f + 0.05f;
-        unsigned faces = 0;
-        for (int i = 0; i < 6; ++i) {
-            const float along = i % 2 ? -direction[i / 2] : direction[i / 2];
-            faces |= unsigned(widest >= 3.1416f || along > std::cos(widest)) << i;
-        }
-        return faces;
-    }
 };
 
 struct Lighting {

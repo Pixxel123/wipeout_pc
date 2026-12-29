@@ -62,7 +62,6 @@ public:
         /// The frame of the photo: its shutter moves the casters. While a picture keeps starting
         /// again (0), the map of a lamp that stands still is kept.
         int frame = 0;
-        u32 faces = 0x3f; ///< those wanted, a bit each
         bool operator==(const Source&) const = default;
     };
     /// Draws the casters as the lamps see them, in the world's axes: lamp i into cube i, those

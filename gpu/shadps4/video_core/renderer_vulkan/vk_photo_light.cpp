@@ -263,8 +263,7 @@ void PhotoLight::Apply() {
         out.direction = {lamp.direction[0], lamp.direction[1], lamp.direction[2], lamp.outer};
         if (lamp.shadows) {
             out.shadow_param = PhotoShadow::DepthParam(lamp.range);
-            views[n] = {.position = position, .range = lamp.range,
-                        .frame = moving ? 0 : frame, .faces = lamp.Faces()};
+            views[n] = {.position = position, .range = lamp.range, .frame = moving ? 0 : frame};
         }
     }
     shadow.Render(std::span{views}.first(shown.count));
