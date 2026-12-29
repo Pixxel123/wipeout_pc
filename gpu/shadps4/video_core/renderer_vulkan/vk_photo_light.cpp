@@ -158,7 +158,8 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     const bool all_known = surfaces > 0 && pending == 0;
     if (all_known && !surfaces_known) {
         std::printf("Photo light: the surfaces of %u draws are known\n", surfaces);
-        if (!PhotoRewind::Moving()) {
+        if (!PhotoRewind::Moving() && !preview) {
+            settled = std::chrono::steady_clock::now(); // no move of a lamp
             runtime_wipeout_restart_photo();
         }
     }
@@ -230,26 +231,33 @@ bool PhotoLight::Moving(int frame, int all, bool changed) {
         preview = false;
         settled = now;
     }
-    // While a lamp or the camera moves, the game shows its frames as they are, and the count of a
-    // finished picture stays full. The restart below is no move; the game needs a few frames to
-    // show it.
+    // While a lamp or the camera moves, and for a rest after it, the game is to show its frames as
+    // they are. It starts to blend by itself when its camera stands still, so it is told every frame.
     const bool finished = frame > 0 && frame >= all;
-    // While it blends, the game moves the camera through the shutter time: only the cameras of a
-    // picture that has been full for a few frames are compared.
+    // While it blends, the game moves the camera through the shutter time: outside such a rest only
+    // the cameras of a picture that has been full for a few frames are compared.
     full_frames = finished ? full_frames + 1 : 0;
-    const bool turned = full_frames > 5 && !camera->IsNear(last_camera);
-    const bool restarted = frame <= last_frame && frame < all && now - settled > 100ms;
-    if (changed || turned || restarted) {
-        last_move = now;
-        preview = true;
-    }
+    const bool compares = preview ? now - preview_since > 100ms : full_frames > 5;
+    const bool turned = compares && !camera->IsNear(last_camera);
+    // By the game, for a setting. The restart below is no move; the game needs a few frames to show it.
+    const bool restarted = !preview && frame <= last_frame && frame < all && now - settled > 100ms;
     last_frame = frame;
     last_camera = *camera;
-    // For a moment longer, as the picture can get a few frames further between two moves.
-    if (preview && now - last_move > 250ms) {
+    if (shot.Active()) {
+        preview = false; // it starts its pictures itself
+    } else if (changed || turned || restarted) {
+        if (!std::exchange(preview, true)) {
+            preview_since = now;
+        }
+        last_move = now;
+        rest = restarted ? 250ms : 2000ms; // what a setting does is to be seen soon
+    }
+    if (preview && now - last_move > rest) {
         preview = false;
         settled = now;
         runtime_wipeout_restart_photo(); // all of the photo's frames in full quality
+    } else if (preview && mode.Shown()) {
+        runtime_wipeout_show_live();
     }
     // The game keeps a finished picture. It is ahead of this thread, so a few frames that still
     // belong to the picture follow after its count is full.
