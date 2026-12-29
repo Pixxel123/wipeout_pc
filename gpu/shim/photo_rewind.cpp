@@ -221,19 +221,26 @@ private:
         return found->second;
     }
 
+    /// The bytes of the heap's block that starts here, 0 for no block. The size of the block with
+    /// what the heap keeps itself is at -8, with 2 while in use, and 1 while the one before it is.
+    /// Its last 8 bytes, a check of the heap, are in the size but not the object's.
+    [[nodiscard]] std::uintptr_t Room(std::uintptr_t at) const {
+        const auto head = Read<std::uintptr_t>(at - 8), block = head & ~std::uintptr_t(15);
+        const bool used = (head & 2) && block >= 0x20 && block < heap_end - at && (Read<std::uintptr_t>(at - 8 + block) & 1);
+        return used ? block - 16 : 0;
+    }
+
     /// The last object found ends with its block of the heap, or where the next one starts.
     void Finish(std::uintptr_t next) {
         if (last == Kind::Node || last == Kind::Large) {
             Object& object = found.back();
             const std::uintptr_t most = last == Kind::Large ? 0xd000 : 0x400;
             object.size = std::min(next - object.at, most);
-            // It and the block after it say that it is in use. Those without are part of a larger one.
-            const std::uintptr_t block = object.block & ~std::uintptr_t(15), after = object.at - 8 + block;
-            if ((object.block & 2) && block >= 0x80 && block < heap_end - object.at && (Read<std::uintptr_t>(after) & 1)) {
-                object.size = std::min(object.size, block - 8);
-            } else {
+            if (const std::uintptr_t room = Room(object.at)) {
+                object.size = std::min(object.size, room);
+            } else { // in an array
                 object.block = 0;
-                object.size = next - object.at <= most ? object.size : 0; // the last of an array
+                object.size = next - object.at <= most ? object.size : 0;
             }
             // Without the object's links and what the drawing notes in it.
             constexpr std::uintptr_t parts[][2] = {{0x60, 0x68}, {0x70, 0x80}, {0x88, 0x134}, {0x140, 0xd000}};
@@ -258,7 +265,8 @@ private:
     void AddPools(std::uintptr_t particles) {
         const auto add = [this](std::uintptr_t store, std::uintptr_t size) {
             if (InHeap(store & ~std::uintptr_t(15), size + 16)) {
-                watch.Add(store, size, true);
+                const std::uintptr_t room = Room(store);
+                watch.Add(store, room ? std::min(size, room) : size, true);
             }
         };
         add(particles + 0x98, 0x4d08 - 0x98); // without its links as an object
