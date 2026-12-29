@@ -39,7 +39,7 @@ struct GameSettings {
     bool hud = false, motion_blur = true, depth_of_field = true;
     int exposure = 50, shutter = 70, aperture = 40, focus = 5; ///< percent
     int row = -1; ///< selected in the game's own list, -1 when not known
-    float ship_distance = 0; ///< from the close camera, 0 when not known
+    std::optional<Vec3> ship; ///< where the ship the camera looks at is
 
     /// From what the game works with (runtime_wipeout_photo_settings).
     [[nodiscard]] static GameSettings From(const float (&values)[5], const int (&choices)[4]) noexcept {
@@ -491,7 +491,8 @@ private:
             break;
         }
         if (camera && !moves_camera) {
-            Move(light, raw, seconds, *camera, game.ship_distance > 0 ? game.ship_distance + PastShip : Farthest);
+            const Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
+            Move(light, raw, seconds, *camera, game.ship ? std::sqrt(Dot(ship, ship)) + PastShip : Farthest);
             if (light.type == Light::Stage) {
                 const float side_way = Axis(raw.right_x);
                 // Kept while the stick is held, so that the beam can go all the way around.

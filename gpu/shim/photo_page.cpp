@@ -33,7 +33,9 @@ GameSettings Game() {
     }
     auto game = GameSettings::From(values, choices);
     game.row = row;
-    game.ship_distance = runtime_wipeout_photo_ship_distance();
+    if (Vec3 place; runtime_wipeout_photo_ship_place(place.data())) {
+        game.ship = place;
+    }
     return game;
 }
 

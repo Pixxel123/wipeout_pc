@@ -402,18 +402,18 @@ int main() {
         assert(length(at()) > length(before) + 1.0f);
         assert(Near(at()[0] / at()[2], before[0] / before[2])); // stays in place on the screen
         // Not much further than the ship, when that is known; pushed on, it stays there.
-        p.game.ship_distance = 8;
+        p.game.ship = TestCamera().ToWorld({0, 0, 8});
         p.Hold({.buttons = R2, .r2 = 255}, 5'000);
         assert(Near(length(at()), 20.0f));
         p.Hold({.left_x = 255}, 500);
         assert(Near(length(at()), 20.0f));
         // The camera came closer to its ship: the light does not jump, and still comes nearer.
-        p.game.ship_distance = 3;
+        p.game.ship = TestCamera().ToWorld({0, 0, 3});
         p.Hold({.buttons = R2, .left_x = 0, .r2 = 255}, 100);
         assert(length(at()) > 19.5f && length(at()) < 20.1f);
         p.Hold({.buttons = L2, .l2 = 255}, 100);
         assert(length(at()) < 19.5f);
-        p.game.ship_distance = 0;
+        p.game.ship.reset();
         p.Hold({.buttons = R2, .r2 = 255}, 5'000);
         assert(Near(length(at()), 60.0f));
         p.Hold({.buttons = L2, .l2 = 255}, 10'000);
