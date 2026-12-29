@@ -689,7 +689,8 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     }
     const Scene scene{draw, unit};
     // Smaller with the distance, as things in the scene are; only far away it stays large enough to see.
-    const float size = std::max(std::sqrt(Dot(view, view)) / 20.0f, 1.0f) * 0.3f;
+    const float in_scene = picture.height * 0.5f * camera->scale_y / std::sqrt(Dot(view, view));
+    const float size = std::max(0.3f, 11.0f * unit / in_scene);
     // The light's own axes: right, up and forward.
     const Vec3 f = light.type == Light::Stage ? light.direction : Vec3{0, 0, 1};
     const float flat = std::max(std::sqrt(f[0] * f[0] + f[2] * f[2]), 1e-4f);
