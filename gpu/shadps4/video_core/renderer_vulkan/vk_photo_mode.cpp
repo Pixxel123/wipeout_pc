@@ -17,12 +17,20 @@ namespace Vulkan {
 PhotoMode::PhotoMode(const Instance& instance, Scheduler& scheduler,
                      VideoCore::TextureCache& texture_cache_, VideoCore::BufferCache& buffer_cache,
                      Runtime& runtime)
-    : texture_cache{texture_cache_}, light{instance, scheduler, texture_cache_, buffer_cache, runtime} {}
+    : texture_cache{texture_cache_}, light{instance, scheduler, texture_cache_, buffer_cache, runtime},
+      depth{instance, scheduler, runtime} {}
 
 bool PhotoMode::Enabled() noexcept {
     // Not in the constructor: the game may not be loaded then.
     int all = 0;
     return known || (known = runtime_wipeout_photo_frames(&all) >= 0);
+}
+
+void PhotoMode::OnFinishedScene() {
+    if (PhotoPage::ShowsLights() && !shot.Active() && scene.depth && scene.camera) {
+        depth.Read(texture_cache.GetImage(scene.depth), *scene.camera);
+    }
+    light.Apply(scene, shot.Active());
 }
 
 void PhotoMode::OnFrame(bool paused, u32 surfaces, u32 pending) {

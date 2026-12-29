@@ -5,6 +5,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
@@ -16,6 +17,9 @@ namespace PhotoPage {
 
 /// GPU thread, once a frame: whether photo mode is open, and the camera of its last frame.
 void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
+/// GPU thread: how far away the scene is, in rows of `width` that fill the picture. What is nearer than
+/// the icon of a light hides it.
+void SetDistances(std::span<const float> distances, int width);
 /// GPU thread: the lamps in the world.
 [[nodiscard]] Vulkan::Photo::Lighting Lighting();
 /// GPU thread: the camera's roll in degrees when the page has just changed it, once each.

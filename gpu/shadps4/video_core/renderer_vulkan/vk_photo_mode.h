@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_depth.h"
 #include "video_core/renderer_vulkan/vk_photo_light.h"
 #include "video_core/renderer_vulkan/vk_photo_shot.h"
 
@@ -38,7 +39,7 @@ public:
     /// Before each draw with a single colour target: lights the scene once it is finished.
     void OnPixelShader(u64 hash) {
         if (hash == Photo::SceneReader && mode.Shown()) {
-            light.Apply(scene, shot.Active());
+            OnFinishedScene();
         }
     }
     /// The world to clip matrix is wanted: this frame's is not known yet.
@@ -68,6 +69,7 @@ public:
     void OnFrame(bool paused, u32 surfaces, u32 pending);
 
 private:
+    void OnFinishedScene();
     void TakePhoto();
     void ShowShot();
     void StopShot();
@@ -78,6 +80,7 @@ private:
     Photo::Shot shot;
     PhotoLight::Scene scene; ///< this frame's
     PhotoLight light;
+    PhotoDepth depth;
 };
 
 } // namespace Vulkan
