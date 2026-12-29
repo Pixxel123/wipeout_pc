@@ -165,6 +165,16 @@ std::string Percent(int value) {
     return std::to_string(value) + "%";
 }
 
+/// How far back the race is shown.
+std::string PastTime() {
+    static_assert(Past::Second == PhotoRewind::StepsPerSecond);
+    char text[16] = "NOW";
+    if (page.Back()) {
+        std::snprintf(text, sizeof(text), "-%.1f S", float(page.Back()) / Past::Second);
+    }
+    return text;
+}
+
 void DrawTabs(const Canvas& c) {
     float x = 33;
     const auto key = [&](const char* name) {
@@ -181,6 +191,7 @@ void DrawTabs(const Canvas& c) {
     key("L1");
     tab("PHOTO MODE", Page::Tab::Game);
     tab("LIGHTING", Page::Tab::Lighting);
+    tab(page.Back() ? ("REWIND " + PastTime()).c_str() : "REWIND", Page::Tab::Rewind);
     key("R1");
 }
 
@@ -196,11 +207,6 @@ void DrawGame(const Canvas& c) {
     const auto choice = [](const char* name, bool on, bool first) {
         return Row{.name = name, .value = on ? "ON" : "OFF", .less = on != first, .more = on == first};
     };
-    char past[16] = "NOW";
-    const int steps = PhotoRewind::Steps(), back = page.Back();
-    if (back) {
-        std::snprintf(past, sizeof(past), "-%.1f S", float(back) / PhotoRewind::StepsPerSecond);
-    }
     static constexpr const char* cameras[] = {"CLOSE", "TRACK", "INTERNAL"};
     static_assert(std::size(cameras) == GameSettings::Kinds);
     const Row rows[] = {
@@ -215,7 +221,6 @@ void DrawGame(const Canvas& c) {
         percent("FOCUS", game.focus),
         {.name = "SHIP", .value = "SWITCH"},
         {.name = "ROLL", .value = roll, .level = float(degrees + 180) / 360, .wraps = true},
-        {.name = "REWIND", .value = past, .level = steps ? 1.0f - float(back) / float(steps) : 1.0f},
     };
     static_assert(std::size(rows) == Page::GameRows);
     for (int i = 0; i < Page::GameRows; ++i) {
@@ -223,6 +228,33 @@ void DrawGame(const Canvas& c) {
         row.enabled = Page::HasRow(game, i);
         DrawRow(c, i, row, page.Row() == i);
     }
+}
+
+/// The last seconds from left to right, as a row of the menu over the whole width.
+void DrawTimeline(const Canvas& c) {
+    constexpr float Left = 40, Right = 1240, Line = 600;
+    const auto at = [](int step) { return Right - (Right - Left) * float(step) / PhotoRewind::MaxSteps; };
+    const int steps = PhotoRewind::Steps();
+    const float x = at(page.Back());
+    c.Bar(Left, Right, Line, 18, IM_COL32(0, 0, 0, 115));
+    c.Bar(Left, std::max(x, Left + 1), Line, 18, Red);
+    c.Bar(Left, Right, Line, 18, Red, false);
+    for (int second = 0; second * Past::Second <= PhotoRewind::MaxSteps; ++second) {
+        // Dim where the race has not yet gone on for as long.
+        const ImU32 color = second * Past::Second <= steps ? White : Dim;
+        const float tick = at(second * Past::Second);
+        if (tick > Left && tick < Right) {
+            c.Box(tick - 1, Line + 4.5f, tick + 1, Line + 12.5f, color);
+        }
+        const std::string name = second ? "-" + std::to_string(second) : "NOW";
+        const float width = c.Width(name.c_str(), 14);
+        const float from = std::clamp(tick - width / 2, Left, Right - width);
+        c.Text(from + 1, Line + 28, Black, name.c_str(), 14);
+        c.Text(from, Line + 27, color, name.c_str(), 14);
+    }
+    const std::string time = PastTime();
+    const float width = c.Width(time.c_str(), 18);
+    c.Text(x - Left > width + 40 ? x - width - 24 : x + 10, Line, White, time.c_str(), 18);
 }
 
 void DrawList(const Canvas& c) {
@@ -368,7 +400,11 @@ void DrawHelp(const Canvas& c) {
                : page.Slots()[row]     ? std::span<const Help>(used)
                                        : std::span<const Help>(empty);
     }
-    if (page.CurrentTab() == Page::Tab::Game) {
+    if (page.CurrentTab() == Page::Tab::Rewind) {
+        DrawButton(c, 590, 672, Square);
+        c.Text(609, 672, White, "BACK TO NOW", 24);
+    }
+    if (page.CurrentTab() != Page::Tab::Lighting) {
         DrawButton(c, 826, 672, Cross);
         c.Text(845, 672, White, "TAKE PHOTO", 24);
     }
@@ -376,6 +412,9 @@ void DrawHelp(const Canvas& c) {
     c.Text(1050, 672, White, "HIDE UI", 24);
     DrawButton(c, 1168, 672, Circle);
     c.Text(1189, 672, White, "BACK", 24);
+    if (page.CurrentTab() == Page::Tab::Rewind) {
+        return;
+    }
     // At the bottom like the game's, whose rows these are.
     constexpr ImU32 Shade = IM_COL32(50, 50, 50, 150);
     float y = 673.5f - 33.3f * float(rows.size() - 1);
@@ -610,6 +649,11 @@ void Draw(ImDrawList* draw) {
         DrawIcon(draw, *page.Slots()[at], scale);
     }
     DrawTabs(canvas);
+    if (page.CurrentTab() == Page::Tab::Rewind) {
+        DrawTimeline(canvas);
+        DrawHelp(canvas);
+        return;
+    }
     DrawHeading(canvas, page.Slot() >= 0 ? ("LIGHT " + std::to_string(page.Slot() + 1)).c_str()
                         : lighting       ? "LIGHTING"
                                          : "PHOTO MODE");

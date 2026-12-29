@@ -123,7 +123,7 @@ int main() {
                 p.Hold({}, 60);
                 const int row = p.page.Row();
                 assert(Page::HasRow(p.game, row));
-                assert(p.row == (row < Page::Ship ? row : on ? int(Page::Focus) : int(Page::DepthOfField)));
+                assert(p.row == (row < Page::Ship ? row : int(Page::CameraKind)));
             }
             p.Hold({.buttons = Down}, 3000); // held
             p.Hold({}, 200);
@@ -144,7 +144,6 @@ int main() {
     { // SHIP and ROLL.
         Player p;
         p.Hold({});
-        p.Press(Up);
         p.Press(Up);
         p.Press(Up);
         assert(p.page.Row() == Page::Ship);
@@ -173,9 +172,38 @@ int main() {
         p.game.camera = GameSettings::Internal; // which cannot roll
         p.Press(Up);
         p.Press(Down);
-        assert(p.page.Row() == Page::Rewind);
-        p.Press(Down);
         assert(p.page.Row() == 0 && p.row == 0);
+    }
+    { // The game's red line of FOCUS shows only while that is set.
+        Player p;
+        p.Hold({});
+        while (p.page.Row() != Page::Focus) {
+            p.Press(Up);
+        }
+        p.Hold({}, 300);
+        assert(p.row == Page::Focus);
+        const auto there_and_back = [&](std::uint32_t there, std::uint32_t back) {
+            p.Press(there);
+            p.Hold({}, 300);
+            assert(p.row == Page::CameraKind);
+            p.Press(back);
+            p.Hold({}, 300);
+            assert(p.row == Page::Focus && p.page.Row() == Page::Focus);
+        };
+        there_and_back(Triangle, Triangle);
+        there_and_back(R1, L1);
+        there_and_back(L1, R1);
+        p.Press(Cross);
+        bool taken = false;
+        for (int t = 0; t < 60 && !taken; ++t) {
+            p.Hold({}, 8);
+            taken = p.page.TakePhoto();
+        }
+        assert(taken && p.row == Page::CameraKind);
+        p.Hold({}, 800);
+        assert(p.row == Page::Focus && !p.page.TakePhoto());
+        p.Press(Down);
+        assert(p.page.Row() == Page::Ship && p.row == Page::CameraKind);
     }
     { // The game's settings, as measured.
         const auto from = [](float aperture, float focus, int camera) {
@@ -325,21 +353,31 @@ int main() {
         Player p;
         p.past.steps = 20;
         p.Hold({});
-        p.Press(Up);
-        assert(p.page.Row() == Page::Rewind && p.page.Back() == 0);
+        p.Press(L1);
+        assert(p.page.CurrentTab() == Page::Tab::Rewind && p.page.Back() == 0);
         p.Press(Right);
         assert(p.page.Back() == 0);
         assert(p.Press(Left) == 0 && p.Press(Left) == 0 && p.page.Back() == 2);
         p.Press(Right);
         assert(p.page.Back() == 1);
+        assert(p.Press(Down) == 0 && p.page.Back() == 11);
+        assert(p.Press(Up) == 0 && p.page.Back() == 1);
+        (void)p.page.TakePhoto();
+        assert(p.Press(Cross) == 0 && p.page.TakePhoto());
+        p.Press(Square);
+        assert(p.page.Back() == 0);
         p.Hold({.buttons = Left}, 5000);
         assert(p.page.Back() == 20);
+        const Pad sticks{.left_x = 200, .right_y = 90, .l2 = 80};
+        assert(p.Hold(sticks) == sticks); // for the camera
         for (const auto button : {Circle, Options}) {
             p.Hold({});
-            for (int i = 0; i < 3; ++i) {
-                p.Press(Left);
-            }
+            p.Press(Left);
             assert(p.page.Back() > 0 && p.past.shown > 0);
+            const int back = p.page.Back();
+            assert(p.Press(Options) == 0 && p.Press(L1) == 0 && p.page.CurrentTab() == Page::Tab::Lighting);
+            assert(p.Press(R1) == 0 && p.Press(Circle) == 0);
+            assert(p.page.CurrentTab() == Page::Tab::Game && p.page.Back() == back); // it stays
             bool got = false;
             for (int t = 0; t < 40; ++t) {
                 const auto buttons = p.Hold({.buttons = t < 10 ? button : 0u}, 8).buttons;
@@ -349,10 +387,8 @@ int main() {
             assert(got && p.page.Back() == 0);
             p.now += 2'000'000;
             p.Hold({});
-            p.Press(Up);
-            while (p.page.Row() != Page::Rewind) {
-                p.Press(Up);
-            }
+            p.Press(L1);
+            assert(p.page.CurrentTab() == Page::Tab::Rewind);
         }
     }
     std::puts("photo page: ok");

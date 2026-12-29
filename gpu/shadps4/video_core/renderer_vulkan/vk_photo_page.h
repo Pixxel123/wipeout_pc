@@ -124,16 +124,17 @@ struct GameSettings {
 
 /// The race's last moments, in steps.
 struct Past {
+    static constexpr int Second = 10;
     int steps = 0; ///< there are to go back
     int shown = 0; ///< the race is now
 };
 
 class Page {
 public:
-    enum class Tab : int { Game, Lighting };
+    enum class Tab : int { Game, Lighting, Rewind, Tabs };
     /// The game's rows, then the page's own.
     enum GameRow : int {
-        CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, Ship, Roll, Rewind, GameRows
+        CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, Ship, Roll, GameRows
     };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
@@ -172,6 +173,8 @@ public:
             game_row = 0; // where the game's list starts, too
             back = 0;
             leave = 0;
+            parked = false;
+            photo_due = false;
         } else if (!open && time_us >= reopen_at) {
             open = true;
             tab = Tab::Game;
@@ -195,8 +198,8 @@ public:
             }
         }
         if (open) {
-            if ((pressed & Cross) && (bare || (tab == Tab::Game && slot < 0))) {
-                takes_photo = true;
+            if ((pressed & Cross) && (bare || tab != Tab::Lighting)) {
+                photo_due = true;
                 pressed &= ~Cross;
             }
             if (pressed & Triangle) {
@@ -213,9 +216,12 @@ public:
                 OnLight(pressed, raw, seconds, camera);
             } else if (tab == Tab::Lighting) {
                 OnList(pressed, camera);
+            } else if (tab == Tab::Rewind) {
+                OnRewind(pressed, past);
             } else {
-                OnGame(pressed, time_us, camera, game, past);
+                OnGame(pressed, time_us, camera, game);
             }
+            Park(time_us);
         }
         Hide(pad, raw);
         if (time_us < pulse_until) {
@@ -301,6 +307,24 @@ private:
         return pressed;
     }
 
+    /// With its selection on FOCUS the game draws a red line where the picture is sharp. That is for
+    /// setting it: photos, the bare picture and the other tabs have the selection on the row after.
+    void Park(std::uint64_t now) noexcept {
+        if (photo_due || takes_photo) {
+            parked_until = now + 300'000;
+        }
+        const bool wanted =
+            game_row == Focus && open && (tab != Tab::Game || bare || now < parked_until);
+        if (wanted != parked && (game_row != Focus || Pulse(wanted ? Down : Up, now))) {
+            parked = wanted;
+            settled_at = now + 200'000;
+        }
+        if (photo_due && parked == wanted && now >= settled_at) {
+            photo_due = false;
+            takes_photo = true;
+        }
+    }
+
     /// One short press for the game. False while the last one is on its way.
     bool Pulse(std::uint32_t button, std::uint64_t now) noexcept {
         if (now < pulse_next) {
@@ -317,10 +341,31 @@ private:
         roll.reset();
     }
 
+    bool NextTab(std::uint32_t pressed) noexcept {
+        if (!(pressed & (L1 | R1))) {
+            return false;
+        }
+        constexpr int count = int(Tab::Tabs);
+        SwitchTab(Tab((int(tab) + (pressed & R1 ? 1 : count - 1)) % count));
+        return true;
+    }
+
+    /// Left and right by a step, up and down by a second. The moment stays on the other tabs.
+    void OnRewind(std::uint32_t pressed, const Past& past) {
+        if (NextTab(pressed)) {
+            return;
+        }
+        if (pressed & Circle) {
+            SwitchTab(Tab::Game);
+            return;
+        }
+        const int second = (pressed & Up ? 1 : 0) - (pressed & Down ? 1 : 0);
+        back = pressed & Square ? 0 : std::clamp(back - Side(pressed) - second * Past::Second, 0, past.steps);
+    }
+
     void OnGame(std::uint32_t pressed, std::uint64_t now, const std::optional<Camera>& camera,
-                const GameSettings& game, const Past& past) {
-        if (pressed & (L1 | R1)) {
-            SwitchTab(Tab::Lighting);
+                const GameSettings& game) {
+        if (NextTab(pressed)) {
             return;
         }
         if (pressed & Circle) { // the game leaves photo mode
@@ -328,9 +373,9 @@ private:
             reopen_at = now + 1'000'000;
             return;
         }
-        // The game's selection is on the same row, or on its last one while the page's own are.
-        const auto of_game = [&game](int row) { return row < Ship ? row : game.depth_of_field ? Focus : DepthOfField; };
-        if (pressed & (Up | Down)) {
+        // The game's selection is on the same row, or on its first one while the page's own are.
+        const auto of_game = [](int row) { return row < Ship ? row : int(CameraKind); };
+        if ((pressed & (Up | Down)) && !parked) {
             int next = game_row;
             do {
                 Step(next, pressed, GameRows);
@@ -342,8 +387,6 @@ private:
         const int side = Side(pressed);
         if (side && game_row == Ship) {
             Pulse(side < 0 ? L1 : R1, now); // the game's SELECT SHIP
-        } else if (game_row == Rewind) {
-            back = std::clamp(back - side, 0, past.steps);
         } else if (side && game_row == Roll && camera) {
             int degrees = ShownRoll(camera) + side * (repeats > 12 ? 5 : 1);
             degrees += degrees <= -180 ? 360 : degrees > 180 ? -360 : 0;
@@ -353,7 +396,10 @@ private:
     }
 
     void OnList(std::uint32_t pressed, const std::optional<Camera>& camera) {
-        if (pressed & (L1 | R1 | Circle)) {
+        if (NextTab(pressed)) {
+            return;
+        }
+        if (pressed & Circle) {
             SwitchTab(Tab::Game);
             return;
         }
@@ -481,9 +527,9 @@ private:
         if (open && tab == Tab::Game) {
             mask = Up | Down | L1 | R1 | L3 | Triangle | Cross;
             mask |= back || leave ? Options | Circle : 0;
-            mask |= bare             ? Left | Right | Circle
-                    : game_row >= Ship ? Left | Right
-                                       : 0;
+            mask |= bare                         ? Left | Right | Circle
+                    : game_row >= Ship || parked ? Left | Right
+                                                 : 0;
         } else if (open) {
             mask = slot < 0 ? All & ~(L2 | R2 | R3) : moves_camera ? All & ~(L2 | R2 | Square) : All;
         }
@@ -537,6 +583,9 @@ private:
     int scene = 100; ///< percent
     int back = 0;            ///< steps into the past
     std::uint32_t leave = 0; ///< pressed there, the game gets it in the present
+    bool parked = false;     ///< off FOCUS, where the page still is
+    bool photo_due = false;  ///< once the game has left FOCUS
+    std::uint64_t parked_until = 0, settled_at = 0;
     std::optional<int> roll;
     std::uint64_t roll_until = 0;
     std::uint32_t last_buttons = 0, hidden = 0, pulse = 0;
