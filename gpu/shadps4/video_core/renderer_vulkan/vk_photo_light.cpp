@@ -172,6 +172,10 @@ void PhotoLight::TakePhoto() {
         shot.Start();
     } else if (!mode.Shown()) {
         shot.Stop();
+    } else if (shot.Active() && PhotoPage::CancelsPhoto()) {
+        shot.Stop();
+        Gow3Overlay::ShowNotice("No photo taken", 2000);
+        runtime_wipeout_restart_photo();
     }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
@@ -180,7 +184,7 @@ void PhotoLight::TakePhoto() {
         settled = std::chrono::steady_clock::now(); // no move of a lamp
         runtime_wipeout_restart_photo();
         Gow3Overlay::ShowNotice(
-            fmt::format("Taking the photo: {} of {}", shot.Part() + 1, Photo::Shot::Parts), 5000);
+            fmt::format("Taking the photo: {} of {}   (Circle: cancel)", shot.Part() + 1, Photo::Shot::Parts), 16000);
         break;
     case Photo::Shot::Step::Capture:
         Photo::wanted_part = shot.Part();

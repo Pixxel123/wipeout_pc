@@ -35,7 +35,7 @@ std::mutex mutex;
 Page page;                    // all under mutex
 bool photo_open = false;
 std::atomic<bool> page_open{false}, lights_open{false}; // read for every draw
-std::atomic<bool> takes_photo{false};
+std::atomic<bool> takes_photo{false}, cancels_photo{false};
 std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 
 struct Picture {
@@ -640,7 +640,14 @@ bool TakePhoto() {
 }
 
 void SetTakesPhoto(bool takes) {
+    if (!takes) {
+        cancels_photo.store(false);
+    }
     takes_photo.store(takes, std::memory_order_relaxed);
+}
+
+bool CancelsPhoto() {
+    return cancels_photo.exchange(false);
 }
 
 bool ShowsLights() {
@@ -695,6 +702,13 @@ void Draw(ImDrawList* draw) {
 extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8_t *triggers,
                                          uint64_t time_us) {
     if (takes_photo.load(std::memory_order_relaxed)) {
+        if (*buttons & Circle) {
+            cancels_photo.store(true);
+        }
+        {
+            std::scoped_lock lock{mutex};
+            page.Ignore(*buttons);
+        }
         *buttons = 0;
         std::fill_n(axes, 4, std::uint8_t(128));
         std::fill_n(triggers, 2, std::uint8_t(0));

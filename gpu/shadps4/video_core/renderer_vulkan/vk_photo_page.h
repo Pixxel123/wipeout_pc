@@ -234,6 +234,14 @@ public:
         }
     }
 
+    /// A photo is being taken, and nothing is for the page or the game. What is held then is no
+    /// press afterwards.
+    void Ignore(std::uint32_t buttons) noexcept {
+        last_buttons = buttons;
+        hidden |= buttons;
+        pulse_until = 0;
+    }
+
     [[nodiscard]] bool Open() const noexcept {
         return open;
     }

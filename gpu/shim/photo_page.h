@@ -22,8 +22,9 @@ void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
 [[nodiscard]] std::optional<int> TakeRoll();
 /// GPU thread: whether the player wants a photo, once for each.
 [[nodiscard]] bool TakePhoto();
-/// GPU thread: one is being taken, the pad does nothing.
+/// GPU thread: one is being taken, the pad does nothing but cancel it with Circle.
 void SetTakesPhoto(bool takes);
+[[nodiscard]] bool CancelsPhoto();
 /// GPU thread: the page is on its LIGHTING tab.
 [[nodiscard]] bool ShowsLights();
 /// GPU thread: the pause ended, the lamps go.
