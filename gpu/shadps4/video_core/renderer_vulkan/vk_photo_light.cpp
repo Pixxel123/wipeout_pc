@@ -169,6 +169,13 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
     shadow.Clear();
 }
 
+std::array<float, 2> PhotoLight::Shift(VideoCore::ImageId depth) const {
+    if (!shot.Active() || !depth || depth != depth_id) {
+        return {};
+    }
+    return Photo::ToScene(shot.Shift(), texture_cache.GetImage(depth).info.size.width);
+}
+
 void PhotoLight::TakePhoto() {
     if (PhotoPage::TakePhoto() && mode.Shown()) {
         shot.Start();

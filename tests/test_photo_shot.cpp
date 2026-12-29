@@ -51,6 +51,10 @@ int main() {
                    scene((float(x) + 0.5f) / 2.0f, (float(y) + 0.5f) / 2.0f));
         }
     }
+    // On the Deck the scene is 1920 wide and the picture 1280.
+    assert(ToScene({0.25f, -0.25f}, 1920)[0] == 0.25f);
+    picture_width = 1280;
+    assert(ToScene({0.25f, -0.25f}, 1920)[0] == 0.375f && ToScene({0.25f, -0.25f}, 1920)[1] == -0.375f);
     // A picture that never gets ready is given up.
     shot.Start();
     auto step = Shot::Step::None;

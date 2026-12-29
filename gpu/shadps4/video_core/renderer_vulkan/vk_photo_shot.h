@@ -32,7 +32,7 @@ public:
     [[nodiscard]] int Part() const noexcept {
         return part;
     }
-    /// How far the scene moves on the screen for this part, in pixels: the middle of pixel x of
+    /// How far the scene moves on the screen for this part, in pixels of the picture: the middle of pixel x of
     /// part 0 then shows what is a quarter of a pixel left of it, that of part 1 a quarter right.
     [[nodiscard]] std::array<float, 2> Shift() const noexcept {
         if (!Active()) {
@@ -79,6 +79,18 @@ private:
     State state = State::Idle;
     int part = 0, settled = 0, frames = 0;
 };
+
+/// The width of the presenter's picture. The game's own is scaled to it, so a pixel of the photo can
+/// be more than one of the scene.
+inline std::atomic<unsigned> picture_width{0};
+[[nodiscard]] inline std::array<float, 2> ToScene(std::array<float, 2> shift, unsigned scene_width) noexcept {
+    if (const unsigned width = picture_width.load(std::memory_order_relaxed)) {
+        const float scale = float(scene_width) / float(width);
+        shift[0] *= scale;
+        shift[1] *= scale;
+    }
+    return shift;
+}
 
 /// The part the presenter is to take from the next frame, -1 for none.
 inline std::atomic<int> wanted_part{-1};

@@ -974,6 +974,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         if (VideoCore::ConsumeGameOnlyScreenshotRequests() != 0) {
             CaptureScreenshot(instance, scheduler, cmdbuf, *frame, -1);
         }
+        Photo::picture_width.store(frame->width, std::memory_order_relaxed);
         if (const int part = Photo::wanted_part.exchange(-1); part >= 0) {
             CaptureScreenshot(instance, scheduler, cmdbuf, *frame, part);
         }

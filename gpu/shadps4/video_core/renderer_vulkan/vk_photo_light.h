@@ -81,10 +81,8 @@ public:
     [[nodiscard]] PhotoMaterial& Materials() noexcept {
         return material;
     }
-    /// A photo is taken: the scene's draws, those with this depth, are this many pixels further.
-    [[nodiscard]] std::array<float, 2> Shift(VideoCore::ImageId depth) const noexcept {
-        return shot.Active() && depth && depth == depth_id ? shot.Shift() : std::array<float, 2>{};
-    }
+    /// A photo is taken: the scene's draws, those with this depth, are this many of its pixels further.
+    [[nodiscard]] std::array<float, 2> Shift(VideoCore::ImageId depth) const;
     /// A finished frame is copied to the display. Of its scene draws `surfaces` wrote their
     /// surface, `pending` could not yet.
     void OnFrame(bool paused, u32 surfaces, u32 pending);
