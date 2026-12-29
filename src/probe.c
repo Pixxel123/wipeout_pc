@@ -137,6 +137,13 @@ int runtime_wipeout_photo_settings(float values[5], int choices[4]) {
     choices[3]=image[0x1049cef];
     return 1;
 }
+/* How far the CLOSE camera is from its ship, in metres: its zoom goes from 3 to 40 (0x584e24). 0 with
+ * the other cameras or when not known. */
+float runtime_wipeout_photo_ship_distance(void) {
+    float distance=0;
+    if (camera_kind()==3) memcpy(&distance,photo_camera()+0x470,sizeof(distance));
+    return distance;
+}
 /* Photo mode's menu: the node below the root of the menus (0xaf1a88) that has the name the game's test
  * at 0x580f44 looks for, and its code. It stays while the race is loaded. NULL outside photo mode. */
 static int is_photo_menu(const unsigned char *node) {

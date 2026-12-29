@@ -39,6 +39,7 @@ struct GameSettings {
     bool hud = false, motion_blur = true, depth_of_field = true;
     int exposure = 50, shutter = 70, aperture = 40, focus = 5; ///< percent
     int row = -1; ///< selected in the game's own list, -1 when not known
+    float ship_distance = 0; ///< from the close camera, 0 when not known
 
     /// From what the game works with (runtime_wipeout_photo_settings).
     [[nodiscard]] static GameSettings From(const float (&values)[5], const int (&choices)[4]) noexcept {
@@ -177,7 +178,7 @@ public:
                 roll.reset();
             }
             if (slot >= 0) {
-                OnLight(pressed, raw, seconds, camera);
+                OnLight(pressed, raw, seconds, camera, game);
             } else if (tab == Tab::Lighting) {
                 OnList(pressed, camera);
             } else if (tab == Tab::Rewind) {
@@ -423,7 +424,7 @@ private:
     }
 
     void OnLight(std::uint32_t pressed, const Pad& raw, float seconds,
-                 const std::optional<Camera>& camera) {
+                 const std::optional<Camera>& camera, const GameSettings& game) {
         Light& light = *slots[slot];
         if (pressed & Circle) {
             slot = -1;
@@ -490,7 +491,7 @@ private:
             break;
         }
         if (camera && !moves_camera) {
-            Move(light, raw, seconds, *camera);
+            Move(light, raw, seconds, *camera, game.ship_distance > 0 ? game.ship_distance + PastShip : Farthest);
             if (light.type == Light::Stage) {
                 const float side_way = Axis(raw.right_x);
                 // Kept while the stick is held, so that the beam can go all the way around.
@@ -502,20 +503,21 @@ private:
         }
     }
 
-    /// As seen on the screen: the stick sideways and up, the triggers away and closer.
-    static void Move(Light& light, const Pad& raw, float seconds, const Camera& camera) {
+    /// As seen on the screen: the stick sideways and up, the triggers away and closer. It goes as far as
+    /// `limit` from the camera; one that is already further, as the camera has moved, stays there.
+    static void Move(Light& light, const Pad& raw, float seconds, const Camera& camera, float limit) {
         const float x = Axis(raw.left_x), y = -Axis(raw.left_y);
         const float in = Trigger(raw.r2) - Trigger(raw.l2);
         if (x == 0.0f && y == 0.0f && in == 0.0f) {
             return;
         }
         Vec3 view = camera.ToView(light.position);
-        const float distance = std::clamp(std::sqrt(Dot(view, view)), 2.0f, Farthest);
+        const float start = std::sqrt(Dot(view, view));
+        const float distance = std::clamp(start, 2.0f, Farthest);
         view[0] += x * distance * 0.6f * seconds;
         view[1] += y * distance * 0.6f * seconds;
         const float before = std::sqrt(Dot(view, view));
-        const float after =
-            std::clamp(before + in * distance * seconds, Nearest, Farthest);
+        const float after = std::clamp(before + in * distance * seconds, Nearest, std::max(limit, start));
         for (float& v : view) {
             v *= before > 1e-3f ? after / before : 1.0f;
         }
@@ -572,7 +574,7 @@ private:
         return part * part;
     }
 
-    static constexpr float Nearest = 0.5f, Farthest = 60.0f;
+    static constexpr float Nearest = 0.5f, Farthest = 60.0f, PastShip = 12.0f;
     static constexpr std::uint64_t Never = ~std::uint64_t(0);
 
     bool open = false;

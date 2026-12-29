@@ -33,6 +33,7 @@ GameSettings Game() {
     }
     auto game = GameSettings::From(values, choices);
     game.row = row;
+    game.ship_distance = runtime_wipeout_photo_ship_distance();
     return game;
 }
 
