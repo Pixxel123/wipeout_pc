@@ -516,40 +516,25 @@ ImU32 Faded(ImU32 color, float shows) {
     return (color & ~IM_COL32_A_MASK) | ImU32(float(color >> IM_COL32_A_SHIFT) * shows + 0.5f) << IM_COL32_A_SHIFT;
 }
 
-/// Solid in front of the scene and dashed behind it, so a light inside a wall is found.
+/// The parts of a line that are in front of the scene.
 void DrawLine(ImDrawList* draw, const Spot& from, const Spot& to, ImU32 color, float width, float unit) {
-    constexpr int DashSteps = 6; // the middle two are the gap: the ends of a line always show
     const float length = std::hypot(to.x - from.x, to.y - from.y);
-    const int steps = std::clamp(int(length / (12.0f * unit) + 0.5f), 1, 100) * DashSteps;
+    const int steps = std::clamp(int(length / (2.0f * unit)), 1, 600);
     const auto spot = [&](float part) { // the distance's inverse is even along a line on the screen
         return Spot{from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part,
                     1.0f / (1.0f / from.distance + (1.0f / to.distance - 1.0f / from.distance) * part)};
     };
-    enum class Piece { Solid, Dash, Gap, End };
-    const auto piece = [&](int step) {
-        if (step == steps) {
-            return Piece::End;
-        }
-        if (InFront(spot((float(step) + 0.5f) / float(steps))) > 0.5f) {
-            return Piece::Solid;
-        }
-        const int in_dash = step % DashSteps;
-        return in_dash == 2 || in_dash == 3 ? Piece::Gap : Piece::Dash;
-    };
-    Piece now = piece(0);
-    for (int start = 0, step = 1; step <= steps; ++step) {
-        const Piece next = piece(step);
-        if (next == now) {
-            continue;
-        }
-        if (now != Piece::Gap) {
+    int start = -1; // of the part that is in front
+    for (int step = 0; step <= steps; ++step) {
+        const bool shows = step < steps && InFront(spot((float(step) + 0.5f) / float(steps))) > 0.5f;
+        if (shows && start < 0) {
+            start = step;
+        } else if (!shows && start >= 0) {
             const Spot a = spot(float(start) / float(steps)), b = spot(float(step) / float(steps));
-            const float part = now == Piece::Solid ? 1.0f : 0.8f;
-            draw->AddLine({a.x, a.y}, {b.x, b.y}, Faded(IM_COL32(0, 0, 0, 110), part), (width + 1.6f) * unit);
-            draw->AddLine({a.x, a.y}, {b.x, b.y}, Faded(color, part), width * unit);
+            draw->AddLine({a.x, a.y}, {b.x, b.y}, IM_COL32(0, 0, 0, 110), (width + 1.6f) * unit);
+            draw->AddLine({a.x, a.y}, {b.x, b.y}, color, width * unit);
+            start = -1;
         }
-        start = step;
-        now = next;
     }
 }
 
@@ -639,7 +624,7 @@ public:
                     at_part[k] = top + (bottom - top) * y;
                 }
                 const Spot spot = Project(at_part);
-                draw->PrimWriteVtx({spot.x, spot.y}, ImGui::GetFontTexUvWhitePixel(), Faded(fill, 0.5f + 0.5f * InFront(spot)));
+                draw->PrimWriteVtx({spot.x, spot.y}, ImGui::GetFontTexUvWhitePixel(), Faded(fill, InFront(spot)));
             }
         }
         for (int j = 0; j < Parts; ++j) {
