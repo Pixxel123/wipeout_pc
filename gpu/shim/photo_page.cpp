@@ -32,7 +32,7 @@ GameSettings Game() {
 std::mutex mutex;
 Page page;                    // all under mutex
 bool photo_open = false;
-std::atomic<bool> page_open{false}; // read for every draw
+std::atomic<bool> page_open{false}, lights_open{false}; // read for every draw
 std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 
 struct Picture {
@@ -554,6 +554,7 @@ void Clear() {
     camera.reset();
     page.Clear();
     page_open.store(false, std::memory_order_relaxed);
+    lights_open.store(false, std::memory_order_relaxed);
 }
 
 void SetFont(ImFont* bold) {
@@ -566,6 +567,10 @@ void SetPicture(float x, float y, float width, float height) {
 
 bool HidesMenu() {
     return page_open.load(std::memory_order_relaxed);
+}
+
+bool ShowsLights() {
+    return lights_open.load(std::memory_order_relaxed);
 }
 
 bool ShowsHud() {
@@ -615,6 +620,7 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
         std::scoped_lock lock{mutex};
         page.OnPad(pad, time_us, photo_open, camera, Game());
         page_open.store(page.Open(), std::memory_order_relaxed);
+        lights_open.store(page.Open() && page.CurrentTab() == Page::Tab::Lighting, std::memory_order_relaxed);
     }
     *buttons = pad.buttons;
     axes[0] = pad.left_x;

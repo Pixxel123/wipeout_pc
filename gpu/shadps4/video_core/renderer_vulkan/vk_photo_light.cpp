@@ -91,6 +91,10 @@ Photo::Lighting PhotoLight::ReadLighting() const {
     return Photo::ParseLighting(text);
 }
 
+bool PhotoLight::WantsMaterials() const noexcept {
+    return mode.Active() && (shown.count > 0 || PhotoPage::ShowsLights());
+}
+
 void PhotoLight::CreatePipelines() {
     const auto device = instance.GetDevice();
     const std::array<vk::DescriptorSetLayoutBinding, 5> bindings = {{
@@ -156,6 +160,9 @@ void PhotoLight::OnFrame(bool paused, u32 surfaces, u32 pending) {
         PhotoPage::Clear();
     }
     PhotoPage::SetScene(mode.Shown(), camera);
+    if (!pipeline && mode.Active() && PhotoPage::ShowsLights()) {
+        CreatePipelines();
+    }
     if (const auto roll = PhotoPage::TakeRoll(); roll && mode.Shown()) {
         runtime_wipeout_set_photo_roll(float(*roll));
         runtime_wipeout_restart_photo();

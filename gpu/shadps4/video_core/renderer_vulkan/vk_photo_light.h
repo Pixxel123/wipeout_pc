@@ -82,10 +82,9 @@ public:
     void OnUnusableCaster() noexcept {
         ++unusable_casters;
     }
-    /// The scene's draws are to write their surfaces: a lamp is lit in photo mode.
-    [[nodiscard]] bool WantsMaterials() const noexcept {
-        return mode.Active() && shown.count > 0;
-    }
+    /// The scene's draws are to write their surfaces: a lamp is lit in photo mode, or is likely to
+    /// be soon. Their first frame takes a quarter of a second.
+    [[nodiscard]] bool WantsMaterials() const noexcept;
     [[nodiscard]] PhotoMaterial& Materials() noexcept {
         return material;
     }

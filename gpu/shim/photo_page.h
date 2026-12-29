@@ -20,6 +20,8 @@ void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
 [[nodiscard]] Vulkan::Photo::Lighting Lighting();
 /// GPU thread: the camera's roll in degrees when the page has just changed it, once each.
 [[nodiscard]] std::optional<int> TakeRoll();
+/// GPU thread: the page is on its LIGHTING tab.
+[[nodiscard]] bool ShowsLights();
 /// GPU thread: the pause ended, the lamps go.
 void Clear();
 
