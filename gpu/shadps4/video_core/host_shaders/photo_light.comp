@@ -102,12 +102,31 @@ vec3 ToWorld(vec3 v) {
     return axes[0].xyz * v.x + axes[1].xyz * v.y + axes[2].xyz * v.z;
 }
 
+// How much of a lamp shines this way: 0 out of its range and beam.
+float Beam(Lamp lamp, vec3 to_light) {
+    const float dist2 = dot(to_light, to_light);
+    if (dist2 >= lamp.position.w * lamp.position.w) {
+        return 0.0;
+    }
+    return smoothstep(lamp.direction.w, lamp.inner,
+                      -dot(lamp.direction.xyz, to_light) * inversesqrt(max(dist2, 1e-6)));
+}
+
 void main() {
     const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel, size))) {
         return;
     }
     vec3 centre = ViewPosition(pixel);
+    // Most pixels are out of every lamp's beam: they stay as they are, and need no surface.
+    const vec3 place = ToWorld(centre);
+    bool near = scene != 1.0;
+    for (int i = 0; i < count && !near; ++i) {
+        near = Beam(lamps[i], lamps[i].position.xyz - place) > 0.0;
+    }
+    if (!near) {
+        return;
+    }
     // At the frame's edge both neighbours can be the pixel itself.
     const bvec2 low = lessThan(pixel, ivec2(1)), high = greaterThanEqual(pixel, size - 1);
     const vec3 dx = low.x ? ViewPosition(pixel + ivec2(1, 0)) - centre
@@ -121,7 +140,7 @@ void main() {
     if (dot(normal, centre) > 0.0) {
         normal = -normal; // towards the camera
     }
-    centre = ToWorld(centre);
+    centre = place;
     normal = ToWorld(normal);
     const vec4 material = texelFetch(material_tex, pixel, 0); // photo_material_pass.cpp
     const int kind = int(material.w * 3.0 + 0.5);
@@ -145,11 +164,10 @@ void main() {
         const float dist2 = dot(to_light, to_light);
         const float range2 = lamp.position.w * lamp.position.w;
         const float facing = dot(smooth_normal, to_light) * inversesqrt(max(dist2, 1e-6));
-        if (dist2 >= range2 || facing <= 0.0 || (lamp.lights != 0 && (lamp.lights == 1) != ship)) {
+        if (facing <= 0.0 || (lamp.lights != 0 && (lamp.lights == 1) != ship)) {
             continue;
         }
-        const float beam = smoothstep(lamp.direction.w, lamp.inner,
-                                      -dot(lamp.direction.xyz, to_light) * inversesqrt(max(dist2, 1e-6)));
+        const float beam = Beam(lamp, to_light);
         if (beam <= 0.0) {
             continue;
         }
