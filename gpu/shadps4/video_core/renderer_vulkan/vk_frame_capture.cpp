@@ -43,19 +43,10 @@ std::vector<Entry> entries;
 std::vector<std::pair<Target, bool>> pending_sampled;
 std::vector<std::string> pending_buffers;
 
-// GOW3_CAPTURE_DRAWS=1: every draw of every pass with its constants (a file of some 10 MB).
-bool AllDraws() {
-    static const bool on = [] {
-        const char* value = std::getenv("GOW3_CAPTURE_DRAWS");
-        return value && value[0] == '1';
-    }();
-    return on;
-}
-
 void AddBuffers(Entry& entry) {
     // Constants of full-screen passes (post-processing: camera matrices) and of the first draw
     // of each geometry pass.
-    if (entry.draws <= 4 || AllDraws()) {
+    if (entry.draws <= 4) {
         for (auto& b : pending_buffers) {
             entry.buffers.push_back(std::move(b));
         }
@@ -297,10 +288,6 @@ void FrameCapture::Draw(u64 vs_hash, u64 ps_hash, u32 num_indices, u32 num_insta
     AddShader(e, vs_hash);
     AddShader(e, ps_hash);
     AddSampled(e);
-    if (AllDraws()) {
-        e.buffers.push_back(std::format("  draw {} vs {:016x} ps {:016x} indices {} instances {}",
-                                        e.draws, vs_hash, ps_hash, num_indices, num_instances));
-    }
     AddBuffers(e);
 }
 
