@@ -96,14 +96,15 @@ public:
         *this = History{limit};
     }
     /// One step: remembers what has changed since the last one. Without `all`, pages that have been
-    /// still for a while take turns, so a change there can be found two steps late.
+    /// still for a while take turns, so a change there can be found two steps late. Not those with
+    /// links in them: all of these have to be of one moment.
     void Record(bool all = true) {
         constexpr int Still = 15, Turns = 3;
         ++turn;
         Step step;
         for (std::uint32_t p = 0; p < pages.size(); ++p) {
             Page& page = *pages[p];
-            if (!all && page.still >= Still && (p + turn) % Turns) {
+            if (!all && !page.has_links && page.still >= Still && (p + turn) % Turns) {
                 continue;
             }
             const std::size_t before = step.size();
@@ -140,7 +141,8 @@ public:
         return bytes;
     }
     /// Puts memory to where it was `back` steps ago, 0 for the present. A value the paused game
-    /// has changed itself since the last Record is left alone.
+    /// has changed itself since the last Record is left alone, but not in memory with links in it:
+    /// that is put to the wanted moment as a whole.
     void Show(int back) {
         back = std::clamp(back, 0, Steps());
         // A step holds the values of its other side: those before it, or after it once it is undone.
@@ -152,8 +154,11 @@ public:
             Step& step = steps[steps.size() - shown--];
             std::ranges::for_each(step, [this](Piece& piece) { Swap(piece); });
         }
-        if (shown == 0) {
-            for (auto& page : pages) {
+        for (auto& page : pages) {
+            if (page->has_links) {
+                PutLinked(*page);
+            }
+            if (shown == 0) {
                 page->ours.reset();
             }
         }
@@ -166,6 +171,7 @@ private:
         std::uint64_t pieces = 0; ///< those with a watched value
         Watch::Page watched;
         std::bitset<Watch::Values> ours; ///< put there by Show
+        bool has_links = false;          ///< addresses go back, too
         int still = 0;                   ///< steps without a change, up to a limit
         std::array<std::uint32_t, Watch::Values> present; ///< or the moment that is shown
     };
@@ -188,9 +194,11 @@ private:
         for (int i = 0; i < PieceValues; ++i) {
             auto& value = *reinterpret_cast<std::uint32_t*>(page.at + (first + i) * 4);
             const int pair = i & ~1;
-            if (!page.watched.values[first + i] ||
+            std::array<std::uint32_t, 2> memory; // the paused game can have put an address here
+            std::memcpy(memory.data(), reinterpret_cast<const void*>(page.at + (first + pair) * 4), 8);
+            if (!page.watched.values[first + i] || !page.watched.keep_addresses[first + i] || // see PutLinked
                 (!page.ours[first + i] && (values[i] == old[i] || value != old[i])) ||
-                (page.watched.keep_addresses[first + i] && (IsAddress(&values[pair]) || IsAddress(&old[pair])))) {
+                IsAddress(&values[pair]) || IsAddress(&old[pair]) || IsAddress(memory.data())) {
                 continue;
             }
             value = values[i];
@@ -198,12 +206,21 @@ private:
         }
         piece.before = old;
     }
+    static void PutLinked(const Page& page) {
+        auto* memory = reinterpret_cast<std::uint32_t*>(page.at);
+        for (int i = 0; i < Watch::Values; ++i) {
+            if (page.watched.values[i] && !page.watched.keep_addresses[i]) {
+                memory[i] = page.present[i];
+            }
+        }
+    }
     /// Of the game's program (0x800000000) or its memory (0x1000000000).
     static bool IsAddress(const std::uint32_t* pair) noexcept {
         return pair[0] >= 0x1000 && ((pair[1] == 0x8 && pair[0] < 0x2000000) || pair[1] == 0x10);
     }
     static void Fill(Page& page, const Watch::Page& wanted) {
         page.watched = wanted;
+        page.has_links = (wanted.values & ~wanted.keep_addresses).any();
         for (int i = 0; i < Pieces; ++i) {
             bool any = false;
             for (int k = 0; k < PieceValues && !any; ++k) {

@@ -94,6 +94,23 @@ int main() {
     assert(get(104) == 0x3f800000'3f800000);
     history.Show(0);
     assert(get(104) == 0x3f000000'3f800000);
+    // An address that the paused game puts in the place of a number stays, at every step after.
+    put(104, 0x1001234560);
+    history.Show(1);
+    assert(get(104) == 0x1001234560);
+    history.Show(0);
+    assert(get(104) == 0x1001234560);
+    history.Clear();
+    history.Set(links);
+    put(104, 0x3f800000'3f000000);
+    history.Record();
+    put(104, 0);
+    history.Record();
+    history.Show(1);
+    assert(get(104) == 0x3f800000'3f000000);
+    put(104, 0x1001234560); // over what was put back
+    history.Show(0);
+    assert(get(104) == 0x1001234560);
     // Pages that were still take turns; what changes there is found a little later, and goes back.
     history.Clear();
     Watch still;
@@ -117,6 +134,23 @@ int main() {
     assert(now() == after);
     history.Show(0);
     assert(now() == last);
+    // Not those with links, which are always of one moment.
+    history.Clear();
+    Watch pool;
+    pool.Add(at(0), Count * 4, true);
+    history.Set(pool);
+    for (int i = 0; i < 40; ++i) {
+        history.Record(false);
+    }
+    const auto whole = now();
+    memory[5] = 6, memory[1500] = 7;
+    const auto changed = now();
+    history.Record(false);
+    memory[5] = 8, memory[700] = 9; // the paused game's do not stay either
+    history.Show(1);
+    assert(now() == whole);
+    history.Show(0);
+    assert(now() == changed);
     std::free(memory);
     std::puts("photo history: ok");
 }
