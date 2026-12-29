@@ -27,24 +27,36 @@ struct Player {
     Page page;
     GameSettings game;
     int row = 0, ship = 0, resets = 0;
+    int misses = 0;    ///< presses of up and down the game does not see
+    bool tells = true; ///< which of its rows is selected
     float roll = 0;
     std::uint32_t last = 0;
     std::array<float, 8> late{}; ///< the camera the page sees is some samples old
     std::uint64_t now = 1'000'000;
     bool photo = true;
     Past past;
-    int late_back = 0;
+    int late_back = 0, late_row = 0;
+    int changed = -1; ///< the row that left or right was for
 
     Pad Hold(Pad pad, int milliseconds = 16) {
         Pad out;
         for (int t = 0; t < milliseconds; t += 8) {
             now += 8'000;
             out = pad;
+            game.row = tells ? late_row : -1;
             page.OnPad(out, now, photo, Seen(), game, past);
             past.shown = late_back;
             late_back = page.Back();
             const std::uint32_t pressed = out.buttons & ~last;
             last = out.buttons;
+            if ((pressed & (Up | Down)) && misses > 0) {
+                --misses;
+                continue;
+            }
+            if (tells && (pressed & (Left | Right))) {
+                changed = row;
+            }
+            late_row = row;
             for (const int way : {pressed & Down ? 1 : 0, pressed & Up ? -1 : 0}) {
                 for (bool on = way != 0; on; on = !Page::HasRow(game, row)) {
                     row = (row + way + Page::Ship) % Page::Ship;
@@ -114,21 +126,45 @@ int main() {
         assert(p.page.Open());
     }
     { // The game's selection goes along, past the rows it leaves out, and waits below the page's own.
-        for (const bool on : {true, false}) {
+        for (const int kind : {0, 1, 2, 3}) {
+            const bool on = kind & 1;
             Player p;
+            p.tells = kind & 2;
             p.game.motion_blur = p.game.depth_of_field = on;
             p.Hold({});
             for (int i = 0; i < 40; ++i) {
                 p.Press(i < 23 ? Down : Up);
-                p.Hold({}, 60);
+                p.Hold({}, 300);
                 const int row = p.page.Row();
                 assert(Page::HasRow(p.game, row));
                 assert(p.row == (row < Page::Ship ? row : int(Page::CameraKind)));
             }
             p.Hold({.buttons = Down}, 3000); // held
-            p.Hold({}, 200);
+            p.Hold({}, 1500);
             assert(p.page.Row() >= Page::Ship || p.row == p.page.Row());
         }
+    }
+    { // The game misses presses: its selection still gets there, and nothing else is changed before.
+        Player p;
+        p.Hold({});
+        p.misses = 3;
+        for (int i = 0; i < 3; ++i) {
+            p.Press(Down);
+        }
+        assert(p.page.Row() == Page::MotionBlur && p.row != Page::MotionBlur);
+        assert(p.Press(Right) == 0 && p.changed == -1);
+        p.Hold({}, 2000);
+        assert(p.row == Page::MotionBlur);
+        assert(p.Press(Right) == Right && p.changed == Page::MotionBlur);
+        // As when it is on FOCUS for another reason.
+        p.row = Page::Focus;
+        p.Hold({}, 1500);
+        assert(p.row == Page::MotionBlur);
+        // What is held while a photo is taken does nothing afterwards.
+        p.page.Ignore(Circle);
+        assert(p.Hold({.buttons = Circle}, 100).buttons == 0 && p.page.Open());
+        p.Hold({});
+        assert(p.Press(Circle) == Circle);
     }
     { // On the game's rows it changes the values itself; sticks, triggers and pan stay its own.
         Player p;

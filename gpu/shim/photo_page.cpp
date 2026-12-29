@@ -21,6 +21,7 @@ using namespace Vulkan::Photo;
 
 // src/probe.c
 extern "C" int runtime_wipeout_photo_settings(float values[5], int choices[4]);
+extern "C" int runtime_wipeout_photo_row(void);
 extern "C" const char* runtime_wipeout_photo_ship(void);
 
 namespace {
@@ -28,7 +29,12 @@ namespace {
 GameSettings Game() {
     float values[5];
     int choices[4];
-    return runtime_wipeout_photo_settings(values, choices) ? GameSettings::From(values, choices) : GameSettings{};
+    if (!runtime_wipeout_photo_settings(values, choices)) {
+        return {};
+    }
+    auto game = GameSettings::From(values, choices);
+    game.row = runtime_wipeout_photo_row();
+    return game;
 }
 
 std::mutex mutex;

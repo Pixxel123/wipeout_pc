@@ -134,6 +134,42 @@ int runtime_wipeout_photo_settings(float values[5], int choices[4]) {
     choices[3]=image[0x1049cef];
     return 1;
 }
+/* Photo mode's menu: the node below the root of the menus (0xaf1a88) that has the name the game's test
+ * at 0x580f44 looks for, and its code. It stays while the race is loaded. */
+static int is_photo_menu(const unsigned char *node) {
+    const unsigned char *code;
+    memcpy(&code,node+0x8,sizeof(code));
+    return code==image+0x5827b0 && !strncmp((const char *)node+0x8c,"InGame Photo",13);
+}
+static const unsigned char *photo_menu(void) {
+    static const unsigned char *_Atomic known;
+    const unsigned char *root, *node=known;
+    if (node && is_photo_menu(node)) return node;
+    memcpy(&root,image+0xaf1a88,sizeof(root));
+    node=root;
+    for (int i=0; node && i<20000; i++) {
+        const unsigned char *next;
+        if (node!=root && is_photo_menu(node)) return known=node;
+        memcpy(&next,node+0x20,sizeof(next)); /* its first child, else the next one beside or above it */
+        while (!next && node && node!=root) {
+            memcpy(&next,node+0x18,sizeof(next));
+            if (!next) memcpy(&node,node+0x10,sizeof(node));
+        }
+        node=next;
+    }
+    return known=NULL;
+}
+/* The row selected in it, 0 camera to 7 focus, -1 when not known. The menu counts all of its items,
+ * and these are those of the rows. */
+int runtime_wipeout_photo_row(void) {
+    static const int items[]={3,13,23,131,140,248,257,365};
+    const unsigned char *menu=runtime_wipeout_photo_open() ? photo_menu() : NULL;
+    if (!menu) return -1;
+    const int item=*(const volatile int *)(const void *)(menu+0x138);
+    for (int i=0; i<8; i++)
+        if (items[i]==item) return i;
+    return -1;
+}
 /* The team of the ship photo mode looks at, as the game names it in its files ("AG_Systems",
  * "Feisar2048_S"), NULL when not known. */
 const char *runtime_wipeout_photo_ship(void) {

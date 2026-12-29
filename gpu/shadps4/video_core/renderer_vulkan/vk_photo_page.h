@@ -99,6 +99,7 @@ struct GameSettings {
     int camera = Close;
     bool hud = false, motion_blur = true, depth_of_field = true;
     int exposure = 50, shutter = 70, aperture = 40, focus = 5; ///< percent
+    int row = -1; ///< selected in the game's own list, -1 when not known
 
     /// From what the game works with (runtime_wipeout_photo_settings).
     [[nodiscard]] static GameSettings From(const float (&values)[5], const int (&choices)[4]) noexcept {
@@ -175,10 +176,9 @@ public:
         if (!photo) {
             open = false;
             reopen_at = 0;
-            game_row = 0; // where the game's list starts, too
+            game_row = at_row = 0; // where the game's list starts, too
             back = 0;
             leave = 0;
-            parked = false;
             photo_due = false;
         } else if (!open && time_us >= reopen_at) {
             open = true;
@@ -226,9 +226,9 @@ public:
             } else {
                 OnGame(pressed, time_us, camera, game);
             }
-            Park(time_us);
+            Follow(time_us, game);
         }
-        Hide(pad, raw);
+        Hide(pad, raw, game);
         if (time_us < pulse_until) {
             pad.buttons |= pulse;
         }
@@ -320,22 +320,43 @@ private:
         return pressed;
     }
 
-    /// With its selection on FOCUS the game draws a red line where the picture is sharp. That is for
-    /// setting it: photos, the bare picture and the other tabs have the selection on the row after.
-    void Park(std::uint64_t now) noexcept {
+    /// Brings the game's selection to the page's with presses, until the game has it there: it can
+    /// miss some. It is on the first row for the page's own ones. With FOCUS selected the game draws
+    /// a red line where the picture is sharp; that is for setting it, not for photos, the bare
+    /// picture and the other tabs.
+    void Follow(std::uint64_t now, const GameSettings& game) noexcept {
         if (photo_due || takes_photo) {
             parked_until = now + 300'000;
         }
-        const bool wanted =
-            game_row == Focus && open && (tab != Tab::Game || bare || now < parked_until);
-        if (wanted != parked && (game_row != Focus || Pulse(wanted ? Down : Up, now))) {
-            parked = wanted;
+        const bool parked = game_row == Focus && (tab != Tab::Game || bare || now < parked_until);
+        const int wanted = game_row >= Ship || parked ? int(CameraKind) : game_row;
+        if (game.row >= 0 && now >= arrives_at) {
+            at_row = game.row;
+        }
+        if (at_row != wanted) {
+            const auto steps = [&](std::uint32_t way) {
+                int row = at_row, count = 0;
+                do {
+                    NextOfGame(row, way, game);
+                } while (++count < Ship && row != wanted);
+                return count;
+            };
+            const std::uint32_t way = steps(Down) <= steps(Up) ? Down : Up;
+            if (Pulse(way, now)) {
+                NextOfGame(at_row, way, game);
+                arrives_at = now + 200'000;
+            }
             settled_at = now + 200'000;
         }
-        if (photo_due && parked == wanted && now >= settled_at) {
+        if (photo_due && at_row == wanted && now >= settled_at) {
             photo_due = false;
             takes_photo = true;
         }
+    }
+    static void NextOfGame(int& row, std::uint32_t way, const GameSettings& game) noexcept {
+        do {
+            Step(row, way, Ship);
+        } while (!HasRow(game, row));
     }
 
     /// One short press for the game. False while the last one is on its way.
@@ -394,16 +415,10 @@ private:
             reopen_at = now + 1'000'000;
             return;
         }
-        // The game's selection is on the same row, or on its first one while the page's own are.
-        const auto of_game = [](int row) { return row < Ship ? row : int(CameraKind); };
-        if ((pressed & (Up | Down)) && !parked) {
-            int next = game_row;
+        if (pressed & (Up | Down)) {
             do {
-                Step(next, pressed, GameRows);
-            } while (!HasRow(game, next));
-            if (of_game(next) == of_game(game_row) || Pulse(pressed & (Up | Down), now)) {
-                game_row = next;
-            }
+                Step(game_row, pressed, GameRows);
+            } while (!HasRow(game, game_row));
         }
         const int side = Side(pressed);
         if (side && game_row == Ship) {
@@ -548,14 +563,14 @@ private:
         light.position = camera.ToWorld(view);
     }
 
-    void Hide(Pad& pad, const Pad& raw) noexcept {
+    void Hide(Pad& pad, const Pad& raw, const GameSettings& game) noexcept {
         std::uint32_t mask = 0;
         if (open && tab == Tab::Game) {
             mask = Up | Down | L1 | R1 | L3 | Triangle | Cross;
             mask |= back || leave ? Options | Circle : 0;
             mask |= bare                         ? Left | Right | Circle
-                    : game_row >= Ship || parked ? Left | Right
-                                                 : 0;
+                    : game_row != (game.row >= 0 ? game.row : at_row) ? Left | Right // another row's
+                                                                      : 0;
         } else if (open) {
             mask = slot < 0 ? All & ~(L2 | R2 | R3) : moves_camera ? All & ~(L2 | R2 | Square) : All;
         }
@@ -603,16 +618,17 @@ private:
     bool open = false;
     bool bare = false, takes_photo = false;
     Tab tab = Tab::Game;
-    int game_row = CameraKind, list_row = FirstSlot, light_row = Brightness, slot = -1;
+    int game_row = CameraKind; ///< selected on the page
+    int at_row = CameraKind;   ///< and in the game, with the presses that are on their way
+    int list_row = FirstSlot, light_row = Brightness, slot = -1;
     bool moves_camera = false;
     float turn_way = 1; ///< of the light's aim, see TurnOnScreen
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
     int back = 0;            ///< steps into the past
     std::uint32_t leave = 0; ///< pressed there, the game gets it in the present
-    bool parked = false;     ///< off FOCUS, where the page still is
     bool photo_due = false;  ///< once the game has left FOCUS
-    std::uint64_t parked_until = 0, settled_at = 0;
+    std::uint64_t parked_until = 0, settled_at = 0, arrives_at = 0;
     std::optional<int> roll;
     std::uint64_t roll_until = 0;
     std::uint32_t last_buttons = 0, hidden = 0, pulse = 0;
