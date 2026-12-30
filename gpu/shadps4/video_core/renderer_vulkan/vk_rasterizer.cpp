@@ -377,7 +377,7 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
     // linear depth (color1) and the game's own motion vectors (color2, R16G16F), all full size,
     // with the scene depth. It gives the upscaler depth, color and motion; no camera is needed.
     if (game_motion && upscaler->Enabled() &&
-        WipeoutScenePass(texture_cache, key.mrt_mask, cb_descs[0].first, cb_descs[2].first,
+        WipeoutScenePass(texture_cache, key.GameTargets(), cb_descs[0].first, cb_descs[2].first,
                          db_desc.first)) {
         camera_motion->OnGBufferPass(db_desc.first);
         camera_motion->OnGameMotion(cb_descs[2].first);
@@ -394,7 +394,7 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
         }
     }
     if (photo_mode->WantsScene() &&
-        WipeoutScenePass(texture_cache, key.mrt_mask, cb_descs[0].first, cb_descs[2].first,
+        WipeoutScenePass(texture_cache, key.GameTargets(), cb_descs[0].first, cb_descs[2].first,
                          db_desc.first)) {
         photo_mode->OnScene(cb_descs[0].first, db_desc.first);
     }
@@ -1119,7 +1119,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (new_display_frame) {
         last_display_buffer = display;
         if (photo_mode->Enabled()) {
-            photo_mode->OnFrame(runtime_wipeout_paused() != 0);
+            const auto draws = pipeline_cache.TakePhotoDraws();
+            photo_mode->OnFrame(runtime_wipeout_paused() != 0, draws.drawn, draws.pending);
+            pipeline_cache.WantPhotoMaterials(photo_mode->WantsMaterials());
             upscaler->Pause(photo_mode->Active());
         }
     }
@@ -3152,7 +3154,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
     // reduced-size scene: the presets only downscaled the native 1080p targets for FSR (Steam
     // Deck, 2026-11-02, docs/steam-deck-performance.md). Its signature starts it too.
     if (game_motion && !Gow3Toggle::Disabled(Gow3Toggle::WipeoutSceneRaster) && db_desc.first &&
-        WipeoutScenePass(texture_cache, key.mrt_mask, cb_descs[0].first, cb_descs[2].first,
+        WipeoutScenePass(texture_cache, key.GameTargets(), cb_descs[0].first, cb_descs[2].first,
                          db_desc.first) &&
         scene_targets->EligibleScene(texture_cache.GetImage(db_desc.first))) {
         scene_started = true;
@@ -3174,7 +3176,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
                         describe(cb_descs[2].first).c_str(), describe(db_desc.first).c_str(),
                         int(scene_targets->EligibleScene(depth)), int(game_motion),
                         int(Gow3Toggle::Disabled(Gow3Toggle::WipeoutSceneRaster)),
-                        int(WipeoutScenePass(texture_cache, key.mrt_mask, cb_descs[0].first,
+                        int(WipeoutScenePass(texture_cache, key.GameTargets(), cb_descs[0].first,
                                              cb_descs[2].first, db_desc.first)),
                         int(scene_started));
         }
@@ -3521,6 +3523,10 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
     // gow3: object motion vector attachment of G-buffer pipelines.
     if (key.motion_vectors) {
         object_motion->Attach(state, state.width, state.height);
+    }
+    if (key.photo_material) {
+        photo_mode->Light().Materials().Attach(state,
+                                        key.color_samples[Shader::PhotoMaterial::Output]);
     }
     return state;
 }
