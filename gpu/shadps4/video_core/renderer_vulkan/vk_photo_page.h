@@ -84,8 +84,8 @@ public:
     };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
-        Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, InnerBeam,
-        OuterBeam, Rotate, LightRows
+        Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, Sweep,
+        InnerBeam, OuterBeam, Rotate, LightRows
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
@@ -458,8 +458,8 @@ private:
         const auto change = [&](int& value, int usual, int step, int low, int high) {
             value = restore ? usual : std::clamp(value + side * step, low, high);
         };
-        const auto turn = [&](bool& value) {
-            value = restore || (value != (side != 0 || (pressed & Cross)));
+        const auto turn = [&](bool& value, bool usual = true) {
+            value = restore ? usual : value != (side != 0 || (pressed & Cross));
         };
         switch (light_row) {
         case Type:
@@ -510,6 +510,14 @@ private:
         case Lights:
             light.lights = restore ? standard.lights : (light.lights + side + 3) % 3;
             break;
+        case Sweep: {
+            bool sweeps = light.start.has_value();
+            turn(sweeps, false);
+            if (sweeps != light.start.has_value()) { // from here to where the light is moved
+                light.start = sweeps ? std::optional{std::pair{light.position, light.direction}} : std::nullopt;
+            }
+            break;
+        }
         }
         if (camera && !moves_camera) {
             const Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};

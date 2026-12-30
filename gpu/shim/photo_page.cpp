@@ -405,6 +405,7 @@ void DrawLight(const Canvas& c) {
     row({.name = "LIGHTS",
          .value = light.lights == Lamp::Ships ? "SHIPS"
                   : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
+    row({.name = "SWEEP", .value = light.start ? "ON" : "OFF"});
     for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
         std::snprintf(text, sizeof(text), "%d°", width);
         row({.name = name, .value = text, .level = float(width) / 140});
@@ -753,6 +754,16 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     if (light.type != Light::Bulb) {
         scene.Line(light.position, point(0, 0, range), edge, 1.6f);
         scene.Dot(point(0, 0, range), edge, 3.5f);
+    }
+    // Its sweep in dots, from a larger one.
+    if (light.start) {
+        const Vec3& from = light.start->first;
+        constexpr int Dots = 24;
+        for (int i = 0; i < Dots; ++i) {
+            const float part = float(i) / Dots;
+            scene.Dot({from[0] + (light.position[0] - from[0]) * part, from[1] + (light.position[1] - from[1]) * part,
+                       from[2] + (light.position[2] - from[2]) * part}, edge, i == 0 ? 6.0f : 2.0f);
+        }
     }
     // Around the camera the rest would only be in the way.
     if (view[2] <= 0.05f || Dot(view, view) < 9.0f * size * size) {

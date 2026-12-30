@@ -231,7 +231,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     }
     std::array<std::optional<PhotoShadow::Source>, Photo::MaxLamps> views;
     for (int n = 0; n < shown.count; ++n) {
-        const Photo::Lamp& lamp = shown.lamps[n];
+        // One that sweeps is shown at its end while something moves.
+        const Photo::Lamp lamp = moving ? shown.lamps[n] : Photo::OnSweep(shown.lamps[n], frame, all);
         auto position = lamp.position;
         auto& out = constants.lamps[n];
         // The frames of a picture at rest make up the lamp's shape. One that moves has a single frame.

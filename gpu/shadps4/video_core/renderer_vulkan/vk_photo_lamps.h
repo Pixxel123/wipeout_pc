@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
+#include <tuple>
+#include <utility>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
 
@@ -31,6 +34,8 @@ struct Lamp {
     enum Shape : int { Ball, Panel, Ring };
     int shape = Ball;
     std::array<float, 3> half_width{}, half_height{};
+    /// A lamp that sweeps: from its position, direction, width and height to those it starts with.
+    std::array<std::array<float, 3>, 4> to_start{};
     bool operator==(const Lamp&) const = default;
 };
 
@@ -70,6 +75,8 @@ struct Light {
     int turned = 0;   ///< softbox and bar, degrees around where they point
     bool shadows = true;
     int lights = Lamp::Everything;
+    /// Where its sweep starts and points there. It ends where the light is.
+    std::optional<std::pair<Vec3, Vec3>> start;
 
     [[nodiscard]] static const char* Name(int type) noexcept {
         constexpr std::array Names{"STAGE LIGHT", "BULB", "SOFTBOX", "RING LIGHT", "LIGHT BAR"};
@@ -156,6 +163,17 @@ struct Light {
             lamp.outer = cosine(outer);
             lamp.inner = std::max(cosine(inner), lamp.outer + 1e-3f);
         }
+        if (start) {
+            Light first = *this;
+            std::tie(first.position, first.direction) = *std::exchange(first.start, {});
+            const Lamp from = first.ToLamp();
+            for (int i = 0; i < 3; ++i) {
+                lamp.to_start[0][i] = from.position[i] - lamp.position[i];
+                lamp.to_start[1][i] = from.direction[i] - lamp.direction[i];
+                lamp.to_start[2][i] = from.half_width[i] - lamp.half_width[i];
+                lamp.to_start[3][i] = from.half_height[i] - lamp.half_height[i];
+            }
+        }
         return lamp;
     }
     /// Which way the beam turns, 1 or -1, for its end to go to the right on the screen: the other
@@ -209,6 +227,25 @@ struct Light {
         out[i] = lamp.half_width[i] * across + lamp.half_height[i] * up;
     }
     return out;
+}
+
+/// The lamp as it is in a frame of the photo, which it sweeps through: over them all, light painting.
+[[nodiscard]] inline Lamp OnSweep(Lamp lamp, int frame, int all) noexcept {
+    if (lamp.to_start == Lamp{}.to_start || all < 1) {
+        return lamp;
+    }
+    const float left = 1.0f - (float(std::max(frame, 0) % all) + 0.5f) / float(all);
+    for (int i = 0; i < 3; ++i) {
+        lamp.position[i] += lamp.to_start[0][i] * left;
+        lamp.direction[i] += lamp.to_start[1][i] * left;
+        lamp.half_width[i] += lamp.to_start[2][i] * left;
+        lamp.half_height[i] += lamp.to_start[3][i] * left;
+    }
+    const float length = std::max(std::sqrt(Dot(lamp.direction, lamp.direction)), 1e-4f);
+    for (float& v : lamp.direction) {
+        v /= length;
+    }
+    return lamp;
 }
 
 /// The vertex shaders of the game's sun shadow passes. All take the position from attribute 0.

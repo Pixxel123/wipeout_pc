@@ -343,14 +343,14 @@ int main() {
         p.Hold({.buttons = Left}, 3000); // a small lamp has sharp shadows
         p.Hold({});
         assert(p.page.Row() == Page::Size && Near(p.page.ToLighting().lamps[0].size, 0.1f));
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 8; ++i) {
             p.Press(Down);
         }
         assert(p.page.Row() == Page::OuterBeam);
         p.Hold({.buttons = Left}, 3000); // the outer beam takes the inner along
         p.Hold({});
         assert(p.page.Slots()[0]->outer == 5 && p.page.Slots()[0]->inner == 5);
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 7; ++i) {
             p.Press(Up);
         }
         p.Press(Left); // hue 355, and the white lamp gets a colour
@@ -389,8 +389,8 @@ int main() {
                 out.push_back(p.page.Row());
             } while (out.back() != Page::Type);
             // The same rows first.
-            assert(std::equal(out.begin(), out.begin() + 8, std::array{Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights}.begin()));
-            out.erase(out.begin(), out.begin() + 8);
+            assert(std::equal(out.begin(), out.begin() + 9, std::array{Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, Sweep}.begin()));
+            out.erase(out.begin(), out.begin() + 9);
             return out;
         };
         const auto lamp = [&] { return p.page.ToLighting().lamps[0]; };
@@ -410,6 +410,28 @@ int main() {
         assert(p.page.Slots()[0]->turned == 90 && lamp().half_width[1] > 1); // upright
         p.Press(Square);
         assert(p.page.Slots()[0]->turned == 0);
+
+        // A sweep: from where the light is when it is switched on to where it is moved.
+        p.Press(Up);
+        p.Press(Cross);
+        assert(p.page.Row() == Sweep && p.page.Slots()[0]->start && lamp().to_start == Lamp{}.to_start);
+        const Vec3 from = lamp().position;
+        p.Hold({.left_x = 255, .right_x = 200}, 1000);
+        p.Hold({});
+        const Lamp swept = lamp();
+        assert(!Near(swept.position[0], from[0]) && Near(swept.position[0] + swept.to_start[0][0], from[0]));
+        Vec3 middle{};
+        for (int frame = 0; frame < 42; ++frame) {
+            const Lamp at = OnSweep(swept, frame, 42);
+            assert(Near(Dot(at.direction, at.direction), 1));
+            for (int i = 0; i < 3; ++i) {
+                middle[i] += at.position[i] / 42;
+            }
+        }
+        assert(Near(middle[0], (from[0] + swept.position[0]) / 2) && Near(middle[1], (from[1] + swept.position[1]) / 2));
+        assert(OnSweep(swept, 42, 42) == OnSweep(swept, 0, 42));
+        p.Press(Square);
+        assert(!p.page.Slots()[0]->start && OnSweep(lamp(), 5, 42) == lamp());
 
         for (const int type : {Light::Softbox, Light::RingLight, Light::Bar}) {
             const Light light = Light::Standard(type);
