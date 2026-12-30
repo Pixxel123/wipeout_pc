@@ -466,14 +466,23 @@ int main() {
     assert(std::abs(light.ToLamp().color[1] / light.ToLamp().color[0] - 0.214f) < 0.001f);
     light.saturation = 0;
     assert(light.ToLamp().color[0] == light.ToLamp().color[2]);
-    assert(light.Reach() > 24 && light.Reach() < 27); // of 30
-    light.range = 60;
-    light.brightness = 10;
-    assert(light.Reach() > 8 && light.Reach() < 13);
-    light.brightness = 0;
-    assert(light.Reach() < 0.01f);
-    light.brightness = 50;
-    light.range = 30;
+    // The light can be seen just as far as its range says, or as its brightness allows.
+    const auto seen = [&](float distance) {
+        const Lamp lamp = light.ToLamp();
+        const float edge = std::pow(distance / lamp.range, 4.0f);
+        return edge < 1 && lamp.color[0] * (1 - edge) * (1 - edge) > 0.16f * (distance * distance + 1);
+    };
+    for (const int brightness : {5, 10, 50, 100}) {
+        light.brightness = brightness;
+        for (light.range = 1; light.range <= Light::Farthest; ++light.range) {
+            assert(light.Range() == std::min(light.range, light.MostRange()));
+            assert(seen(float(light.Range()) - 0.05f) && !seen(float(light.Range()) + 0.05f));
+            assert(light.ToLamp().range <= Light::LampEnd);
+        }
+        assert(light.MostRange() == (brightness == 5 ? 5 : brightness == 10 ? 11 : brightness == 50 ? 42 : 50));
+    }
+    light = {};
+    assert(light.Range() == 25 && std::abs(light.ToLamp().range - 29) < 0.5f);
     light.saturation = 100;
     light.hue = 120;
     assert((light.Tint() == Vec3{0, 1, 0}));
