@@ -395,29 +395,22 @@ void DrawLight(const Canvas& c) {
     row({.name = "TYPE", .value = Light::Name(light.type), .sign = light.type});
     row({.name = "VISIBILITY", .value = light.visible ? "ON" : "OFF"});
     row({.name = "BRIGHTNESS", .value = Percent(light.brightness), .level = float(light.brightness) / 100});
-    for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
-        std::snprintf(text, sizeof(text), "%d°", width);
-        row({.name = name, .value = text, .level = float(width) / 140});
-    }
-    for (const auto& [name, tenths, most] : {std::tuple{"WIDTH", light.width, Light::Widest},
-                                             {"HEIGHT", light.height, Light::Widest},
-                                             {"LENGTH", light.length, Light::Longest},
-                                             {"SIZE", light.ring, Light::Widest}}) {
-        std::snprintf(text, sizeof(text), "%.1f M", float(tenths) / 10);
-        row({.name = name, .value = text, .level = float(tenths) / float(most)});
-    }
-    std::snprintf(text, sizeof(text), "%d°", light.turned);
-    row({.name = "ROTATE", .value = text, .level = float(light.turned + 90) / 180});
+    std::snprintf(text, sizeof(text), "%.1f M", float(light.size) / 10);
+    row({.name = "SIZE", .value = text, .level = float(light.size) / Light::Largest});
     std::snprintf(text, sizeof(text), "%d°", light.hue);
     row({.name = "HUE", .value = text, .level = float(light.hue) / 360, .tint = light.Tint(), .wraps = true});
     row({.name = "SATURATION", .value = Percent(light.saturation), .level = float(light.saturation) / 100});
     row({.name = "RANGE", .value = std::to_string(light.range) + " M", .level = float(light.range) / Light::Farthest});
-    std::snprintf(text, sizeof(text), "%.1f", float(light.softness) / 10.0f);
-    row({.name = "SOFTNESS", .value = text, .level = float(light.softness) / 20});
     row({.name = "SHADOWS", .value = light.shadows ? "ON" : "OFF"});
     row({.name = "LIGHTS",
          .value = light.lights == Lamp::Ships ? "SHIPS"
                   : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
+    for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
+        std::snprintf(text, sizeof(text), "%d°", width);
+        row({.name = name, .value = text, .level = float(width) / 140});
+    }
+    std::snprintf(text, sizeof(text), "%d°", light.turned);
+    row({.name = "ROTATE", .value = text, .level = float(light.turned + 90) / 180});
 }
 
 // Beside the buttons of the pad.

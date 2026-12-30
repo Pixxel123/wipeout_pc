@@ -340,15 +340,22 @@ int main() {
         p.Press(Square);
         assert(p.page.Slots()[0]->brightness == 50);
         p.Press(Down);
-        assert(p.page.Row() == Page::InnerBeam);
-        p.Press(Down);
+        p.Hold({.buttons = Left}, 3000); // a small lamp has sharp shadows
+        p.Hold({});
+        assert(p.page.Row() == Page::Size && Near(p.page.ToLighting().lamps[0].size, 0.1f));
+        for (int i = 0; i < 7; ++i) {
+            p.Press(Down);
+        }
+        assert(p.page.Row() == Page::OuterBeam);
         p.Hold({.buttons = Left}, 3000); // the outer beam takes the inner along
         p.Hold({});
         assert(p.page.Slots()[0]->outer == 5 && p.page.Slots()[0]->inner == 5);
-        p.Press(Down);
+        for (int i = 0; i < 6; ++i) {
+            p.Press(Up);
+        }
         p.Press(Left); // hue 355, and the white lamp gets a colour
         assert(p.page.Slots()[0]->hue == 355 && p.page.Slots()[0]->saturation == 100);
-        for (int i = 0; i < 5; ++i) { // past the rows of the other types
+        for (int i = 0; i < 4; ++i) {
             p.Press(Up);
         }
         assert(p.page.Row() == Page::Type);
@@ -356,9 +363,7 @@ int main() {
         assert(p.page.Slots()[0]->type == Light::Bulb && p.page.ToLighting().lamps[0].outer < -2.5f);
         p.Press(Down);
         p.Press(Down);
-        p.Press(Down);
-        assert(p.page.Row() == Page::Hue);
-        p.Press(Up);
+        assert(p.page.Row() == Page::Brightness);
         p.Press(Up);
         assert(p.page.Row() == Page::Visibility);
         p.Press(Cross);
@@ -373,6 +378,7 @@ int main() {
         Player p;
         p.ToLighting();
         p.Press(Cross);
+        using enum Page::LightRow;
         const auto rows = [&](int type) {
             while (p.page.Slots()[0]->type != type) {
                 p.Press(Right);
@@ -382,24 +388,22 @@ int main() {
                 p.Press(Down);
                 out.push_back(p.page.Row());
             } while (out.back() != Page::Type);
-            out.erase(out.begin(), out.begin() + 2);
-            out.resize(out.size() - 1);
+            // The same rows first.
+            assert(std::equal(out.begin(), out.begin() + 8, std::array{Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights}.begin()));
+            out.erase(out.begin(), out.begin() + 8);
             return out;
         };
         const auto lamp = [&] { return p.page.ToLighting().lamps[0]; };
-        using enum Page::LightRow;
-        assert((rows(Light::Softbox) == std::vector<int>{Width, Height, Rotate, Hue, Saturation, Range, Shadows, Lights}));
+        assert((rows(Light::Softbox) == std::vector<int>{Rotate, Type}));
         assert(lamp().shape == Lamp::Panel && lamp().inner == 1 && lamp().outer == 0);
-        assert(Near(Dot(lamp().half_width, lamp().half_width), 1) && Near(Dot(lamp().half_height, lamp().half_height), 0.25f));
+        assert(Near(Dot(lamp().half_width, lamp().half_width), 1) && Near(Dot(lamp().half_height, lamp().half_height), 1));
         assert(Near(Dot(lamp().half_width, lamp().direction), 0) && Near(Dot(lamp().half_height, lamp().direction), 0));
         assert(Near(lamp().half_width[1], 0) && lamp().half_height[1] > 0); // level
-        assert((rows(Light::RingLight) == std::vector<int>{InnerBeam, OuterBeam, Size, Hue, Saturation, Range, Shadows, Lights}));
-        assert(lamp().shape == Lamp::Ring && lamp().inner < 1);
-        assert((rows(Light::Bar) == std::vector<int>{Length, Rotate, Hue, Saturation, Range, Shadows, Lights}));
+        assert((rows(Light::RingLight) == std::vector<int>{InnerBeam, OuterBeam, Type}));
+        assert(lamp().shape == Lamp::Ring && Near(lamp().inner, std::cos(0.0872665f)));
+        assert((rows(Light::Bar) == std::vector<int>{Rotate, Type}));
         assert(Near(Dot(lamp().half_width, lamp().half_width), 2.25f));
-        for (int i = 0; i < 4; ++i) {
-            p.Press(Down);
-        }
+        p.Press(Up);
         assert(p.page.Row() == Rotate);
         p.Hold({.buttons = Right}, 5000);
         p.Hold({});
@@ -408,8 +412,7 @@ int main() {
         assert(p.page.Slots()[0]->turned == 0);
 
         for (const int type : {Light::Softbox, Light::RingLight, Light::Bar}) {
-            Light light;
-            light.type = type;
+            const Light light = Light::Standard(type);
             const Lamp shape = light.ToLamp();
             const float w = light.Half()[0], h = light.Half()[1];
             Vec3 mean{};

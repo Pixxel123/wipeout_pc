@@ -64,19 +64,31 @@ struct Light {
     int inner = 20, outer = 60; ///< the beam's width in degrees
     int hue = 0;         ///< degrees
     int saturation = 0;  ///< percent
-    static constexpr int Farthest = 50, Widest = 40, Longest = 60;
+    static constexpr int Farthest = 50, Largest = 60;
     int range = 25;
-    int softness = 3; ///< the lamp's radius in tenths
-    int width = 20, height = 10; ///< of a softbox, in tenths of a metre as the next two
-    int length = 30;             ///< of a light bar
-    int ring = 20;               ///< across a ring light
-    int turned = 0;              ///< softbox and bar, degrees around where they point
+    int size = 6;     ///< across it in tenths of a metre, or a bar's length
+    int turned = 0;   ///< softbox and bar, degrees around where they point
     bool shadows = true;
     int lights = Lamp::Everything;
 
     [[nodiscard]] static const char* Name(int type) noexcept {
         constexpr std::array Names{"STAGE LIGHT", "BULB", "SOFTBOX", "RING LIGHT", "LIGHT BAR"};
         return Names[type];
+    }
+    /// A new light of a type.
+    [[nodiscard]] static Light Standard(int type) noexcept {
+        Light light;
+        light.type = type;
+        if (type == Softbox) {
+            light.size = 20;
+        } else if (type == RingLight) {
+            light.size = 20;
+            light.inner = 10;
+            light.outer = 41;
+        } else if (type == Bar) {
+            light.size = 30;
+        }
+        return light;
     }
     [[nodiscard]] bool HasBeam() const noexcept {
         return type == Stage || type == RingLight;
@@ -86,9 +98,7 @@ struct Light {
     }
     /// Half as wide and high as its panel or ring is, in metres.
     [[nodiscard]] std::array<float, 2> Half() const noexcept {
-        return type == Softbox ? std::array{float(width) / 20, float(height) / 20}
-               : type == Bar   ? std::array{float(length) / 20, 0.05f}
-                               : std::array{float(ring) / 20, float(ring) / 20};
+        return {float(size) / 20, type == Bar ? 0.05f : float(size) / 20};
     }
     /// Its own right and up. `turn`: as its panel is turned.
     [[nodiscard]] std::array<Vec3, 2> Axes(bool turn) const noexcept {
@@ -123,10 +133,11 @@ struct Light {
             lamp.color[i] = 70.0f * level * level * linear;
         }
         lamp.range = float(range);
-        lamp.size = float(softness) / 10.0f;
         lamp.shadows = shadows;
         lamp.lights = lights;
-        if (type != Stage && type != Bulb) {
+        if (type == Stage || type == Bulb) {
+            lamp.size = float(size) / 20;
+        } else {
             const auto half = Half();
             const auto axes = Axes(IsPanel());
             lamp.shape = IsPanel() ? Lamp::Panel : Lamp::Ring;
