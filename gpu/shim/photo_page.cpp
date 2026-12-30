@@ -414,12 +414,10 @@ void DrawHelp(const Canvas& c) {
                                     {"RESET CAMERA", L3},         {"SWITCH TAB", L1, R1}};
     static constexpr Help used[] = {{"ADJUST LIGHT", Cross}, {"DELETE LIGHT", Square}, {"SWITCH TAB", L1, R1}};
     static constexpr Help empty[] = {{"ADD LIGHT", Cross}, {"SWITCH TAB", L1, R1}};
-    static constexpr Help bulb[] = {{"MOVE LIGHT", LeftStick},     {"ROTATE CAMERA", RightStick},
-                                    {"NEARER / FURTHER", L2, R2},  {"MOVE THE CAMERA", R1},
-                                    {"LIGHT TO CAMERA", R3},       {"RESTORE DEFAULT", Square}};
-    static constexpr Help stage[] = {{"MOVE LIGHT", LeftStick},    {"AIM LIGHT", RightStick},
-                                     {"NEARER / FURTHER", L2, R2}, {"MOVE THE CAMERA", R1},
-                                     {"LIGHT TO CAMERA", R3},      {"RESTORE DEFAULT", Square}};
+    const bool stage = page.Slot() >= 0 && page.Slots()[page.Slot()]->type == Light::Stage;
+    const Help light[] = {{"MOVE LIGHT", LeftStick},    {stage ? "AIM LIGHT" : "ROTATE CAMERA", RightStick},
+                          {"NEARER / FURTHER", L2, R2}, {"MOVE THE CAMERA", R1},
+                          {"LIGHT TO CAMERA", R3},      {"RESTORE DEFAULT", Square}};
     static constexpr Help view[] = {{"ROTATE CAMERA", LeftStick}, {"PAN CAMERA", LeftStick, Square},
                                     {"ZOOM CAMERA", RightStick},  {"TILT CAMERA", L2, R2},
                                     {"RESET CAMERA", L3},         {"MOVE THE LIGHT", R1}};
@@ -429,9 +427,7 @@ void DrawHelp(const Canvas& c) {
                                                                      : kind == GameSettings::Track ? 2
                                                                                                    : 5);
     if (page.Slot() >= 0) {
-        rows = page.MovesCamera()                                 ? std::span<const Help>(view)
-               : page.Slots()[page.Slot()]->type == Light::Stage ? std::span<const Help>(stage)
-                                                                 : std::span<const Help>(bulb);
+        rows = page.MovesCamera() ? std::span<const Help>(view) : std::span<const Help>(light);
     } else if (page.CurrentTab() == Page::Tab::Lighting) {
         const int row = page.Row();
         rows = row == Page::SceneLight ? std::span<const Help>(empty).last(1)
@@ -731,7 +727,8 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     // The housing, the beam leaves it at the light's position. Only the sides that are seen are drawn,
     // each in its own shade, and the flaps before it when they are behind it.
     const float back = -size * 2.2f, flap = size * 1.1f, open = size * 1.7f;
-    const int corner_x[] = {-1, 1, 1, -1}, corner_y[] = {-1, -1, 1, 1};
+    // Its corners in a row around it.
+    const float corner_x[] = {-size, size, size, -size, -size}, corner_y[] = {-size, -size, size, size, -size};
     const Vec3 middle = point(0, 0, back * 0.5f);
     const auto side = [&](const std::array<Vec3, 4>& corners, float shade) {
         Vec3 centre, out;
@@ -749,9 +746,7 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     };
     const auto flaps = [&] {
         for (int i = 0; i < 4; ++i) {
-            const int j = (i + 1) % 4;
-            const float x0 = corner_x[i] * size, y0 = corner_y[i] * size;
-            const float x1 = corner_x[j] * size, y1 = corner_y[j] * size;
+            const float x0 = corner_x[i], y0 = corner_y[i], x1 = corner_x[i + 1], y1 = corner_y[i + 1];
             const bool level = y0 == y1; // a flap opens to its own side only
             const auto outside = [&](float x, float y) {
                 return level ? point(x, y / size * open, flap) : point(x / size * open, y, flap);
@@ -765,9 +760,7 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     }
     side({point(-size, -size, back), point(size, -size, back), point(size, size, back), point(-size, size, back)}, 0.25f);
     for (int i = 0; i < 4; ++i) {
-        const int j = (i + 1) % 4;
-        const float x0 = corner_x[i] * size, y0 = corner_y[i] * size;
-        const float x1 = corner_x[j] * size, y1 = corner_y[j] * size;
+        const float x0 = corner_x[i], y0 = corner_y[i], x1 = corner_x[i + 1], y1 = corner_y[i + 1];
         side({point(x0, y0, back), point(x1, y1, back), point(x1, y1, 0), point(x0, y0, 0)},
              y0 != y1 ? 0.55f : y0 > 0 ? 0.75f : 0.35f);
     }
