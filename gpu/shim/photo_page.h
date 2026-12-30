@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wipeout: the page in the game's photo mode (vk_photo_page.h) between the threads that use it: the pad
-// gives it input, the GPU thread takes what it wants of the renderer, the presenter draws it in place
-// of the game's own list.
+// wipeout: the page with two tabs in the game's photo mode (vk_photo_page.h) between the threads that
+// use it: the pad gives it input, the GPU thread takes its lamps, the presenter draws it in
+// place of the game's own list.
 #pragma once
 
 #include <optional>
+#include <span>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_lamps.h"
 
 struct ImDrawList;
 struct ImFont;
@@ -15,6 +17,11 @@ namespace PhotoPage {
 
 /// GPU thread, once a frame: whether photo mode is open, and the camera of its last frame.
 void SetScene(bool photo, const std::optional<Vulkan::Photo::Camera>& camera);
+/// GPU thread: how far away the scene is, in rows of `width` that fill the picture. What is nearer than
+/// the icon of a light hides it.
+void SetDistances(std::span<const float> distances, int width);
+/// GPU thread: the lamps in the world.
+[[nodiscard]] Vulkan::Photo::Lighting Lighting();
 /// GPU thread: the camera's roll in degrees when the page has just changed it, once each.
 [[nodiscard]] std::optional<int> TakeRoll();
 /// GPU thread: whether the player wants a photo, once for each.
@@ -26,7 +33,9 @@ void SetTakesPhoto(bool takes);
 void SetPhotoProgress(float progress);
 /// Any thread: what became of it. `text` is a literal.
 void ShowPhotoNote(const char* text, int milliseconds);
-/// GPU thread: the pause ended.
+/// GPU thread: the page is on its LIGHTING tab.
+[[nodiscard]] bool ShowsLights();
+/// GPU thread: the pause ended, the lamps go.
 void Clear();
 
 /// GPU thread: the game's own list and help are left out, the page is in their place.

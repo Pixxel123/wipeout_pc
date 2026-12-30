@@ -3,6 +3,7 @@
 #include "photo_page.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "imgui.h"
 #include "video_core/renderer_vulkan/vk_photo_page.h"
@@ -30,13 +32,16 @@ GameSettings Game() {
     }
     auto game = GameSettings::From(values, choices);
     game.row = row;
+    if (Vec3 place; runtime_wipeout_photo_ship_place(place.data())) {
+        game.ship = place;
+    }
     return game;
 }
 
 std::mutex mutex;
 Page page;                    // all under mutex
 bool photo_open = false;
-std::atomic<bool> page_open{false}, hud_shown{true}; // read for every draw
+std::atomic<bool> page_open{false}, lights_open{false}, hud_shown{true}; // read for every draw
 std::atomic<bool> takes_photo{false}, cancels_photo{false};
 std::atomic<float> photo_progress{0};
 const char* photo_note = nullptr; // both under mutex
@@ -46,6 +51,8 @@ std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 struct Picture {
     float x = 0, y = 0, width = 0, height = 0;
 } picture; // present thread
+std::vector<float> distances; ///< along the camera's forward axis, in rows that fill the picture
+int distances_width = 0;
 ImFont* font = nullptr;
 
 constexpr ImU32 White = IM_COL32(255, 255, 255, 255);
@@ -106,14 +113,28 @@ struct Canvas {
         Arrow(x, y, -1.0f, less ? White : Dim);
         Arrow(x, y, 1.0f, more ? White : Dim);
     }
+    /// More rows above (-1) or below (1).
+    void More(float x, float y, float way) const {
+        const ImVec2 shape[] = {At(x - 10, y - 5 * way), At(x, y + 5 * way), At(x + 10, y - 5 * way)};
+        draw->AddTriangleFilled(shape[0], shape[1], shape[2], White);
+        draw->AddPolyline(shape, 3, Black, ImDrawFlags_Closed, 2.0f * scale);
+    }
 };
 
 // Where the game's own list is.
 constexpr float ListLeft = 31, Values = 384, ListRight = 569, FirstRow = 125.5f, Pitch = 33.3f;
+constexpr int ListLines = 8;
+
+ImU32 Color(const Vec3& tint, int alpha = 255) {
+    const auto part = [](float v) { return int(std::clamp(v, 0.0f, 1.0f) * 255.0f); };
+    return IM_COL32(part(tint[0]), part(tint[1]), part(tint[2]), alpha);
+}
 
 struct Row {
     std::string name, value;
     float level = -1.0f; ///< 0 to 1: a bar
+    bool arrows = true;
+    std::optional<Vec3> tint;
     bool less = true, more = true; ///< there is a value on that side
     bool wraps = false;            ///< from the end back to the start
     bool enabled = true;
@@ -129,8 +150,13 @@ void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
         c.Arrow(ListLeft + 8, y, 1.0f, White);
     }
     c.Text(ListLeft + 25, y, text, row.name.c_str(), 18);
-    c.Arrows(361, y, row.enabled && row.less && (row.wraps || row.level != 0.0f),
-             row.enabled && row.more && (row.wraps || row.level < 1.0f));
+    if (row.arrows) {
+        c.Arrows(361, y, row.enabled && row.less && (row.wraps || row.level != 0.0f),
+                 row.enabled && row.more && (row.wraps || row.level < 1.0f));
+    }
+    if (row.value.empty()) {
+        return;
+    }
     const float right = selected ? ListRight + 40 : ListRight;
     if (row.level < 0.0f || !row.enabled) {
         c.Bar(Values, right, y, 18, color);
@@ -138,6 +164,9 @@ void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
         c.Level(Values, right, y, row.level, color);
     }
     c.Text(Values + 8, y, text, row.value.c_str(), 18);
+    if (row.tint) {
+        c.Box(right - 34, y - 4, right - 6, y + 9, Color(*row.tint));
+    }
 }
 
 /// The heading of the game's menus.
@@ -152,6 +181,25 @@ void DrawHeading(const Canvas& c, const char* text) {
 
 std::string Percent(int value) {
     return std::to_string(value) + "%";
+}
+
+void DrawTabs(const Canvas& c) {
+    float x = 33;
+    const auto key = [&](const char* name) {
+        c.draw->AddRect(c.At(x, 18), c.At(x + 34, 38), White, 3.0f * c.scale, 0, 2.0f * c.scale);
+        c.Text(x + 17 - c.Width(name, 14) / 2, 28, White, name, 14);
+        x += 42;
+    };
+    const auto tab = [&](const char* name, Page::Tab which) {
+        const float width = c.Width(name, 14) + 26;
+        c.Bar(x, x + width, 28, 6, page.CurrentTab() == which ? Red : Black);
+        c.Text(x + 11, 28, White, name, 14);
+        x += width + 8;
+    };
+    key("L1");
+    tab("PHOTO MODE", Page::Tab::Game);
+    tab("LIGHTING", Page::Tab::Lighting);
+    key("R1");
 }
 
 /// The ship's team as the game's menus write it.
@@ -210,6 +258,67 @@ void DrawGame(const Canvas& c) {
     }
 }
 
+void DrawList(const Canvas& c) {
+    int line = 0;
+    const auto row = [&](const Row& r) {
+        DrawRow(c, line, r, page.Row() == line);
+        ++line;
+    };
+    for (int i = 0; i < MaxLamps; ++i) {
+        const auto& light = page.Slots()[i];
+        if (light) {
+            row({.name = "LIGHT " + std::to_string(i + 1),
+                 .value = !light->visible               ? "OFF"
+                          : light->type == Light::Stage ? "STAGE LIGHT"
+                                                        : "BULB",
+                 .arrows = false,
+                 .tint = light->Tint()});
+        } else {
+            row({.name = "EMPTY SLOT", .arrows = false});
+        }
+    }
+    row({.name = "SCENE LIGHT", .value = Percent(page.Scene()), .level = float(page.Scene()) / 200.0f});
+}
+
+void DrawLight(const Canvas& c) {
+    const Light& light = *page.Slots()[page.Slot()];
+    char text[32];
+    // Eight rows fit in the place of the game's list. It scrolls when the selection leaves them.
+    static int first = 0;
+    const auto place = [&](int row) {
+        return row - (light.type == Light::Bulb && row > Page::OuterBeam ? 2 : 0);
+    };
+    const int count = place(Page::LightRows - 1) + 1, selected = place(page.Row());
+    first = std::clamp(std::clamp(first, selected - (ListLines - 1), selected), 0, std::max(count - ListLines, 0));
+    if (first > 0) {
+        c.More(203, FirstRow - 24, -1);
+    }
+    if (first + ListLines < count) {
+        c.More(203, FirstRow + Pitch * ListLines - 9, 1);
+    }
+    auto row = [&, index = 0](const Row& r) mutable {
+        const int current = index++;
+        const int at = place(current) - first;
+        if (Page::HasRow(light, current) && at >= 0 && at < ListLines) {
+            DrawRow(c, at, r, page.Row() == current);
+        }
+    };
+    row({.name = "TYPE", .value = light.type == Light::Stage ? "STAGE LIGHT" : "BULB"});
+    row({.name = "VISIBILITY", .value = light.visible ? "ON" : "OFF"});
+    row({.name = "BRIGHTNESS", .value = Percent(light.brightness), .level = float(light.brightness) / 100});
+    for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
+        std::snprintf(text, sizeof(text), "%d°", width);
+        row({.name = name, .value = text, .level = float(width) / 140});
+    }
+    std::snprintf(text, sizeof(text), "%d°", light.hue);
+    row({.name = "HUE", .value = text, .level = float(light.hue) / 360, .tint = light.Tint(), .wraps = true});
+    row({.name = "SATURATION", .value = Percent(light.saturation), .level = float(light.saturation) / 100});
+    row({.name = "RANGE", .value = std::to_string(light.range) + " M", .level = float(light.range) / Light::Farthest});
+    std::snprintf(text, sizeof(text), "%.1f", float(light.softness) / 10.0f);
+    row({.name = "SOFTNESS", .value = text, .level = float(light.softness) / 20});
+    row({.name = "SHADOWS", .value = light.shadows ? "ON" : "OFF"});
+}
+
 // Beside the buttons of the pad.
 constexpr std::uint32_t LeftStick = 1u << 30, RightStick = 1u << 31;
 
@@ -262,14 +371,33 @@ void DrawHelp(const Canvas& c) {
     };
     static constexpr Help game[] = {{"ROTATE CAMERA", LeftStick}, {"PAN CAMERA", LeftStick, Square},
                                     {"ZOOM CAMERA", RightStick},  {"TILT CAMERA", L2, R2},
-                                    {"RESET CAMERA", L3},         {"SELECT SHIP", L1, R1}};
+                                    {"RESET CAMERA", L3},         {"SWITCH TAB", L1, R1}};
+    static constexpr Help used[] = {{"ADJUST LIGHT", Cross}, {"DELETE LIGHT", Square}, {"SWITCH TAB", L1, R1}};
+    static constexpr Help empty[] = {{"ADD LIGHT", Cross}, {"SWITCH TAB", L1, R1}};
+    const bool stage = page.Slot() >= 0 && page.Slots()[page.Slot()]->type == Light::Stage;
+    const Help light[] = {{"MOVE LIGHT", LeftStick},    {stage ? "AIM LIGHT" : "ROTATE CAMERA", RightStick},
+                          {"NEARER / FURTHER", L2, R2}, {"MOVE THE CAMERA", R1},
+                          {"LIGHT TO CAMERA", R3},      {"RESTORE DEFAULT", Square}};
+    static constexpr Help view[] = {{"ROTATE CAMERA", LeftStick}, {"PAN CAMERA", LeftStick, Square},
+                                    {"ZOOM CAMERA", RightStick},  {"TILT CAMERA", L2, R2},
+                                    {"RESET CAMERA", L3},         {"MOVE THE LIGHT", R1}};
     // The track camera stays in its place, the internal one in its ship.
     const int kind = Game().camera;
     std::span<const Help> rows = std::span<const Help>(game).subspan(kind == GameSettings::Close   ? 0
                                                                      : kind == GameSettings::Track ? 2
                                                                                                    : 5);
-    DrawButton(c, 826, 672, Cross);
-    c.Text(845, 672, White, "TAKE PHOTO", 24);
+    if (page.Slot() >= 0) {
+        rows = page.MovesCamera() ? std::span<const Help>(view) : std::span<const Help>(light);
+    } else if (page.CurrentTab() == Page::Tab::Lighting) {
+        const int row = page.Row();
+        rows = row == Page::SceneLight ? std::span<const Help>(empty).last(1)
+               : page.Slots()[row]     ? std::span<const Help>(used)
+                                       : std::span<const Help>(empty);
+    }
+    if (page.CurrentTab() != Page::Tab::Lighting) {
+        DrawButton(c, 826, 672, Cross);
+        c.Text(845, 672, White, "TAKE PHOTO", 24);
+    }
     DrawButton(c, 1031, 672, Triangle);
     c.Text(1050, 672, White, "HIDE UI", 24);
     DrawButton(c, 1168, 672, Circle);
@@ -301,7 +429,7 @@ void DrawPhoto(const Canvas& c) {
     c.Text(622, 672, White, "CANCEL", 24);
 }
 
-/// In the corner the page leaves free.
+/// In the corner no tab uses.
 void DrawPhotoNote(const Canvas& c) {
     if (!photo_note || std::chrono::steady_clock::now() > photo_note_until) {
         return;
@@ -309,6 +437,291 @@ void DrawPhotoNote(const Canvas& c) {
     const float width = c.Width(photo_note, 18);
     c.Bar(1240 - width - 36, 1240, 58, 18, Red);
     c.Text(1240 - width - 24, 58, White, photo_note, 18);
+}
+
+/// A place on the screen and its distance along the camera's forward axis.
+struct Spot {
+    float x, y, distance;
+};
+
+/// How much of the icon is in front of the scene there, from 0 to 1.
+float InFront(const Spot& spot) {
+    const int width = distances_width, height = width > 0 ? int(distances.size()) / width : 0;
+    const float x = (spot.x - picture.x) / picture.width * float(width) - 0.5f;
+    const float y = (spot.y - picture.y) / picture.height * float(height) - 0.5f;
+    if (!(x >= 0 && y >= 0 && x < float(width - 1) && y < float(height - 1))) {
+        return 1.0f;
+    }
+    const int left = int(x), top = int(y);
+    const float across = x - float(left), down = y - float(top);
+    const auto seen = [&](int i, int j) {
+        return distances[(top + j) * width + left + i] >= spot.distance * 0.99f - 0.02f ? 1.0f : 0.0f;
+    };
+    return (seen(0, 0) * (1 - across) + seen(1, 0) * across) * (1 - down) +
+           (seen(0, 1) * (1 - across) + seen(1, 1) * across) * down;
+}
+
+ImU32 Faded(ImU32 color, float shows) {
+    return (color & ~IM_COL32_A_MASK) | ImU32(float(color >> IM_COL32_A_SHIFT) * shows + 0.5f) << IM_COL32_A_SHIFT;
+}
+
+/// The parts of a line that are in front of the scene.
+void DrawLine(ImDrawList* draw, const Spot& from, const Spot& to, ImU32 color, float width, float unit) {
+    const float length = std::hypot(to.x - from.x, to.y - from.y);
+    const int steps = std::clamp(int(length / (2.0f * unit)), 1, 600);
+    const auto spot = [&](float part) { // the distance's inverse is even along a line on the screen
+        return Spot{from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part,
+                    1.0f / (1.0f / from.distance + (1.0f / to.distance - 1.0f / from.distance) * part)};
+    };
+    int start = -1; // of the part that is in front
+    for (int step = 0; step <= steps; ++step) {
+        const bool shows = step < steps && InFront(spot((float(step) + 0.5f) / float(steps))) > 0.5f;
+        if (shows && start < 0) {
+            start = step;
+        } else if (!shows && start >= 0) {
+            const Spot a = spot(float(start) / float(steps)), b = spot(float(step) / float(steps));
+            draw->AddLine({a.x, a.y}, {b.x, b.y}, IM_COL32(0, 0, 0, 110), (width + 1.6f) * unit);
+            draw->AddLine({a.x, a.y}, {b.x, b.y}, color, width * unit);
+            start = -1;
+        }
+    }
+}
+
+/// Lines of the scene.
+struct Scene {
+    ImDrawList* draw;
+    float unit;
+
+    static constexpr float Near = 0.1f;
+
+    [[nodiscard]] static Spot Project(const Vec3& view) {
+        return {picture.x + picture.width * 0.5f * (1.0f + view[0] * camera->scale_x / view[2]),
+                picture.y + picture.height * 0.5f * (1.0f - view[1] * camera->scale_y / view[2]), view[2]};
+    }
+    void Line(const Vec3& from, const Vec3& to, ImU32 color, float width) const {
+        Vec3 a = camera->ToView(from), b = camera->ToView(to);
+        if (a[2] < Near && b[2] < Near) {
+            return;
+        }
+        if (a[2] > b[2]) {
+            std::swap(a, b);
+        }
+        if (a[2] < Near) {
+            const float part = (Near - a[2]) / (b[2] - a[2]);
+            for (int i = 0; i < 3; ++i) {
+                a[i] += (b[i] - a[i]) * part;
+            }
+        }
+        DrawLine(draw, Project(a), Project(b), color, width, unit);
+    }
+};
+
+/// A light's icon as it looks when the camera faces it: the scene's own view stretches things towards
+/// the picture's edge and near the camera. Its place, its axis on the screen and, but for close up,
+/// its size are the scene's.
+class IconView {
+public:
+    /// `at` in front of the camera, `axis` of unit length, `size` half the icon's width.
+    IconView(ImDrawList* draw_, float unit_, const Vec3& at_, const Vec3& axis, float size) : draw{draw_}, unit{unit_}, at{at_} {
+        const Vec3 view = camera->ToView(at);
+        const float distance = std::sqrt(Dot(view, view));
+        const float flat = std::max(std::sqrt(view[0] * view[0] + view[2] * view[2]), 1e-4f);
+        forward = {view[0] / distance, view[1] / distance, view[2] / distance};
+        right = {view[2] / flat, 0, -view[0] / flat};
+        up = {forward[1] * right[2], forward[2] * right[0] - forward[0] * right[2], -forward[1] * right[0]};
+        middle = Scene::Project(view);
+        const float in_scene = picture.height * 0.5f * camera->scale_y / distance;
+        scale = std::min(in_scene, 36.0f * unit / size);
+        smaller = scale / in_scene;
+        depth = std::max(distance, 16.0f * size);
+        // Turned to go along the light's line in the scene.
+        const Vec3 way = Turn(axis);
+        const float x = Dot(way, right), y = Dot(way, up), length = std::sqrt(x * x + y * y);
+        const float scene_x = (way[0] * view[2] - view[0] * way[2]) * camera->scale_x * picture.width;
+        const float scene_y = (way[1] * view[2] - view[1] * way[2]) * camera->scale_y * picture.height;
+        const float turn = std::atan2(x * scene_y - y * scene_x, x * scene_x + y * scene_y) * std::min(length * 4, 1.0f);
+        cosine = std::cos(turn);
+        sine = std::sin(turn);
+    }
+    [[nodiscard]] Spot Project(const Vec3& world) const {
+        const Vec3 way = Turn({world[0] - at[0], world[1] - at[1], world[2] - at[2]});
+        const float x = Dot(way, right), y = Dot(way, up);
+        const float to_screen = scale * depth / std::max(depth + Dot(way, forward), depth * 0.1f);
+        return {middle.x + (x * cosine - y * sine) * to_screen, middle.y - (x * sine + y * cosine) * to_screen,
+                std::max(middle.distance + way[2] * smaller, Scene::Near)};
+    }
+    /// Whether a side at `centre` that looks along `out` is seen from its front.
+    [[nodiscard]] bool Sees(const Vec3& centre, const Vec3& out) const {
+        const Vec3 way = Turn({centre[0] - at[0], centre[1] - at[1], centre[2] - at[2]}), side = Turn(out);
+        return Dot(side, way) + Dot(side, forward) * depth < 0;
+    }
+    void Line(const Vec3& from, const Vec3& to, ImU32 color, float width) const {
+        DrawLine(draw, Project(from), Project(to), color, width, unit);
+    }
+    /// Three or four corners in a row around it.
+    void Face(std::span<const Vec3> corners, ImU32 fill, ImU32 edge) const {
+        constexpr int Parts = 32; // each corner of a part fades by itself
+        draw->PrimReserve(Parts * Parts * 6, (Parts + 1) * (Parts + 1));
+        const auto first = draw->_VtxCurrentIdx;
+        for (int j = 0; j <= Parts; ++j) {
+            for (int i = 0; i <= Parts; ++i) {
+                const float x = float(i) / Parts, y = float(j) / Parts;
+                Vec3 at_part;
+                for (int k = 0; k < 3; ++k) {
+                    const float top = corners[0][k] + (corners[1][k] - corners[0][k]) * x;
+                    const float bottom = corners.back()[k] + (corners[2][k] - corners.back()[k]) * x;
+                    at_part[k] = top + (bottom - top) * y;
+                }
+                const Spot spot = Project(at_part);
+                draw->PrimWriteVtx({spot.x, spot.y}, ImGui::GetFontTexUvWhitePixel(), Faded(fill, InFront(spot)));
+            }
+        }
+        for (int j = 0; j < Parts; ++j) {
+            for (int i = 0; i < Parts; ++i) {
+                const auto corner = first + j * (Parts + 1) + i;
+                for (const int step : {0, 1, Parts + 2, 0, Parts + 2, Parts + 1}) {
+                    draw->PrimWriteIdx(ImDrawIdx(corner + step));
+                }
+            }
+        }
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            Line(corners[i], corners[(i + 1) % corners.size()], edge, 1.2f);
+        }
+    }
+
+private:
+    [[nodiscard]] static Vec3 Turn(const Vec3& world) {
+        return {Dot(world, camera->right), Dot(world, camera->up), Dot(world, camera->forward)};
+    }
+
+    ImDrawList* draw;
+    float unit;
+    Vec3 at, right, up, forward; ///< the axes as the camera has them, forward to the light
+    Spot middle;
+    float scale, smaller, depth, cosine, sine;
+};
+
+/// Shows where a light stands, and a stage light's beam: its housing with four flaps, the inner and
+/// the outer width as rings, and a line to where it points.
+void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
+    if (!camera) {
+        return;
+    }
+    const Vec3 view = camera->ToView(light.position);
+    const int alpha = light.visible ? 255 : 110;
+    const ImU32 edge = Color(light.Tint(), alpha), fill = Color(light.Tint(), 80);
+    const float depth = std::max(std::abs(view[2]), 0.05f);
+    const float past = std::max(std::abs(view[0] * camera->scale_x), std::abs(view[1] * camera->scale_y)) / depth;
+    if (view[2] <= 0.05f || past > 1.0f) {
+        // Out of the picture: a diamond at the edge, on the side the light is.
+        const float to_edge = 0.96f / std::max(past, 1e-3f);
+        const Spot p = Scene::Project({view[0] * to_edge, view[1] * to_edge, depth});
+        const float r = 8.0f * unit;
+        const ImVec2 diamond[] = {{p.x, p.y - r}, {p.x + r, p.y}, {p.x, p.y + r}, {p.x - r, p.y}};
+        draw->AddConvexPolyFilled(diamond, 4, edge);
+        draw->AddPolyline(diamond, 4, IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, 1.5f * unit);
+    }
+    const Scene scene{draw, unit};
+    // Smaller with the distance, as things in the scene are; only far away it stays large enough to see.
+    const float in_scene = picture.height * 0.5f * camera->scale_y / std::sqrt(Dot(view, view));
+    const float size = std::max(0.3f, 11.0f * unit / in_scene);
+    // The light's own axes: right, up and forward.
+    const Vec3 f = light.type == Light::Stage ? light.direction : Vec3{0, 0, 1};
+    const float flat = std::max(std::sqrt(f[0] * f[0] + f[2] * f[2]), 1e-4f);
+    const Vec3 r{f[2] / flat, 0, -f[0] / flat};
+    const Vec3 u{f[1] * r[2], f[2] * r[0] - f[0] * r[2], -f[1] * r[0]};
+    const auto point = [&](float x, float y, float z) {
+        Vec3 out = light.position;
+        for (int i = 0; i < 3; ++i) {
+            out[i] += r[i] * x + u[i] * y + f[i] * z;
+        }
+        return out;
+    };
+    // The line is as long as the light reaches, and the rings stand on it.
+    const float range = float(light.range), reach = std::min(size * 8, range), cross = size * 0.6f;
+    if (light.type == Light::Stage) {
+        scene.Line(light.position, point(0, 0, range), edge, 1.2f);
+        scene.Line(point(-cross, 0, range), point(cross, 0, range), edge, 1.6f);
+        scene.Line(point(0, -cross, range), point(0, cross, range), edge, 1.6f);
+    }
+    // Around the camera the rest would only be in the way.
+    if (view[2] <= 0.05f || Dot(view, view) < 9.0f * size * size) {
+        return;
+    }
+    const IconView icon{draw, unit, light.position, f, size};
+    if (light.type == Light::Bulb) {
+        const Vec3 top = point(0, size * 1.3f, 0), bottom = point(0, -size * 1.3f, 0);
+        const Vec3 around[] = {point(size, 0, 0), point(0, 0, size), point(-size, 0, 0), point(0, 0, -size)};
+        for (int i = 0; i < 4; ++i) {
+            icon.Face(std::array{top, around[i], around[(i + 1) % 4]}, fill, edge);
+            icon.Face(std::array{bottom, around[i], around[(i + 1) % 4]}, fill, edge);
+        }
+        return;
+    }
+    constexpr int Parts = 48;
+    for (const int width : {light.inner, light.outer}) {
+        const float radius = reach * std::tan(float(width) * HalfDegree);
+        Vec3 last = point(radius, 0, reach);
+        for (int i = 1; i <= Parts; ++i) {
+            const float angle = 6.2831853f * float(i) / Parts;
+            const Vec3 next = point(radius * std::cos(angle), radius * std::sin(angle), reach);
+            // The inner beam in dots.
+            if (width == light.inner && light.inner != light.outer && i % 2) {
+                last = next;
+                continue;
+            }
+            icon.Line(last, next, edge, 1.6f);
+            if (width == light.outer && i % (Parts / 4) == 0) {
+                icon.Line(light.position, next, Color(light.Tint(), alpha / 2), 1.0f);
+            }
+            last = next;
+        }
+    }
+    // The housing, the beam leaves it at the light's position. Only the sides that are seen are drawn,
+    // each in its own shade, and the flaps before it when they are behind it.
+    const float back = -size * 2.2f, flap = size * 1.1f, open = size * 1.7f;
+    // Its corners in a row around it.
+    const float corner_x[] = {-size, size, size, -size, -size}, corner_y[] = {-size, -size, size, size, -size};
+    const Vec3 middle = point(0, 0, back * 0.5f);
+    const auto side = [&](const std::array<Vec3, 4>& corners, float shade) {
+        Vec3 centre, out;
+        for (int i = 0; i < 3; ++i) {
+            centre[i] = (corners[0][i] + corners[2][i]) * 0.5f;
+            out[i] = centre[i] - middle[i];
+        }
+        if (icon.Sees(centre, out)) {
+            Vec3 tint = light.Tint();
+            for (float& part : tint) {
+                part *= shade;
+            }
+            icon.Face(corners, Color(tint, light.visible ? 235 : 100), edge);
+        }
+    };
+    const auto flaps = [&] {
+        for (int i = 0; i < 4; ++i) {
+            const float x0 = corner_x[i], y0 = corner_y[i], x1 = corner_x[i + 1], y1 = corner_y[i + 1];
+            const bool level = y0 == y1; // a flap opens to its own side only
+            const auto outside = [&](float x, float y) {
+                return level ? point(x, y / size * open, flap) : point(x / size * open, y, flap);
+            };
+            icon.Face(std::array{point(x0, y0, 0), point(x1, y1, 0), outside(x1, y1), outside(x0, y0)}, fill, edge);
+        }
+    };
+    const bool front = icon.Sees(light.position, f);
+    if (!front) {
+        flaps();
+    }
+    side({point(-size, -size, back), point(size, -size, back), point(size, size, back), point(-size, size, back)}, 0.25f);
+    for (int i = 0; i < 4; ++i) {
+        const float x0 = corner_x[i], y0 = corner_y[i], x1 = corner_x[i + 1], y1 = corner_y[i + 1];
+        side({point(x0, y0, back), point(x1, y1, back), point(x1, y1, 0), point(x0, y0, 0)},
+             y0 != y1 ? 0.55f : y0 > 0 ? 0.75f : 0.35f);
+    }
+    // Where the light comes out.
+    side({point(-size, -size, 0), point(size, -size, 0), point(size, size, 0), point(-size, size, 0)}, 1.0f);
+    if (front) {
+        flaps();
+    }
 }
 
 } // namespace
@@ -323,6 +736,17 @@ void SetScene(bool photo, const std::optional<Camera>& now) {
     }
 }
 
+void SetDistances(std::span<const float> values, int width) {
+    std::scoped_lock lock{mutex};
+    distances.assign(values.begin(), values.end());
+    distances_width = width;
+}
+
+Vulkan::Photo::Lighting Lighting() {
+    std::scoped_lock lock{mutex};
+    return page.ToLighting();
+}
+
 std::optional<int> TakeRoll() {
     static std::optional<int> taken;
     std::scoped_lock lock{mutex};
@@ -333,8 +757,11 @@ std::optional<int> TakeRoll() {
 void Clear() {
     std::scoped_lock lock{mutex};
     camera.reset();
+    distances.clear();
+    distances_width = 0;
     page.Clear();
     page_open.store(false, std::memory_order_relaxed);
+    lights_open.store(false, std::memory_order_relaxed);
 }
 
 void SetFont(ImFont* bold) {
@@ -375,6 +802,10 @@ bool CancelsPhoto() {
     return cancels_photo.exchange(false);
 }
 
+bool ShowsLights() {
+    return lights_open.load(std::memory_order_relaxed);
+}
+
 bool ShowsHud() {
     return hud_shown.load(std::memory_order_relaxed);
 }
@@ -402,8 +833,21 @@ void Draw(ImDrawList* draw) {
     if (page.Bare()) {
         return;
     }
-    DrawHeading(canvas, "PHOTO MODE");
-    DrawGame(canvas);
+    const bool lighting = page.CurrentTab() == Page::Tab::Lighting;
+    if (const int at = page.Slot() >= 0 ? page.Slot() : page.Row(); lighting && at < MaxLamps && page.Slots()[at]) {
+        DrawIcon(draw, *page.Slots()[at], scale);
+    }
+    DrawTabs(canvas);
+    DrawHeading(canvas, page.Slot() >= 0 ? ("LIGHT " + std::to_string(page.Slot() + 1)).c_str()
+                        : lighting       ? "LIGHTING"
+                                         : "PHOTO MODE");
+    if (page.Slot() >= 0) {
+        DrawLight(canvas);
+    } else if (lighting) {
+        DrawList(canvas);
+    } else {
+        DrawGame(canvas);
+    }
     DrawHelp(canvas);
 }
 
@@ -432,6 +876,7 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
         page.OnPad(pad, time_us, photo_open, camera, game);
         hud_shown.store(game.hud, std::memory_order_relaxed);
         page_open.store(page.Open(), std::memory_order_relaxed);
+        lights_open.store(page.Open() && page.CurrentTab() == Page::Tab::Lighting, std::memory_order_relaxed);
     }
     *buttons = pad.buttons;
     axes[0] = pad.left_x;

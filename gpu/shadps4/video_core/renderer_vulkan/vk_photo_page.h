@@ -2,18 +2,20 @@
 // wipeout: the page the port draws in place of the game's photo mode list: its state, and what it
 // does with the pad. No Vulkan here, so tests/test_photo_page.cpp runs without a device.
 //
-// The game's own list stays alive below the page. The page moves the game's
+// The game's own list stays alive below the page. On the PHOTO MODE tab the page moves the game's
 // selection along with its own, one press for each row, and the game changes its values itself.
 // Every button the page uses is hidden from the game, and stays hidden until it is let go.
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_lamps.h"
 
 namespace Vulkan::Photo {
 
@@ -37,6 +39,7 @@ struct GameSettings {
     bool hud = false, motion_blur = true, depth_of_field = true;
     int exposure = 50, shutter = 70, aperture = 40, focus = 5; ///< percent
     int row = -1; ///< selected in the game's own list, -1 when not known
+    std::optional<Vec3> ship; ///< where the ship the camera looks at is
 
     /// From what the game works with (runtime_wipeout_photo_settings).
     [[nodiscard]] static GameSettings From(const float (&values)[5], const int (&choices)[4]) noexcept {
@@ -67,16 +70,25 @@ struct GameSettings {
 
 class Page {
 public:
+    enum class Tab : int { Game, Lighting, Tabs };
     /// The game's rows, then the page's own.
     enum GameRow : int {
         CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, Ship, Roll, GameRows
     };
-
+    enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
+    enum LightRow : int {
+        Type, Visibility, Brightness, InnerBeam, OuterBeam, Hue, Saturation, Range, Softness, Shadows,
+        LightRows
+    };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
         return row == Shutter                      ? game.motion_blur
                : row == Aperture || row == Focus ? game.depth_of_field
                                                  : row != Roll || game.camera != GameSettings::Internal;
+    }
+    /// A bulb has no beam.
+    [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
+        return light.type == Light::Stage || (row != InnerBeam && row != OuterBeam);
     }
 
     /// For each sample of the pad: takes what is the page's and leaves the game the rest.
@@ -88,7 +100,12 @@ public:
         if (time_us > roll_until) {
             roll.reset();
         }
+        const float seconds =
+            last_time && time_us > last_time ? std::min(float(time_us - last_time) / 1e6f, 0.05f) : 0;
+        last_time = time_us;
         std::uint32_t pressed = Pressed(raw.buttons, time_us);
+        // The page takes the buttons that leave photo mode, so it stays without a sign of it.
+        photo |= open && tab != Tab::Game;
         if (!photo) {
             open = false;
             reopen_at = 0;
@@ -100,12 +117,19 @@ public:
             if (!reset_at) { // photo mode is new: everything as it is the first time
                 // Not in the game's first frames of photo mode, which can miss it.
                 reset_at = time_us + 300'000;
+                slots = {};
+                scene = 100;
+                list_row = FirstSlot;
+                light_row = Brightness;
+                moves_camera = false;
             }
+            tab = Tab::Game;
+            slot = -1;
             bare = false;
             pressed = 0;
         }
         if (open) {
-            if (pressed & Cross) {
+            if ((pressed & Cross) && (bare || tab != Tab::Lighting)) {
                 photo_due = true;
                 pressed &= ~Cross;
             }
@@ -129,7 +153,13 @@ public:
                 }
                 roll.reset();
             }
-            OnGame(pressed, time_us, camera, game);
+            if (slot >= 0) {
+                OnLight(pressed, raw, seconds, camera, game);
+            } else if (tab == Tab::Lighting) {
+                OnList(pressed, camera, game);
+            } else {
+                OnGame(pressed, time_us, camera, game);
+            }
             Follow(time_us, game);
         }
         Hide(pad, raw, game);
@@ -149,12 +179,16 @@ public:
     [[nodiscard]] bool Open() const noexcept {
         return open;
     }
+    [[nodiscard]] Tab CurrentTab() const noexcept {
+        return tab;
+    }
     /// Hidden with Triangle: nothing of it shows, nor of the game's menu.
     [[nodiscard]] bool Bare() const noexcept {
         return bare;
     }
+    /// The row of the game's list, the slot list or the open light.
     [[nodiscard]] int Row() const noexcept {
-        return game_row;
+        return slot >= 0 ? light_row : tab == Tab::Game ? game_row : list_row;
     }
     /// The roll in degrees the camera is to have, while it is new.
     [[nodiscard]] std::optional<int> WantedRoll() const noexcept {
@@ -167,13 +201,38 @@ public:
     [[nodiscard]] int ShownRoll(const std::optional<Camera>& camera) const noexcept {
         return roll ? *roll : camera ? int(std::lround(camera->Roll())) : 0;
     }
-    /// The pause ended.
+    /// The open light, -1 for the list.
+    [[nodiscard]] int Slot() const noexcept {
+        return slot;
+    }
+    [[nodiscard]] bool MovesCamera() const noexcept {
+        return moves_camera;
+    }
+    [[nodiscard]] const std::array<std::optional<Light>, MaxLamps>& Slots() const noexcept {
+        return slots;
+    }
+    [[nodiscard]] int Scene() const noexcept {
+        return scene;
+    }
+    [[nodiscard]] Lighting ToLighting() const noexcept {
+        Lighting out;
+        for (const auto& light : slots) {
+            if (light && light->visible) {
+                out.lamps[out.count++] = light->ToLamp();
+            }
+        }
+        out.scene = float(scene) / 100.0f;
+        return out;
+    }
+    /// The pause ended: the lamps belong to its moment.
     void Clear() noexcept {
         *this = {};
     }
 
 private:
     static constexpr std::uint32_t Directions = Up | Down | Left | Right;
+    static constexpr std::uint32_t Faces = Triangle | Circle | Cross | Square;
+    static constexpr std::uint32_t All = Directions | Faces | L1 | R1 | L2 | R2 | L3 | R3 | Options;
 
     /// New presses, and a held direction again and again.
     std::uint32_t Pressed(std::uint32_t buttons, std::uint64_t now) noexcept {
@@ -193,13 +252,13 @@ private:
 
     /// Brings the game's selection to the page's with presses, until the game has it there: it can
     /// miss some. It is on the first row for the page's own ones. With FOCUS selected the game draws
-    /// a red line where the picture is sharp; that is for setting it, not for photos and the
-    /// bare picture.
+    /// a red line where the picture is sharp; that is for setting it, not for photos, the bare
+    /// picture and the other tabs.
     void Follow(std::uint64_t now, const GameSettings& game) noexcept {
         if (photo_due || takes_photo) {
             parked_until = now + 300'000;
         }
-        const bool parked = game_row == Focus && (bare || now < parked_until);
+        const bool parked = game_row == Focus && (tab != Tab::Game || bare || now < parked_until);
         const int wanted = game_row >= Ship || parked || to_close ? int(CameraKind) : game_row;
         if (game.row >= 0 && now >= arrives_at) {
             at_row = game.row;
@@ -241,8 +300,25 @@ private:
         return true;
     }
 
+    void SwitchTab(Tab to) noexcept {
+        tab = to;
+        roll.reset();
+    }
+
+    bool NextTab(std::uint32_t pressed) noexcept {
+        if (!(pressed & (L1 | R1))) {
+            return false;
+        }
+        constexpr int count = int(Tab::Tabs);
+        SwitchTab(Tab((int(tab) + (pressed & R1 ? 1 : count - 1)) % count));
+        return true;
+    }
+
     void OnGame(std::uint32_t pressed, std::uint64_t now, const std::optional<Camera>& camera,
                 const GameSettings& game) {
+        if (NextTab(pressed)) {
+            return;
+        }
         if (pressed & Circle) { // the game leaves photo mode
             open = false;
             reopen_at = now + 1'000'000;
@@ -264,16 +340,171 @@ private:
         }
     }
 
+    void OnList(std::uint32_t pressed, const std::optional<Camera>& camera, const GameSettings& game) {
+        if (NextTab(pressed)) {
+            return;
+        }
+        if (pressed & Circle) {
+            SwitchTab(Tab::Game);
+            return;
+        }
+        Step(list_row, pressed, ListRows);
+        if (list_row == SceneLight) {
+            scene = pressed & Square ? 100 : std::clamp(scene + Side(pressed) * 5, 0, 200);
+        } else {
+            auto& light = slots[list_row - FirstSlot];
+            if (pressed & Square) {
+                light.reset();
+            } else if ((pressed & Cross) && (light || camera)) {
+                if (!light) {
+                    // Beside the ship, towards it; the internal camera has none in front of it.
+                    Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
+                    if (ship[2] < 5.0f) {
+                        ship = {0.0f, -1.0f, 10.0f};
+                    }
+                    light.emplace().position = camera->ToWorld({ship[0] + 3.0f, ship[1] + 3.0f, ship[2] - 4.0f});
+                    Vec3 aim = camera->ToWorld(ship);
+                    for (int i = 0; i < 3; ++i) {
+                        aim[i] = (aim[i] - light->position[i]) / std::sqrt(34.0f);
+                    }
+                    light->direction = aim;
+                }
+                slot = list_row - FirstSlot;
+                light_row = Type;
+                moves_camera = false;
+            }
+        }
+    }
+
+    void OnLight(std::uint32_t pressed, const Pad& raw, float seconds,
+                 const std::optional<Camera>& camera, const GameSettings& game) {
+        Light& light = *slots[slot];
+        if (pressed & Circle) {
+            slot = -1;
+            return;
+        }
+        if (pressed & R1) {
+            moves_camera = !moves_camera;
+        }
+        if (camera && (pressed & R3)) {
+            light.position = camera->ToWorld({0.0f, 0.0f, Nearest});
+            light.direction = camera->forward;
+        }
+        do {
+            Step(light_row, pressed, LightRows);
+        } while (!HasRow(light, light_row));
+        const bool restore = (pressed & Square) && !moves_camera; // the camera pans with it
+        const int side = Side(pressed);
+        const Light standard;
+        const auto change = [&](int& value, int usual, int step, int low, int high) {
+            value = restore ? usual : std::clamp(value + side * step, low, high);
+        };
+        const auto turn = [&](bool& value) {
+            value = restore || (value != (side != 0 || (pressed & Cross)));
+        };
+        switch (light_row) {
+        case Type:
+            light.type = restore ? standard.type : (light.type + side + Light::Types) % Light::Types;
+            break;
+        case InnerBeam:
+            change(light.inner, standard.inner, 5, 5, 140);
+            light.outer = std::max(light.outer, light.inner);
+            break;
+        case OuterBeam:
+            change(light.outer, standard.outer, 5, 5, 140);
+            light.inner = std::min(light.inner, light.outer);
+            break;
+        case Visibility:
+            turn(light.visible);
+            break;
+        case Brightness:
+            change(light.brightness, standard.brightness, 5, 0, 100);
+            break;
+        case Hue:
+            light.hue = restore ? standard.hue : (light.hue + side * 5 + 360) % 360;
+            // A white lamp shows no hue.
+            if (side && light.saturation == 0) {
+                light.saturation = 100;
+            }
+            break;
+        case Saturation:
+            change(light.saturation, standard.saturation, 5, 0, 100);
+            break;
+        case Range:
+            change(light.range, standard.range, 1, 1, Light::Farthest);
+            break;
+        case Softness:
+            change(light.softness, standard.softness, 1, 0, 20);
+            break;
+        case Shadows:
+            turn(light.shadows);
+            break;
+        }
+        if (camera && !moves_camera) {
+            const Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
+            Move(light, raw, seconds, *camera, game.ship ? std::sqrt(Dot(ship, ship)) + PastShip : Farthest);
+            if (light.type == Light::Stage) {
+                const float side_way = Axis(raw.right_x);
+                // Kept while the stick is held, so that the beam can go all the way around.
+                if (side_way == 0.0f) {
+                    turn_way = light.TurnOnScreen(camera->right);
+                }
+                light.Aim(turn_way * side_way * 1.5f * seconds, -Axis(raw.right_y) * 1.5f * seconds);
+            }
+        }
+    }
+
+    /// As seen on the screen: the stick sideways and up, the triggers away and closer. It goes as far as
+    /// `limit` from the camera; one that is already further, as the camera has moved, stays there.
+    static void Move(Light& light, const Pad& raw, float seconds, const Camera& camera, float limit) {
+        const float x = Axis(raw.left_x), y = -Axis(raw.left_y);
+        const float in = Trigger(raw.r2) - Trigger(raw.l2);
+        if (x == 0.0f && y == 0.0f && in == 0.0f) {
+            return;
+        }
+        Vec3 view = camera.ToView(light.position);
+        const float start = std::sqrt(Dot(view, view));
+        const float distance = std::clamp(start, 2.0f, Farthest);
+        view[0] += x * distance * 0.6f * seconds;
+        view[1] += y * distance * 0.6f * seconds;
+        const float before = std::sqrt(Dot(view, view));
+        const float after = std::clamp(before + in * distance * seconds, Nearest, std::max(limit, start));
+        for (float& v : view) {
+            v *= before > 1e-3f ? after / before : 1.0f;
+        }
+        light.position = camera.ToWorld(view);
+    }
+
     void Hide(Pad& pad, const Pad& raw, const GameSettings& game) noexcept {
         std::uint32_t mask = 0;
-        if (open) {
-            mask = Up | Down | L3 | Triangle | Cross;
-            mask |= bare                         ? Left | Right | L1 | R1 | Circle
+        if (open && tab == Tab::Game) {
+            mask = Up | Down | L1 | R1 | L3 | Triangle | Cross;
+            mask |= bare                         ? Left | Right | Circle
                     : game_row != (game.row >= 0 ? game.row : at_row) ? Left | Right // another row's
                                                                       : 0;
+        } else if (open) {
+            mask = slot < 0 ? All & ~(L2 | R2 | R3) : moves_camera ? All & ~(L2 | R2 | Square) : All;
         }
         hidden = (hidden | mask) & (raw.buttons | mask);
         pad.buttons &= ~hidden;
+        // A trigger let go only a little is no button any more, but still turns the camera.
+        const auto trigger = [&](std::uint8_t& value, std::uint32_t button, bool& hide) {
+            hide = (mask & button) || (hide && value > 8);
+            if (hide) {
+                value = 0;
+                pad.buttons &= ~button;
+            }
+        };
+        trigger(pad.l2, L2, hide_l2);
+        trigger(pad.r2, R2, hide_r2);
+        if (open && slot >= 0 && !moves_camera) {
+            // The game turns its camera with the left stick, and zooms with the right one. The
+            // right one aims a stage light; a bulb leaves it for the camera.
+            const bool bulb = slots[slot]->type == Light::Bulb;
+            pad.left_x = bulb ? raw.right_x : 128;
+            pad.left_y = bulb ? raw.right_y : 128;
+            pad.right_x = pad.right_y = 128;
+        }
     }
 
     static void Step(int& row, std::uint32_t pressed, int rows) noexcept {
@@ -282,22 +513,40 @@ private:
     [[nodiscard]] static int Side(std::uint32_t pressed) noexcept {
         return (pressed & Right ? 1 : 0) - (pressed & Left ? 1 : 0);
     }
+    /// -1 to 1, squared so that a little is slow.
+    [[nodiscard]] static float Axis(std::uint8_t value) noexcept {
+        const float v = (float(value) - 128.0f) / 127.0f;
+        const float part = std::clamp((std::abs(v) - 0.12f) / 0.88f, 0.0f, 1.0f);
+        return std::copysign(part * part, v);
+    }
+    [[nodiscard]] static float Trigger(std::uint8_t value) noexcept {
+        const float part = std::clamp((float(value) - 12.0f) / 243.0f, 0.0f, 1.0f);
+        return part * part;
+    }
 
+    static constexpr float Nearest = 0.5f, Farthest = 60.0f, PastShip = 12.0f;
     static constexpr std::uint64_t Never = ~std::uint64_t(0);
 
     bool open = false;
     bool bare = false, takes_photo = false;
+    Tab tab = Tab::Game;
     int game_row = CameraKind; ///< selected on the page
     int at_row = CameraKind;   ///< and in the game, with the presses that are on their way
+    int list_row = FirstSlot, light_row = Brightness, slot = -1;
+    bool moves_camera = false;
+    float turn_way = 1; ///< of the light's aim, see TurnOnScreen
+    std::array<std::optional<Light>, MaxLamps> slots{};
+    int scene = 100; ///< percent
     bool photo_due = false;  ///< once the game has left FOCUS
     std::uint64_t parked_until = 0, settled_at = 0, arrives_at = 0;
     std::optional<int> roll;
     std::uint64_t roll_until = 0;
     std::uint32_t last_buttons = 0, hidden = 0, pulse = 0;
     int repeats = 0;
+    bool hide_l2 = false, hide_r2 = false;
     std::uint64_t reset_at = 0; ///< the camera, once after photo mode was opened
     bool to_close = false;      ///< CAMERA goes to CLOSE for it
-    std::uint64_t repeat_at = 0, reopen_at = 0, pulse_until = 0, pulse_next = 0;
+    std::uint64_t last_time = 0, repeat_at = 0, reopen_at = 0, pulse_until = 0, pulse_next = 0;
 };
 
 } // namespace Vulkan::Photo

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The page in photo mode: what it takes from the pad, and what reaches the game.
+// The lighting page of photo mode: what it takes from the pad, and what reaches the game.
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -13,9 +13,12 @@ namespace {
 
 Camera TestCamera() {
     Camera c;
+    c.position = {10, 20, 30};
     c.right = {1, 0, 0};
     c.up = {0, 1, 0};
     c.forward = {0, 0, 1};
+    c.scale_x = 1;
+    c.scale_y = 1.78f;
     return c;
 }
 
@@ -84,6 +87,12 @@ struct Player {
         c.up = {-s, k, 0};
         return c;
     }
+    /// Photo mode has just been opened: to the page's other tab.
+    void ToLighting() {
+        Hold({});
+        Press(R1);
+        assert(page.CurrentTab() == Page::Tab::Lighting);
+    }
     /// What the game gets while the button is down.
     std::uint32_t Press(std::uint32_t button) {
         const auto down = Hold({.buttons = button}).buttons;
@@ -92,6 +101,10 @@ struct Player {
         return down;
     }
 };
+
+bool Near(float a, float b) {
+    return std::abs(a - b) < 1e-3f;
+}
 
 } // namespace
 
@@ -108,7 +121,7 @@ int main() {
     { // The page opens with photo mode, and Circle leaves both.
         Player p;
         p.Hold({});
-        assert(p.page.Open() && p.page.Row() == 0);
+        assert(p.page.Open() && p.page.CurrentTab() == Page::Tab::Game && p.page.Row() == 0);
         assert(p.Press(Circle) == Circle && !p.page.Open());
         p.photo = false;
         p.Hold({}, 100);
@@ -178,12 +191,21 @@ int main() {
         assert(p.first_resets == 0);
         p.Hold({}, 5000);
         assert(p.first_resets == 1 && p.resets == 0);
+        p.ToLighting();
+        p.Hold({}, 1000);
+        assert(p.first_resets == 1 && p.resets == 0);
+        p.Press(Down);
+        p.Press(Cross);
+        assert(p.page.ToLighting().count == 1);
+        p.Press(Circle);
+        p.Press(Circle);
+        assert(p.page.ToLighting().count == 1);
         p.Press(Circle);
         p.photo = false;
         p.Hold({}, 100);
         p.photo = true;
         p.Hold({}, 1000);
-        assert(p.first_resets == 2 && p.resets == 0);
+        assert(p.first_resets == 2 && p.resets == 0 && p.page.ToLighting().count == 0);
     }
     { // From another camera it goes to CLOSE first, also with another row selected in the game.
         for (const int first_row : {0, 3}) {
@@ -245,6 +267,8 @@ int main() {
             assert(p.row == Page::Focus && p.page.Row() == Page::Focus);
         };
         there_and_back(Triangle, Triangle);
+        there_and_back(R1, L1);
+        there_and_back(L1, R1);
         p.Press(Cross);
         bool taken = false;
         for (int t = 0; t < 60 && !taken; ++t) {
@@ -274,10 +298,175 @@ int main() {
         for (const auto b : {Down, Right, R1, Cross}) {
             assert(p.Press(b) == 0);
         }
-        assert(p.page.Row() == 0);
+        assert(p.page.Row() == 0 && p.page.CurrentTab() == Page::Tab::Game);
         assert(p.Press(Triangle) == 0 && !p.page.Bare() && p.resets == 0);
         p.Press(Triangle);
         assert(p.Press(Circle) == 0 && !p.page.Bare() && p.page.Open());
     }
+    { // The slot list hides its buttons; Circle goes back to the first tab.
+        Player p;
+        p.ToLighting();
+        for (const auto b : {Up, Down, Square, Left, Options, Cross}) {
+            assert(p.Press(b) == 0);
+        }
+        p.Press(Circle);
+        assert(p.page.Slot() < 0 && p.page.CurrentTab() == Page::Tab::Lighting);
+        assert(p.Hold({.buttons = Circle}, 600).buttons == 0 && p.page.CurrentTab() == Page::Tab::Game && p.page.Open());
+    }
+    { // A lamp: added in front of the camera, changed, deleted.
+        Player p;
+        p.ToLighting();
+        assert(!p.page.ToLighting().Changes());
+        assert(p.Press(Cross) == 0 && p.page.Slot() == 0);
+        auto lighting = p.page.ToLighting();
+        assert(lighting.count == 1);
+        assert(Near(lighting.lamps[0].position[2], 36.0f) && Near(lighting.lamps[0].color[0], 17.5f));
+        // A stage light aims from its place to where the ship is.
+        const auto& aim = lighting.lamps[0].direction;
+        assert(Near(Dot(aim, aim), 1.0f) && aim[0] < 0 && aim[1] < 0 && aim[2] > 0);
+        assert(Near(lighting.lamps[0].inner, std::cos(0.174533f)) && lighting.lamps[0].inner > lighting.lamps[0].outer);
+        p.Press(Down);
+        p.Press(Down);
+        assert(p.page.Row() == Page::Brightness);
+        p.Press(Right);
+        assert(p.page.Slots()[0]->brightness == 55);
+        p.Hold({.buttons = Right}, 1000); // repeats
+        assert(p.page.Slots()[0]->brightness > 80);
+        p.Hold({});
+        p.Press(Square);
+        assert(p.page.Slots()[0]->brightness == 50);
+        p.Press(Down);
+        assert(p.page.Row() == Page::InnerBeam);
+        p.Press(Down);
+        p.Hold({.buttons = Left}, 3000); // the outer beam takes the inner along
+        p.Hold({});
+        assert(p.page.Slots()[0]->outer == 5 && p.page.Slots()[0]->inner == 5);
+        p.Press(Down);
+        p.Press(Left); // hue 355, and the white lamp gets a colour
+        assert(p.page.Slots()[0]->hue == 355 && p.page.Slots()[0]->saturation == 100);
+        for (int i = 0; i < 5; ++i) {
+            p.Press(Up);
+        }
+        assert(p.page.Row() == Page::Type);
+        p.Press(Right); // a bulb shines everywhere and has no beam rows
+        assert(p.page.Slots()[0]->type == Light::Bulb && p.page.ToLighting().lamps[0].outer < -2.5f);
+        p.Press(Down);
+        p.Press(Down);
+        p.Press(Down);
+        assert(p.page.Row() == Page::Hue);
+        p.Press(Up);
+        p.Press(Up);
+        assert(p.page.Row() == Page::Visibility);
+        p.Press(Cross);
+        assert(!p.page.Slots()[0]->visible && p.page.ToLighting().count == 0);
+        p.Press(Square);
+        assert(p.page.Slots()[0]->visible);
+        assert(p.Press(Circle) == 0 && p.page.Open() && p.page.Slot() == -1);
+        p.Press(Square);
+        assert(!p.page.Slots()[0] && !p.page.ToLighting().Changes());
+    }
+    { // A new lamp is beside the ship, however far that is; with none in front, near the camera.
+        Player p;
+        p.ToLighting();
+        p.game.ship = TestCamera().ToWorld({5, -20, 200});
+        p.Press(Cross);
+        assert(Near(p.page.Slots()[0]->position[0], 18) && Near(p.page.Slots()[0]->position[1], 3));
+        assert(Near(p.page.Slots()[0]->position[2], 226));
+        p.Press(Circle);
+        p.Press(Square);
+        p.game.ship = TestCamera().position;
+        p.Press(Cross);
+        assert(Near(p.page.Slots()[0]->position[2], 36));
+    }
+    { // Moving it: left stick on the screen, triggers in and out, right stick to the game's camera.
+        Player p;
+        p.ToLighting();
+        p.Press(Cross);
+        const auto at = [&] { return TestCamera().ToView(p.page.Slots()[0]->position); };
+        const auto length = [](const Vec3& v) { return std::sqrt(Dot(v, v)); };
+        const Vec3 start = at();
+        const Vec3 aim = p.page.Slots()[0]->direction;
+        assert((p.Hold({.right_x = 255}, 200) == Pad{}));
+        assert(p.page.Slots()[0]->direction[0] > aim[0] + 0.1f && Near(p.page.Slots()[0]->direction[1], aim[1]));
+        p.Hold({.right_y = 0}, 200);
+        assert(p.page.Slots()[0]->direction[1] > aim[1] + 0.1f);
+        // Held, it goes around until it points at the camera; then right is still right on the screen.
+        const auto beam = [&] { return p.page.Slots()[0]->direction; };
+        for (int i = 0; i < 400 && beam()[2] > -0.6f; ++i) {
+            p.Hold({.right_x = 255}, 16);
+        }
+        assert(beam()[2] <= -0.6f);
+        p.Hold({}, 50);
+        const float toward = beam()[0];
+        p.Hold({.right_x = 255}, 100);
+        assert(beam()[0] > toward + 0.05f && beam()[2] < 0);
+        p.Press(Right); // a bulb
+        Pad game = p.Hold({.left_x = 255, .right_x = 200, .right_y = 40}, 200);
+        assert((game == Pad{.left_x = 200, .left_y = 40}));
+        assert(at()[0] > start[0] + 0.5f && Near(at()[1], start[1]) && Near(at()[2], start[2]));
+        p.Hold({.left_y = 0}, 200);
+        assert(at()[1] > start[1] + 0.5f);
+        const Vec3 before = at();
+        game = p.Hold({.buttons = R2, .r2 = 255}, 200);
+        assert(game == Pad{});
+        assert(length(at()) > length(before) + 1.0f);
+        assert(Near(at()[0] / at()[2], before[0] / before[2])); // stays in place on the screen
+        // Not much further than the ship, when that is known; pushed on, it stays there.
+        p.game.ship = TestCamera().ToWorld({0, 0, 8});
+        p.Hold({.buttons = R2, .r2 = 255}, 5'000);
+        assert(Near(length(at()), 20.0f));
+        p.Hold({.left_x = 255}, 500);
+        assert(Near(length(at()), 20.0f));
+        // The camera came closer to its ship: the light does not jump, and still comes nearer.
+        p.game.ship = TestCamera().ToWorld({0, 0, 3});
+        p.Hold({.buttons = R2, .left_x = 0, .r2 = 255}, 100);
+        assert(length(at()) > 19.5f && length(at()) < 20.1f);
+        p.Hold({.buttons = L2, .l2 = 255}, 100);
+        assert(length(at()) < 19.5f);
+        p.game.ship.reset();
+        p.Hold({.buttons = R2, .r2 = 255}, 5'000);
+        assert(Near(length(at()), 60.0f));
+        p.Hold({.buttons = L2, .l2 = 255}, 10'000);
+        assert(length(at()) > 0.45f && length(at()) < 0.6f);
+        // Back to the list with the trigger still held: the game does not tilt.
+        p.Hold({.buttons = L2 | Circle, .l2 = 255});
+        assert(p.page.Slot() == -1 && (p.Hold({.buttons = L2, .l2 = 255}) == Pad{}));
+        p.Hold({});
+        assert((p.Hold({.buttons = L2, .l2 = 255}) == Pad{.buttons = L2, .l2 = 255}));
+    }
+    { // R1 gives the sticks to the camera, R3 brings the lamp there.
+        Player p;
+        p.ToLighting();
+        p.Press(Cross);
+        const Vec3 start = p.page.Slots()[0]->position;
+        assert(p.Press(R1) == 0 && p.page.MovesCamera());
+        const Pad sticks{.left_x = 255, .right_y = 0, .r2 = 90};
+        assert(p.Hold(sticks, 200) == sticks && p.page.Slots()[0]->position == start);
+        assert(p.Press(R3) == 0 && Near(p.page.Slots()[0]->position[2], 30.5f));
+        assert(p.page.Slots()[0]->direction == TestCamera().forward);
+    }
+    { // The game's own light.
+        Player p;
+        p.ToLighting();
+        p.Press(Up);
+        assert(p.page.Row() == Page::SceneLight);
+        p.Press(Left);
+        assert(p.page.Scene() == 95 && p.page.ToLighting().Changes());
+        p.page.Clear();
+        assert(!p.page.Open() && !p.page.ToLighting().Changes());
+    }
+    Light light;
+    light.saturation = 100;
+    assert((light.Tint() == Vec3{1, 0, 0}));
+    assert(Near(light.ToLamp().color[0], 17.5f) && light.ToLamp().color[1] == 0.0f);
+    light.saturation = 50; // half on the screen is a fifth of the light
+    assert(std::abs(light.ToLamp().color[1] / light.ToLamp().color[0] - 0.214f) < 0.001f);
+    light.saturation = 0;
+    assert(light.ToLamp().color[0] == light.ToLamp().color[2]);
+    light.saturation = 100;
+    light.hue = 120;
+    assert((light.Tint() == Vec3{0, 1, 0}));
+    light.hue = 240;
+    assert((light.Tint() == Vec3{0, 0, 1}));
     std::puts("photo page: ok");
 }
