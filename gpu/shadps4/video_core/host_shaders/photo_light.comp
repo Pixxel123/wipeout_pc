@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: up to five lamps, round or with a beam, placed in photo mode, added to the finished linear scene colour
+// before the game's exposure and bloom, and the level of the game's own light. The normal comes from the
+// depth of the neighbouring pixels, and the surface colour is guessed from the lit one.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#ifdef DEPTH_MS
+// Photo mode draws its scene with four samples a pixel; the first stands for the pixel.
+layout(binding = 0) uniform texture2DMS depth_tex;
+#else
+layout(binding = 0) uniform texture2D depth_tex;
+#endif
+layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
+
+layout(binding = 2) uniform samplerCubeArrayShadow shadow_maps; // around the lamps, world axes
+
+const float HalfWhite = 0.3; // the scene brightness at which a surface counts as half white
+
+struct Lamp {
+    vec4 position;     // from the camera, in the world's axes; w: range
+    vec4 color;
+    vec2 shadow_param; // its map's depth = x + y / distance along the face's axis; 0: no shadows
+    float inner;       // the cosine at which the beam starts to fade
+    vec4 direction;    // of the beam; w: the cosine at which it ends
+};
+
+layout(binding = 3, std140) uniform Constants { // vk_photo_light.cpp
+    Lamp lamps[5];
+    vec4 axes[3];     // the camera's right, up and forward in the world
+    vec2 view_scale;  // camera x and y at distance 1 for clip 1
+    vec2 depth_param; // depth = x + y / distance
+    ivec2 size;
+    int count;
+    float scene; // level of the game's own light
+    float brightest; // the game shows no more of a channel
+};
+
+vec3 ViewPosition(ivec2 pixel) {
+    pixel = clamp(pixel, ivec2(0), size - 1);
+    const float depth = texelFetch(depth_tex, pixel, 0).r;
+    const float distance_ = depth_param.y / min(depth - depth_param.x, -1e-7);
+    const vec2 clip = (vec2(pixel) + 0.5) / vec2(size) * 2.0 - 1.0;
+    return vec3(clip.x * view_scale.x, -clip.y * view_scale.y, 1.0) * distance_;
+}
+
+// Along each axis the neighbour closer in depth: the other may lie on another surface.
+vec3 Slope(ivec2 pixel, vec3 centre, ivec2 step_) {
+    const vec3 next = ViewPosition(pixel + step_) - centre;
+    const vec3 last = centre - ViewPosition(pixel - step_);
+    return abs(next.z) < abs(last.z) ? next : last;
+}
+
+// 1 where nothing stands between the lamp and the surface.
+float Reached(int lamp, vec3 centre, vec3 normal) {
+    const vec2 param = lamps[lamp].shadow_param;
+    if (param.x == 0.0) {
+        return 1.0;
+    }
+    vec3 ray = centre - lamps[lamp].position.xyz;
+    // One texel of the map at this distance: the surface must not shadow itself.
+    const float texel = 2.0 * length(ray) / float(textureSize(shadow_maps, 0).x);
+    ray += normal * (1.5 * texel + 0.01);
+    const vec3 along = abs(ray);
+    const float axis = max(along.x, max(along.y, along.z));
+    return texture(shadow_maps, vec4(ray, float(lamp)), param.x + param.y / axis);
+}
+
+vec3 ToWorld(vec3 v) {
+    return axes[0].xyz * v.x + axes[1].xyz * v.y + axes[2].xyz * v.z;
+}
+
+// How much of a lamp shines this way: 0 out of its range and beam.
+float Beam(Lamp lamp, vec3 to_light) {
+    const float dist2 = dot(to_light, to_light);
+    if (dist2 >= lamp.position.w * lamp.position.w) {
+        return 0.0;
+    }
+    return smoothstep(lamp.direction.w, lamp.inner,
+                      -dot(lamp.direction.xyz, to_light) * inversesqrt(max(dist2, 1e-6)));
+}
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    vec3 centre = ViewPosition(pixel);
+    // Most pixels are out of every lamp's beam: they stay as they are, and need no surface.
+    const vec3 place = ToWorld(centre);
+    bool near = scene != 1.0;
+    for (int i = 0; i < count && !near; ++i) {
+        near = Beam(lamps[i], lamps[i].position.xyz - place) > 0.0;
+    }
+    if (!near) {
+        return;
+    }
+    // At the frame's edge both neighbours can be the pixel itself.
+    const bvec2 low = lessThan(pixel, ivec2(1)), high = greaterThanEqual(pixel, size - 1);
+    const vec3 dx = low.x ? ViewPosition(pixel + ivec2(1, 0)) - centre
+                  : high.x ? centre - ViewPosition(pixel - ivec2(1, 0))
+                           : Slope(pixel, centre, ivec2(1, 0));
+    const vec3 dy = low.y ? ViewPosition(pixel + ivec2(0, 1)) - centre
+                  : high.y ? centre - ViewPosition(pixel - ivec2(0, 1))
+                           : Slope(pixel, centre, ivec2(0, 1));
+    vec3 normal = cross(dx, dy);
+    normal *= inversesqrt(max(dot(normal, normal), 1e-20));
+    if (dot(normal, centre) > 0.0) {
+        normal = -normal; // towards the camera
+    }
+    centre = place;
+    normal = ToWorld(normal);
+    const vec3 lit = imageLoad(color_img, pixel).rgb;
+    const vec3 surface = lit / (max(lit.r, max(lit.g, lit.b)) + HalfWhite);
+    vec3 added = vec3(0.0);
+    float tinted = 0.0; // how much of it is from coloured lamps, times their saturation
+    for (int i = 0; i < count; ++i) {
+        const Lamp lamp = lamps[i];
+        const vec3 to_light = lamp.position.xyz - centre;
+        const float dist2 = dot(to_light, to_light);
+        const float range2 = lamp.position.w * lamp.position.w;
+        const float facing = dot(normal, to_light) * inversesqrt(max(dist2, 1e-6));
+        if (facing <= 0.0) {
+            continue;
+        }
+        const float beam = Beam(lamp, to_light);
+        if (beam <= 0.0) {
+            continue;
+        }
+        const float reached = beam * Reached(i, centre, normal);
+        if (reached <= 0.0) {
+            continue;
+        }
+        const float edge = dist2 / range2;
+        // Fades over the whole range, not as a real lamp: a weak light reaches as far as a strong one.
+        const float end = 1.0 - edge * edge * edge * edge;
+        const float fade = end * end / (1.0 + 4.0 * edge);
+        const vec3 light = surface * lamp.color.rgb * (reached * facing * fade);
+        const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
+        const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
+        added += light;
+        tinted += max(light.r, max(light.g, light.b)) * (1.0 - least / max(most, 1e-6));
+    }
+    vec3 result = lit * scene + added;
+    // The game cuts each channel off by itself, which turns a strong coloured light white. This keeps
+    // its hue. White lamps burn out as the game's own lights do.
+    const float full = max(result.r, max(result.g, result.b));
+    if (tinted > 0.0 && full > brightest) {
+        const float strength = max(added.r, max(added.g, added.b));
+        result *= mix(1.0, brightest / full, smoothstep(0.0, 0.25, tinted / strength));
+    }
+    if (result != lit) {
+        imageStore(color_img, pixel, vec4(result, 0.0));
+    }
+}

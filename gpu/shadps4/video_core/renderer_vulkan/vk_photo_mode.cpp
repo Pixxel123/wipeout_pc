@@ -10,10 +10,23 @@
 
 namespace Vulkan {
 
+PhotoMode::PhotoMode(const Instance& instance, Scheduler& scheduler,
+                     VideoCore::TextureCache& texture_cache_, VideoCore::BufferCache& buffer_cache,
+                     Runtime& runtime)
+    : texture_cache{texture_cache_}, light{instance, scheduler, texture_cache_, buffer_cache, runtime},
+      depth{instance, scheduler, runtime} {}
+
 bool PhotoMode::Enabled() noexcept {
     // Not in the constructor: the game may not be loaded then.
     int all = 0;
     return known || (known = runtime_wipeout_photo_frames(&all) >= 0);
+}
+
+void PhotoMode::OnFinishedScene() {
+    if (PhotoPage::ShowsLights() && !shot.Active() && scene.depth && scene.camera) {
+        depth.Read(texture_cache.GetImage(scene.depth), *scene.camera);
+    }
+    light.Apply(scene, shot.Active());
 }
 
 void PhotoMode::OnFrame(bool paused) {
@@ -22,19 +35,25 @@ void PhotoMode::OnFrame(bool paused) {
     if (mode.Active() != was_active) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
         PhotoPage::Clear();
+        if (was_active) {
+            light.Close();
+        }
     }
-    PhotoPage::SetScene(mode.Shown(), camera);
+    PhotoPage::SetScene(mode.Shown(), scene.camera);
+    if (mode.Active() && PhotoPage::ShowsLights()) {
+        light.Prepare();
+    }
     if (const auto roll = PhotoPage::TakeRoll(); roll && mode.Shown()) {
         runtime_wipeout_set_photo_roll(float(*roll));
         runtime_wipeout_restart_photo();
     }
     TakePhoto();
-    scene_depth = {};
-    camera.reset();
+    light.OnFrame(mode.Shown() && !shot.Active());
+    scene = {};
 }
 
 std::array<float, 2> PhotoMode::Shift(VideoCore::ImageId depth) const {
-    if (!shot.Active() || !depth || depth != scene_depth) {
+    if (!shot.Active() || !depth || depth != scene.depth) {
         return {};
     }
     return Photo::ToScene(shot.Shift(), texture_cache.GetImage(depth).info.size.width);
@@ -70,6 +89,7 @@ void PhotoMode::TakePhoto() {
     PhotoPage::SetPhotoProgress(shot.Progress(all));
     switch (shot.OnFrame(frame > 0 && frame >= all, Photo::wanted_part.load() < 0)) {
     case Photo::Shot::Step::Restart:
+        light.PictureStarted();
         runtime_wipeout_restart_photo();
         break;
     case Photo::Shot::Step::Capture:
