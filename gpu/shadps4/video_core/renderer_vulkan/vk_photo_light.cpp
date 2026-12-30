@@ -12,6 +12,7 @@
 #include "photo_game.h"
 #include "photo_page.h"
 #include "photo_picture.h"
+#include "photo_rewind.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/host_shaders/photo_light_comp.h"
 #include "video_core/host_shaders/photo_light_ms_comp.h"
@@ -104,12 +105,12 @@ void PhotoLight::Close() {
 void PhotoLight::OnFrame(u32 surfaces, u32 pending, bool blends) {
     // The picture's first frames were lit without some surfaces: take it again.
     const bool all_known = surfaces > 0 && pending == 0;
-    if (all_known && !surfaces_known && !preview) {
+    if (all_known && !surfaces_known && !PhotoPicture::Moving() && !preview) {
         PictureStarted();
         runtime_wipeout_restart_photo();
     }
     surfaces_known = all_known;
-    PhotoPicture::Hold(preview && blends);
+    PhotoPicture::Hold(preview && !winds && blends);
     material.OnFrame();
     shadow.Clear();
 }
@@ -122,6 +123,16 @@ bool PhotoLight::Moving(const Photo::Camera& camera, int frame, int all, bool ch
         rest = 250ms;
         finished_frames = 0;
         return preview = true;
+    }
+    if (PhotoPicture::Moving()) { // it starts the picture again itself
+        winds = preview = true;
+        finished_frames = 0;
+        last_camera = camera;
+        return true;
+    }
+    if (std::exchange(winds, false)) {
+        preview = false;
+        settled = now;
     }
     // While a lamp or the camera moves, and for a rest after it, the game is to show its frames as
     // they are (PhotoPicture::Hold), and starts its picture again once that ends, with all of the
@@ -162,8 +173,14 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         return;
     }
     const auto wanted = PhotoPage::Lighting();
-    const bool changed = wanted != shown;
-    if (changed) {
+    // The past that is shown moves as a lamp does.
+    const int back = PhotoRewind::Shown();
+    const bool wound = back != std::exchange(shown_back, back);
+    const bool changed = wanted != shown || wound;
+    if (wound) {
+        moved_casters = 4; // the game is a few frames ahead of this thread
+    }
+    if (wanted != shown) {
         shown = wanted;
         if (!shown.Changes()) {
             runtime_wipeout_restart_photo();
@@ -230,6 +247,10 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
             out.shadow_param = PhotoShadow::DepthParam(lamp.range);
             views[n] = {.position = position, .range = lamp.range, .frame = moving ? 0 : frame};
         }
+    }
+    if (moved_casters > 0) {
+        --moved_casters;
+        shadow.Forget();
     }
     shadow.Render(std::span{views}.first(shown.count));
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.

@@ -5,6 +5,7 @@
 
 #include "photo_game.h"
 #include "photo_page.h"
+#include "photo_picture.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/texture_cache.h"
 
@@ -83,6 +84,10 @@ void PhotoMode::TakePhoto() {
         runtime_wipeout_restart_photo();
     }
     ShowShot();
+    if (shot.Active() && PhotoPicture::Moving()) {
+        PhotoPicture::Settle(); // the shot starts its pictures itself, from the next frame on
+        return;
+    }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
     const bool taking = shot.Active();

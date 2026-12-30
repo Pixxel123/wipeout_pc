@@ -3,11 +3,17 @@
 #include "photo_picture.h"
 
 #include <atomic>
+#include <chrono>
 
 namespace PhotoPicture {
 namespace {
 
-std::atomic<bool> wants_hold{false};
+using Clock = std::chrono::steady_clock;
+
+/// This long after the last move the picture is blended again, with its motion blur.
+constexpr std::chrono::seconds Rest{2};
+Clock::time_point last_move;
+std::atomic<bool> moving{false}, wants_hold{false};
 bool held = false, reset = false; ///< `reset`: the settings, since photo mode was opened
 
 } // namespace
@@ -15,12 +21,16 @@ bool held = false, reset = false; ///< `reset`: the settings, since photo mode w
 void OnFrame() {
     const bool photo = runtime_wipeout_paused() != 0 && runtime_wipeout_photo_open() != 0;
     if (!photo) {
-        held = reset = false;
+        moving = held = reset = false;
         return;
     }
     reset = reset || runtime_wipeout_reset_photo_settings() != 0;
+    if (moving && Clock::now() - last_move > Rest) {
+        moving = false;
+        runtime_wipeout_restart_photo(); // all of its frames in full quality
+    }
     const bool hold = wants_hold;
-    if (hold) {
+    if (moving || hold) {
         runtime_wipeout_show_live(); // every frame
     } else if (held) {
         runtime_wipeout_restart_photo();
@@ -28,6 +38,16 @@ void OnFrame() {
     held = hold;
 }
 
+void Moved() {
+    last_move = Clock::now();
+    moving = true;
+}
+bool Moving() {
+    return moving;
+}
+void Settle() {
+    moving = false;
+}
 void Hold(bool hold) {
     wants_hold = hold;
 }

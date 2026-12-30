@@ -68,9 +68,16 @@ struct GameSettings {
     }
 };
 
+/// The race's last moments, in steps.
+struct Past {
+    static constexpr int Second = 30, Tap = 3; ///< steps
+    int steps = 0; ///< there are to go back
+    int shown = 0; ///< the race is now
+};
+
 class Page {
 public:
-    enum class Tab : int { Game, Lighting, Tabs };
+    enum class Tab : int { Game, Lighting, Rewind, Tabs };
     /// The game's rows, then the page's own.
     enum GameRow : int {
         CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, Ship, Roll, GameRows
@@ -94,7 +101,7 @@ public:
     /// For each sample of the pad: takes what is the page's and leaves the game the rest.
     /// `photo`: photo mode is open. `camera`: the last frame's.
     void OnPad(Pad& pad, std::uint64_t time_us, bool photo, const std::optional<Camera>& camera,
-               const GameSettings& game) {
+               const GameSettings& game, const Past& past) {
         const Pad raw = pad;
         // Shown for a moment, as the camera here is a few frames old.
         if (time_us > roll_until) {
@@ -110,6 +117,8 @@ public:
             open = false;
             reopen_at = 0;
             game_row = at_row = 0; // where the game's list starts, too
+            back = 0;
+            leave = 0;
             photo_due = false;
             reset_at = 0;
         } else if (!open && time_us >= reopen_at) {
@@ -127,6 +136,21 @@ public:
             slot = -1;
             bare = false;
             pressed = 0;
+        }
+        // The race has to be in the present before the game goes on with it.
+        if (open && (back || past.shown) && (pressed & (Options | Circle)) && !bare && tab == Tab::Game) {
+            leave = pressed & Options ? Options : Circle;
+            back = 0;
+        }
+        if (leave) {
+            pressed = 0;
+            if (!past.shown && Pulse(leave, time_us)) {
+                if (leave == Circle) {
+                    open = false;
+                    reopen_at = time_us + 1'000'000;
+                }
+                leave = 0;
+            }
         }
         if (open) {
             if ((pressed & Cross) && (bare || tab != Tab::Lighting)) {
@@ -157,6 +181,8 @@ public:
                 OnLight(pressed, raw, seconds, camera, game);
             } else if (tab == Tab::Lighting) {
                 OnList(pressed, camera, game);
+            } else if (tab == Tab::Rewind) {
+                OnRewind(pressed, raw, seconds, past);
             } else {
                 OnGame(pressed, time_us, camera, game);
             }
@@ -197,6 +223,10 @@ public:
     /// Whether a photo is to be taken, once for each press of Cross.
     [[nodiscard]] bool TakePhoto() noexcept {
         return std::exchange(takes_photo, false);
+    }
+    /// How many steps back the race is to be.
+    [[nodiscard]] int Back() const noexcept {
+        return back;
     }
     [[nodiscard]] int ShownRoll(const std::optional<Camera>& camera) const noexcept {
         return roll ? *roll : camera ? int(std::lround(camera->Roll())) : 0;
@@ -312,6 +342,27 @@ private:
         constexpr int count = int(Tab::Tabs);
         SwitchTab(Tab((int(tab) + (pressed & R1 ? 1 : count - 1)) % count));
         return true;
+    }
+
+    /// Left and right by a step, up and down by a second. The moment stays on the other tabs.
+    /// A tap goes a tenth of a second; held, the race plays as fast as it was, either way.
+    void OnRewind(std::uint32_t pressed, const Pad& raw, float seconds, const Past& past) {
+        if (NextTab(pressed)) {
+            return;
+        }
+        if (pressed & Circle) {
+            SwitchTab(Tab::Game);
+            return;
+        }
+        const int second = (pressed & Up ? 1 : 0) - (pressed & Down ? 1 : 0);
+        int steps = Side(pressed) * Past::Tap;
+        const int playing = repeats ? Side(raw.buttons) : 0;
+        played = playing ? played + float(playing) * seconds * Past::Second : 0;
+        if (playing) {
+            steps = int(played);
+            played -= float(steps);
+        }
+        back = pressed & Square ? 0 : std::clamp(back - steps - second * Past::Second, 0, past.steps);
     }
 
     void OnGame(std::uint32_t pressed, std::uint64_t now, const std::optional<Camera>& camera,
@@ -482,6 +533,7 @@ private:
         std::uint32_t mask = 0;
         if (open && tab == Tab::Game) {
             mask = Up | Down | L1 | R1 | L3 | Triangle | Cross;
+            mask |= back || leave ? Options | Circle : 0;
             mask |= bare                         ? Left | Right | Circle
                     : game_row != (game.row >= 0 ? game.row : at_row) ? Left | Right // another row's
                                                                       : 0;
@@ -540,12 +592,15 @@ private:
     float turn_way = 1; ///< of the light's aim, see TurnOnScreen
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
+    int back = 0;            ///< steps into the past
+    std::uint32_t leave = 0; ///< pressed there, the game gets it in the present
     bool photo_due = false;  ///< once the game has left FOCUS
     std::uint64_t parked_until = 0, settled_at = 0, arrives_at = 0;
     std::optional<int> roll;
     std::uint64_t roll_until = 0;
     std::uint32_t last_buttons = 0, hidden = 0, pulse = 0;
     int repeats = 0;
+    float played = 0; ///< parts of a step, while the race plays
     bool hide_l2 = false, hide_r2 = false;
     std::uint64_t reset_at = 0; ///< the camera, once after photo mode was opened
     bool to_close = false;      ///< CAMERA goes to CLOSE for it
