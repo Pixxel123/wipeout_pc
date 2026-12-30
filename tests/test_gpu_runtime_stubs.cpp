@@ -25,6 +25,14 @@ void runtime_music_play(int) { std::abort(); }
 void runtime_music_step(int) { std::abort(); }
 int runtime_music_in_race(void) { return 1; }
 int runtime_wipeout_paused(void) { return 0; }
+void runtime_wipeout_restart_photo(void) {}
+int runtime_wipeout_photo_settings(float*, int*) { return 0; }
+void runtime_wipeout_set_photo_roll(float) {}
+int runtime_wipeout_photo_open() { return 0; }
+int runtime_wipeout_photo_frames(int*) { return -1; }
+int runtime_wipeout_photo_row() { return -1; }
+int runtime_wipeout_reset_photo_settings() { return 0; }
+const char* runtime_wipeout_photo_ship() { return nullptr; }
 void runtime_set_target_fps(double) {}
 void runtime_restart() { std::abort(); }
 void runtime_report() {}
