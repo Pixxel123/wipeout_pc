@@ -3,7 +3,14 @@
 #include "photo_page.h"
 #include "photo_picture.h"
 
+#include <atomic>
+
 namespace PhotoPicture {
+namespace {
+
+std::atomic<bool> restart{false};
+
+} // namespace
 
 void OnFrame() {
     static bool reset = false; ///< since photo mode was opened
@@ -11,8 +18,18 @@ void OnFrame() {
     reset = photo && (reset || runtime_wipeout_reset_photo_settings() != 0);
     if (const auto roll = PhotoPage::TakeRoll(); roll && photo) {
         runtime_wipeout_set_photo_roll(float(*roll));
+        restart = true;
+    }
+    if (restart.exchange(false) && photo) {
         runtime_wipeout_restart_photo();
     }
+}
+
+void Restart() {
+    restart = true;
+}
+bool Restarting() {
+    return restart;
 }
 
 } // namespace PhotoPicture

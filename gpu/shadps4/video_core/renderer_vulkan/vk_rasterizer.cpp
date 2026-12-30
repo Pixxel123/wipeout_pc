@@ -87,6 +87,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     object_motion = std::make_unique<ObjectMotion>(instance, scheduler);
     camera_motion = std::make_unique<CameraMotion>(instance, scheduler, texture_cache, runtime);
     camera_motion->SetObjectMotion(object_motion.get());
+    photo_mode = std::make_unique<PhotoMode>(texture_cache);
     upscaler = std::make_unique<TemporalUpscaler>(instance, scheduler, texture_cache, runtime,
                                                   *camera_motion, *scene_targets);
     if (!EmulatorSettings.IsNullGPU()) {
@@ -390,6 +391,11 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
             scene_native_seen = true;
             scene_targets->SetNative({depth.width, depth.height});
         }
+    }
+    if (photo_mode->WantsScene() &&
+        WipeoutScenePass(texture_cache, key.mrt_mask, cb_descs[0].first, cb_descs[2].first,
+                         db_desc.first)) {
+        photo_mode->OnScene(db_desc.first);
     }
     if (upscaler->Enabled() && cb_descs[0].first) {
         upscaler->OnColorTarget(cb_descs[0].first);
@@ -1111,6 +1117,8 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     const bool new_display_frame = display && display != last_display_buffer;
     if (new_display_frame) {
         last_display_buffer = display;
+        photo_mode->OnFrame();
+        upscaler->Pause(photo_mode->Active());
     }
     if (new_display_frame && camera_motion->Enabled()) {
         scene_started = false;
@@ -1270,6 +1278,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (upscaler->Enabled() && db_desc.first && db_desc.first == camera_motion->Depth() &&
         (regs.num_indices > 6 || regs.num_instances.NumInstances() > 1)) {
         draw_jitter = upscaler->Jitter();
+    }
+    if (regs.num_indices > 6 || regs.num_instances.NumInstances() > 1) {
+        ShiftForPhoto();
     }
     UpdateDynamicState(pipeline, is_indexed);
     MarkPass(pipeline, state);
@@ -1435,6 +1446,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     if (upscaler->Enabled() && db_desc.first && db_desc.first == camera_motion->Depth()) {
         draw_jitter = upscaler->Jitter();
     }
+    ShiftForPhoto();
     UpdateDynamicState(pipeline, is_indexed);
     MarkPass(pipeline, state);
     scheduler.BeginRendering(state);
@@ -1783,6 +1795,11 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
             reported = sampler_lod_bias;
             std::printf("Upscaler: scene texture LOD bias %.2f\n", sampler_lod_bias);
         }
+    }
+
+    // wipeout: a photo of twice the size also shows the finer textures of that size.
+    if (!pipeline->IsCompute() && photo_mode->Shift(db_desc.first)[0] != 0.0f) {
+        sampler_lod_bias -= 1.0f;
     }
 
     bool uses_dma = false;
@@ -2323,6 +2340,12 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
     };
     runtime.ClearImage(&image1, range, clear);
     return true;
+}
+
+void Rasterizer::ShiftForPhoto() {
+    const auto shift = photo_mode->Shift(db_desc.first);
+    draw_jitter[0] += shift[0];
+    draw_jitter[1] += shift[1];
 }
 
 void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,

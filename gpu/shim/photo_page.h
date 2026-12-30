@@ -12,6 +12,15 @@ namespace PhotoPage {
 
 /// The game's thread: the roll in degrees the page has just given the camera, once each.
 [[nodiscard]] std::optional<int> TakeRoll();
+/// GPU thread: whether the player wants a photo, once for each.
+[[nodiscard]] bool TakePhoto();
+/// GPU thread: one is being taken, the pad does nothing but cancel it with Circle.
+void SetTakesPhoto(bool takes);
+[[nodiscard]] bool CancelsPhoto();
+/// GPU thread: how much of it is done, 0 to 1. The page shows only this meanwhile.
+void SetPhotoProgress(float progress);
+/// Any thread: what became of it. `text` is a literal.
+void ShowPhotoNote(const char* text, int milliseconds);
 
 /// GPU thread: the game's own list and help are left out, the page is in their place.
 [[nodiscard]] bool HidesMenu();

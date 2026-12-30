@@ -10,6 +10,7 @@
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/vk_bind_helper.h"
 #include "video_core/renderer_vulkan/vk_camera_motion.h"
+#include "video_core/renderer_vulkan/vk_photo_mode.h"
 #include "video_core/renderer_vulkan/vk_constant_ring.h"
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
 #include "video_core/renderer_vulkan/vk_object_motion.h"
@@ -247,6 +248,8 @@ private:
     AmdGpu::CbDbExtent CbExtent(u32 index) const;
     AmdGpu::CbDbExtent DbExtent() const;
 
+    /// wipeout: moves a draw of the scene by a part of a pixel while a photo is taken.
+    void ShiftForPhoto();
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                      Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data, u32& write_index);
@@ -337,6 +340,7 @@ private:
     PipelineCache pipeline_cache;
     std::unique_ptr<DrawPreparation> draw_prep;
     std::unique_ptr<CameraMotion> camera_motion; // gow3: motion vectors (docs/upscaler.md)
+    std::unique_ptr<PhotoMode> photo_mode; // wipeout: the game's photo mode
     std::unique_ptr<SceneTargets> scene_targets;
     bool scene_started = false;
     bool scene_native_seen = false; ///< #211: WipEout's scene pass gave the scene size

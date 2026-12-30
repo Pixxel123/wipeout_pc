@@ -49,6 +49,11 @@ public:
     [[nodiscard]] bool Enabled() const noexcept {
         return enabled;
     }
+    /// wipeout: from the next OnFrameStart on the scene is drawn at its own size and nothing is
+    /// upscaled: photo mode blends many frames into its picture itself.
+    void Pause(bool pause) noexcept {
+        paused = pause;
+    }
 
     /// A draw into a full-size RGBA16F target with the scene depth: the scene color.
     void OnSceneColor(VideoCore::ImageId color);
@@ -199,6 +204,7 @@ private:
 
 
     bool enabled = false;
+    bool paused = false; ///< by photo mode
     bool failed = false;
     u64 trigger_hash = 0x9a9cf8a9;
     u64 ps_trigger_hash = 0; ///< wipeout: GOW3_UPSCALE_BEFORE_PS, 0 = off

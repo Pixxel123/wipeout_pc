@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -36,6 +37,10 @@ GameSettings Game() {
 std::mutex mutex;
 Page page; // under mutex
 std::atomic<bool> page_open{false}, hud_shown{true}; // read for every draw
+std::atomic<bool> takes_photo{false}, cancels_photo{false};
+std::atomic<float> photo_progress{0};
+const char* photo_note = nullptr; // both under mutex
+std::chrono::steady_clock::time_point photo_note_until;
 
 struct Picture {
     float x = 0, y = 0, width = 0, height = 0;
@@ -262,6 +267,8 @@ void DrawHelp(const Canvas& c) {
     std::span<const Help> rows = std::span<const Help>(game).subspan(kind == GameSettings::Close   ? 0
                                                                      : kind == GameSettings::Track ? 2
                                                                                                    : 5);
+    DrawButton(c, 826, 672, Cross);
+    c.Text(845, 672, White, "TAKE PHOTO", 24);
     DrawButton(c, 1031, 672, Triangle);
     c.Text(1050, 672, White, "HIDE UI", 24);
     DrawButton(c, 1168, 672, Circle);
@@ -282,6 +289,25 @@ void DrawHelp(const Canvas& c) {
         c.Text(182, y, White, row.name, 21);
         y += 33.3f;
     }
+}
+
+/// While a photo is taken: how much of it is done, as a row of the menu.
+void DrawPhoto(const Canvas& c) {
+    constexpr float Left = 390, Right = 890, Line = 640;
+    c.Level(Left, Right, Line, photo_progress.load(std::memory_order_relaxed), Red);
+    c.Text(Left + 12, Line, White, "TAKING PHOTO", 18);
+    DrawButton(c, 603, 672, Circle);
+    c.Text(622, 672, White, "CANCEL", 24);
+}
+
+/// In the corner the page leaves free.
+void DrawPhotoNote(const Canvas& c) {
+    if (!photo_note || std::chrono::steady_clock::now() > photo_note_until) {
+        return;
+    }
+    const float width = c.Width(photo_note, 18);
+    c.Bar(1240 - width - 36, 1240, 58, 18, Red);
+    c.Text(1240 - width - 24, 58, White, photo_note, 18);
 }
 
 } // namespace
@@ -305,6 +331,32 @@ bool HidesMenu() {
     return page_open.load(std::memory_order_relaxed);
 }
 
+bool TakePhoto() {
+    std::scoped_lock lock{mutex};
+    return page.TakePhoto();
+}
+
+void SetTakesPhoto(bool takes) {
+    if (!takes) {
+        cancels_photo.store(false);
+    }
+    takes_photo.store(takes, std::memory_order_relaxed);
+}
+
+void SetPhotoProgress(float progress) {
+    photo_progress.store(progress, std::memory_order_relaxed);
+}
+
+void ShowPhotoNote(const char* text, int milliseconds) {
+    std::scoped_lock lock{mutex};
+    photo_note = text;
+    photo_note_until = std::chrono::steady_clock::now() + std::chrono::milliseconds{milliseconds};
+}
+
+bool CancelsPhoto() {
+    return cancels_photo.exchange(false);
+}
+
 bool ShowsHud() {
     return hud_shown.load(std::memory_order_relaxed);
 }
@@ -316,7 +368,7 @@ bool Visible() {
 
 void Draw(ImDrawList* draw) {
     std::scoped_lock lock{mutex};
-    if (!font || !page.Open() || page.Bare() || picture.height <= 0.0f) {
+    if (!font || !page.Open() || picture.height <= 0.0f) {
         return;
     }
     const float scale = std::min(picture.width / 1280.0f, picture.height / 720.0f);
@@ -324,6 +376,14 @@ void Draw(ImDrawList* draw) {
                         {picture.x + (picture.width - 1280.0f * scale) * 0.5f,
                          picture.y + (picture.height - 720.0f * scale) * 0.5f},
                         scale};
+    if (takes_photo.load(std::memory_order_relaxed)) {
+        DrawPhoto(canvas);
+        return;
+    }
+    DrawPhotoNote(canvas);
+    if (page.Bare()) {
+        return;
+    }
     DrawHeading(canvas, "PHOTO MODE");
     DrawGame(canvas);
     DrawHelp(canvas);
@@ -334,6 +394,19 @@ void Draw(ImDrawList* draw) {
 /// Pad thread, for every sample: `axes` left x, y, right x, y; `triggers` L2, R2.
 extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8_t *triggers,
                                          uint64_t time_us) {
+    if (takes_photo.load(std::memory_order_relaxed)) {
+        if (*buttons & Circle) {
+            cancels_photo.store(true);
+        }
+        {
+            std::scoped_lock lock{mutex};
+            page.Ignore(*buttons);
+        }
+        *buttons = 0;
+        std::fill_n(axes, 4, std::uint8_t(128));
+        std::fill_n(triggers, 2, std::uint8_t(0));
+        return;
+    }
     Pad pad{*buttons, axes[0], axes[1], axes[2], axes[3], triggers[0], triggers[1]};
     {
         std::scoped_lock lock{mutex};
