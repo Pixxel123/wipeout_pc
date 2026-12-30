@@ -714,8 +714,8 @@ private:
     float scale, smaller, depth, cosine, sine;
 };
 
-/// Shows where a light stands and points: a lamp with four loose flaps and a line. Before it stand the
-/// inner and the outer width of its beam as rings, or its panel as a frame within another.
+/// Shows where a light stands and points: a lamp with four loose flaps and a line. Its light widens
+/// from one outline to the next, with the inner beam, or the panel's own shape, in dots.
 void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     if (!camera) {
         return;
@@ -769,43 +769,47 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
         }
         return;
     }
-    if (light.IsPanel()) {
-        const auto axes = light.Axes(true);
-        for (const float around : {0.0f, size * 1.5f}) {
-            std::array<Vec3, 4> frame;
-            for (int i = 0; i < 4; ++i) {
-                // As much larger as the icon is.
-                const float x = (light.Half()[0] * size / 0.3f + around) * (i == 1 || i == 2 ? 1.0f : -1.0f);
-                const float y = (light.Half()[1] * size / 0.3f + around) * (i > 1 ? 1.0f : -1.0f);
-                frame[i] = point(0, 0, reach);
-                for (int k = 0; k < 3; ++k) {
-                    frame[i][k] += axes[0][k] * x + axes[1][k] * y;
-                }
+    const auto axes = light.Axes(true);
+    const auto outline = [&](float x, float y, float z, bool dots) {
+        std::vector<Vec3> corners(light.IsPanel() ? 4 : dots ? 24 : 48);
+        const auto along = [&](std::size_t i, float part) {
+            const Vec3 &from = corners[i], &to = corners[(i + 1) % corners.size()];
+            return Vec3{from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part, from[2] + (to[2] - from[2]) * part};
+        };
+        const auto length = [&](std::size_t i) {
+            const Vec3 &from = corners[i], to = along(i, 1);
+            return std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+        };
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const float angle = 6.2831853f * (float(i) + 0.5f) / float(corners.size());
+            // A panel's four corners are the ones of a circle around it.
+            const float across = std::cos(angle) * x * (light.IsPanel() ? 1.4142136f : 1.0f);
+            const float upward = std::sin(angle) * y * (light.IsPanel() ? 1.4142136f : 1.0f);
+            corners[i] = point(0, 0, z);
+            for (int k = 0; k < 3; ++k) {
+                corners[i][k] += axes[0][k] * across + axes[1][k] * upward;
             }
-            icon.Outline(frame, around == 0.0f ? edge : Color(light.Tint(), alpha / 2));
         }
+        if (!dots) {
+            icon.Outline(corners, edge);
+            return;
+        }
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const int count = light.IsPanel() ? std::max(int(length(i) / (size * 0.5f)), 1) : 1;
+            for (int dot = 0; dot < count; ++dot) {
+                const float part = float(dot) / float(count);
+                icon.Line(along(i, part), along(i, part + size * 0.08f / length(i)), edge, 3.0f);
+            }
+        }
+    };
+    // As much larger as the icon is.
+    const float x = light.Half()[0] * size / 0.3f, y = light.Half()[1] * size / 0.3f;
+    const float inner = std::tan(float(light.inner) * HalfDegree), outer = std::tan(float(light.outer) * HalfDegree);
+    for (const float z : {reach * 0.35f, reach}) {
+        light.IsPanel() ? outline(x + z * 0.12f, y + z * 0.12f, z, false) : outline(z * outer, z * outer, z, false);
     }
-    constexpr int Parts = 48;
-    for (const int width : {light.inner, light.outer}) {
-        if (!light.HasBeam()) {
-            break;
-        }
-        const float radius = reach * std::tan(float(width) * HalfDegree);
-        Vec3 last = point(radius, 0, reach);
-        for (int i = 1; i <= Parts; ++i) {
-            const float angle = 6.2831853f * float(i) / Parts;
-            const Vec3 next = point(radius * std::cos(angle), radius * std::sin(angle), reach);
-            // The inner beam in dots.
-            if (width == light.inner && light.inner != light.outer && i % 2) {
-                last = next;
-                continue;
-            }
-            icon.Line(last, next, edge, 1.6f);
-            if (width == light.outer && i % (Parts / 4) == 0) {
-                icon.Line(light.position, next, Color(light.Tint(), alpha / 2), 1.0f);
-            }
-            last = next;
-        }
+    if (light.IsPanel() || light.inner != light.outer) {
+        light.IsPanel() ? outline(x, y, reach, true) : outline(reach * inner, reach * inner, reach, true);
     }
     // The housing, the beam leaves it at the light's position. Only the sides that are seen are drawn,
     // each in its own shade, and the flaps before it when they are behind it.
