@@ -11,6 +11,7 @@
 
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
 #include "video_core/renderer_vulkan/vk_photo_material.h"
 #include "video_core/renderer_vulkan/vk_photo_shadow.h"
@@ -91,10 +92,7 @@ private:
     std::chrono::milliseconds rest{}; ///< after the last move, until the picture starts again
     int full_frames = 0;      ///< since the game's count was full
     int finished_frames = 0;  ///< the same, without those of a move
-    vk::UniqueDescriptorSetLayout desc_layout;
-    vk::UniquePipelineLayout pipeline_layout;
-    vk::UniquePipeline pipeline;
-    vk::UniquePipeline ms_pipeline; ///< for a multisampled depth
+    PhotoCompute pass;
 };
 
 } // namespace Vulkan

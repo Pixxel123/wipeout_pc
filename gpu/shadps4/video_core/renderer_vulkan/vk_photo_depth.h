@@ -8,6 +8,7 @@
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/texture_cache/image.h"
 
 namespace Vulkan {
@@ -25,16 +26,11 @@ public:
     void Read(VideoCore::Image& depth, const Photo::Camera& camera);
 
 private:
-    void CreatePipelines();
-
     const Instance& instance;
     Scheduler& scheduler;
     Runtime& runtime;
     std::shared_ptr<VideoCore::Buffer> distances;
-    vk::UniqueDescriptorSetLayout desc_layout;
-    vk::UniquePipelineLayout pipeline_layout;
-    vk::UniquePipeline pipeline;
-    vk::UniquePipeline ms_pipeline; ///< for a multisampled depth
+    PhotoCompute pass;
 };
 
 } // namespace Vulkan

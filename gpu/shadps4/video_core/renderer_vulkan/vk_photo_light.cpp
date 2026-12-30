@@ -18,7 +18,6 @@
 #include "video_core/host_shaders/photo_light_ms_comp.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
-#include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/texture_cache.h"
@@ -78,40 +77,9 @@ bool PhotoLight::WantsMaterials() const noexcept {
 }
 
 void PhotoLight::CreatePipelines() {
-    const auto device = instance.GetDevice();
-    const std::array<vk::DescriptorSetLayoutBinding, 5> bindings = {{
-        {.binding = 0,
-         .descriptorType = vk::DescriptorType::eSampledImage,
-         .descriptorCount = 1,
-         .stageFlags = vk::ShaderStageFlagBits::eCompute},
-        {.binding = 1,
-         .descriptorType = vk::DescriptorType::eStorageImage,
-         .descriptorCount = 1,
-         .stageFlags = vk::ShaderStageFlagBits::eCompute},
-        {.binding = 2,
-         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-         .descriptorCount = 1,
-         .stageFlags = vk::ShaderStageFlagBits::eCompute},
-        {.binding = 3,
-         .descriptorType = vk::DescriptorType::eSampledImage,
-         .descriptorCount = 1,
-         .stageFlags = vk::ShaderStageFlagBits::eCompute},
-        {.binding = 4,
-         .descriptorType = vk::DescriptorType::eUniformBuffer,
-         .descriptorCount = 1,
-         .stageFlags = vk::ShaderStageFlagBits::eCompute},
-    }};
-    desc_layout = Check(device.createDescriptorSetLayoutUnique({
-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
-        .bindingCount = static_cast<u32>(bindings.size()),
-        .pBindings = bindings.data(),
-    }));
-    pipeline_layout = Check(device.createPipelineLayoutUnique({
-        .setLayoutCount = 1,
-        .pSetLayouts = &*desc_layout,
-    }));
-    pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_LIGHT_COMP);
-    ms_pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_LIGHT_MS_COMP);
+    using enum vk::DescriptorType;
+    static constexpr std::array Types{eSampledImage, eStorageImage, eCombinedImageSampler, eSampledImage, eUniformBuffer};
+    pass.Create(instance.GetDevice(), Types, 0, PHOTO_LIGHT_COMP, PHOTO_LIGHT_MS_COMP);
 }
 
 void PhotoLight::Report(std::string state) {
@@ -122,7 +90,7 @@ void PhotoLight::Report(std::string state) {
 }
 
 void PhotoLight::Prepare() {
-    if (!pipeline) {
+    if (!pass.pipeline) {
         CreatePipelines();
     }
     shadow.Prepare();
@@ -242,7 +210,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
                            depth.info.size.height));
         return;
     }
-    if (!pipeline) { // a lamp in the frame the tab opened
+    if (!pass.pipeline) { // a lamp in the frame the tab opened
         CreatePipelines();
     }
     Constants constants{
@@ -289,16 +257,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     runtime.SetBackingSamples(&color, 1);
     const u32 depth_samples = depth.backing->num_samples;
     const auto device = instance.GetDevice();
-    const auto view = [&](const VideoCore::Image& image, vk::ImageAspectFlags aspect) {
-        return Check(device.createImageView({
-            .image = image.GetImage(),
-            .viewType = vk::ImageViewType::e2D,
-            .format = image.info.pixel_format,
-            .subresourceRange = {aspect, 0, 1, 0, 1},
-        }));
-    };
-    const vk::ImageView depth_view = view(depth, vk::ImageAspectFlagBits::eDepth);
-    const vk::ImageView color_view = view(color, vk::ImageAspectFlagBits::eColor);
+    const vk::ImageView depth_view = PhotoCompute::View(device, depth, vk::ImageAspectFlagBits::eDepth);
+    const vk::ImageView color_view = PhotoCompute::View(device, color, vk::ImageAspectFlagBits::eColor);
 
     scheduler.EndRendering();
     runtime.Transit(&depth, vk::ImageLayout::eShaderReadOnlyOptimal,
@@ -314,39 +274,19 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         profiler->Mark(0x7068'6f74'6f02ull, [] { return "photo mode: lamps"; });
     }
     // Runs on the recording thread, so it owns all it uses.
-    scheduler.Record([=, uniforms = stream.Handle(), maps = shadow.Maps(), layout = *pipeline_layout,
-                      program = depth_samples > 1 ? *ms_pipeline
-                                                  : *pipeline](vk::CommandBuffer cmdbuf) {
-        const vk::DescriptorBufferInfo buffer_info{uniforms, offset, sizeof(Constants)};
-        const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
-                                                 .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal};
-        const vk::DescriptorImageInfo color_info{.imageView = color_view,
-                                                 .imageLayout = vk::ImageLayout::eGeneral};
-        const vk::DescriptorImageInfo material_info{.imageView = material_view,
-                                                    .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal};
-        const std::array<vk::WriteDescriptorSet, 5> writes = {{
-            {.dstBinding = 0,
-             .descriptorCount = 1,
-             .descriptorType = vk::DescriptorType::eSampledImage,
-             .pImageInfo = &depth_info},
-            {.dstBinding = 1,
-             .descriptorCount = 1,
-             .descriptorType = vk::DescriptorType::eStorageImage,
-             .pImageInfo = &color_info},
-            {.dstBinding = 2,
-             .descriptorCount = 1,
-             .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-             .pImageInfo = &maps},
-            {.dstBinding = 3,
-             .descriptorCount = 1,
-             .descriptorType = vk::DescriptorType::eSampledImage,
-             .pImageInfo = &material_info},
-            {.dstBinding = 4,
-             .descriptorCount = 1,
-             .descriptorType = vk::DescriptorType::eUniformBuffer,
-             .pBufferInfo = &buffer_info},
-        }};
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, program);
+    scheduler.Record([=, uniforms = stream.Handle(), maps = shadow.Maps(), layout = *pass.layout,
+                      pipeline = pass.For(depth_samples)](vk::CommandBuffer cmdbuf) {
+        using enum vk::DescriptorType;
+        const vk::DescriptorBufferInfo buffer{uniforms, offset, sizeof(Constants)};
+        const vk::DescriptorImageInfo depth_info{{}, depth_view, vk::ImageLayout::eShaderReadOnlyOptimal};
+        const vk::DescriptorImageInfo color_info{{}, color_view, vk::ImageLayout::eGeneral};
+        const vk::DescriptorImageInfo material_info{{}, material_view, vk::ImageLayout::eShaderReadOnlyOptimal};
+        const std::array writes{
+            PhotoCompute::Write(0, eSampledImage, depth_info),    PhotoCompute::Write(1, eStorageImage, color_info),
+            PhotoCompute::Write(2, eCombinedImageSampler, maps),  PhotoCompute::Write(3, eSampledImage, material_info),
+            PhotoCompute::Write(4, eUniformBuffer, buffer),
+        };
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
         cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
         cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
     });

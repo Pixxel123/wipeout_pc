@@ -8,7 +8,6 @@
 #include "video_core/host_shaders/photo_depth_comp.h"
 #include "video_core/host_shaders/photo_depth_ms_comp.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
-#include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
@@ -26,34 +25,6 @@ struct Constants {
 
 } // namespace
 
-void PhotoDepth::CreatePipelines() {
-    const auto device = instance.GetDevice();
-    const std::array<vk::DescriptorSetLayoutBinding, 2> bindings = {{
-        {.binding = 0,
-         .descriptorType = vk::DescriptorType::eSampledImage,
-         .descriptorCount = 1,
-         .stageFlags = vk::ShaderStageFlagBits::eCompute},
-        {.binding = 1,
-         .descriptorType = vk::DescriptorType::eStorageBuffer,
-         .descriptorCount = 1,
-         .stageFlags = vk::ShaderStageFlagBits::eCompute},
-    }};
-    desc_layout = Check(device.createDescriptorSetLayoutUnique({
-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
-        .bindingCount = static_cast<u32>(bindings.size()),
-        .pBindings = bindings.data(),
-    }));
-    const vk::PushConstantRange constants{vk::ShaderStageFlagBits::eCompute, 0, sizeof(Constants)};
-    pipeline_layout = Check(device.createPipelineLayoutUnique({
-        .setLayoutCount = 1,
-        .pSetLayouts = &*desc_layout,
-        .pushConstantRangeCount = 1,
-        .pPushConstantRanges = &constants,
-    }));
-    pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_DEPTH_COMP);
-    ms_pipeline = ComputePipeline(device, *pipeline_layout, PHOTO_DEPTH_MS_COMP);
-}
-
 void PhotoDepth::Read(VideoCore::Image& depth, const Photo::Camera& camera) {
     const Constants constants{
         .size = {std::min(s32(depth.info.size.width) / 4, MaxWidth), std::min(s32(depth.info.size.height) / 4, MaxHeight)},
@@ -64,40 +35,26 @@ void PhotoDepth::Read(VideoCore::Image& depth, const Photo::Camera& camera) {
         s32(depth.info.size.height) > MaxHeight * 4 + 3 || width <= 0 || height <= 0) {
         return;
     }
-    if (!pipeline) {
-        CreatePipelines();
+    const auto device = instance.GetDevice();
+    if (!pass.pipeline) {
+        static constexpr std::array Types{vk::DescriptorType::eSampledImage, vk::DescriptorType::eStorageBuffer};
+        pass.Create(device, Types, sizeof(Constants), PHOTO_DEPTH_COMP, PHOTO_DEPTH_MS_COMP);
         distances = std::make_shared<VideoCore::Buffer>(instance, 0, u64(MaxWidth) * MaxHeight * sizeof(float),
                                                         VideoCore::MemoryType::HostCached, "photo mode: distances");
     }
-    const auto device = instance.GetDevice();
-    const vk::ImageView view = Check(device.createImageView({
-        .image = depth.GetImage(),
-        .viewType = vk::ImageViewType::e2D,
-        .format = depth.info.pixel_format,
-        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
-    }));
+    const vk::ImageView view = PhotoCompute::View(device, depth, vk::ImageAspectFlagBits::eDepth);
     scheduler.EndRendering();
     runtime.Transit(&depth, vk::ImageLayout::eShaderReadOnlyOptimal,
                     vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead);
     runtime.FlushBarriers();
     // Runs on the recording thread, so it owns all it uses.
-    scheduler.Record([=, buffer = distances->Handle(), layout = *pipeline_layout,
-                      program = depth.backing->num_samples > 1 ? *ms_pipeline
-                                                               : *pipeline](vk::CommandBuffer cmdbuf) {
-        const vk::DescriptorImageInfo depth_info{.imageView = view,
-                                                 .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal};
+    scheduler.Record([=, buffer = distances->Handle(), layout = *pass.layout,
+                      pipeline = pass.For(depth.backing->num_samples)](vk::CommandBuffer cmdbuf) {
+        const vk::DescriptorImageInfo depth_info{{}, view, vk::ImageLayout::eShaderReadOnlyOptimal};
         const vk::DescriptorBufferInfo buffer_info{buffer, 0, VK_WHOLE_SIZE};
-        const std::array<vk::WriteDescriptorSet, 2> writes = {{
-            {.dstBinding = 0,
-             .descriptorCount = 1,
-             .descriptorType = vk::DescriptorType::eSampledImage,
-             .pImageInfo = &depth_info},
-            {.dstBinding = 1,
-             .descriptorCount = 1,
-             .descriptorType = vk::DescriptorType::eStorageBuffer,
-             .pBufferInfo = &buffer_info},
-        }};
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, program);
+        const std::array writes{PhotoCompute::Write(0, vk::DescriptorType::eSampledImage, depth_info),
+                                PhotoCompute::Write(1, vk::DescriptorType::eStorageBuffer, buffer_info)};
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
         cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
         cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants), &constants);
         cmdbuf.dispatch((width + 7) / 8, (height + 7) / 8, 1);
