@@ -873,6 +873,9 @@ static void sample(PadData *d) {
         if (d->buttons) d->buttons=0;
         else hold_after_capture=0;
     }
+    _Static_assert(offsetof(PadData,right_y)==offsetof(PadData,left_x)+3 &&
+                   offsetof(PadData,r2)==offsetof(PadData,l2)+1,"taken as arrays");
+    gow3gpu_photo_page_input(&d->buttons,&d->left_x,&d->l2,d->timestamp);
 }
 
 static void sample_second(PadData *d) {

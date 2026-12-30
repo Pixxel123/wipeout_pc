@@ -18,6 +18,7 @@
 #include "gow3_actors.h"
 #include "gow3_graphics.h"
 #include "gow3_perf_stats.h"
+#include "photo_page.h"
 #include "../../src/actor_hook.h"
 
 extern Gow3ActorSlot gow3_actor_slots[2];
@@ -39,30 +40,24 @@ void runtime_music_step(int direction);
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "video_core/renderdoc.h"
 
-// DejaVu Sans (Cyrillic), embedded (third_party/fonts, Bitstream Vera license).
+// DejaVu Sans (Cyrillic) and its bold, embedded (third_party/fonts, Bitstream Vera license).
 #ifdef _WIN32
-asm(".section .rdata,\"dr\"\n"
-    ".balign 16\n"
-    ".global gow3_font_ttf\n"
-    "gow3_font_ttf:\n"
-    ".incbin \"" GOW3_FONT_PATH "\"\n"
-    ".global gow3_font_ttf_end\n"
-    "gow3_font_ttf_end:\n"
-    ".text\n");
+#define GOW3_FONT_BEGIN ".section .rdata,\"dr\"\n"
+#define GOW3_FONT_HIDE(name)
+#define GOW3_FONT_END ".text\n"
 #else
-asm(".section .rodata\n"
-    ".balign 16\n"
-    ".hidden gow3_font_ttf\n"
-    ".global gow3_font_ttf\n"
-    "gow3_font_ttf:\n"
-    ".incbin \"" GOW3_FONT_PATH "\"\n"
-    ".hidden gow3_font_ttf_end\n"
-    ".global gow3_font_ttf_end\n"
-    "gow3_font_ttf_end:\n"
-    ".previous\n");
+#define GOW3_FONT_BEGIN ".section .rodata\n"
+#define GOW3_FONT_HIDE(name) ".hidden " name "\n"
+#define GOW3_FONT_END ".previous\n"
 #endif
-extern "C" const unsigned char gow3_font_ttf[];
-extern "C" const unsigned char gow3_font_ttf_end[];
+#define GOW3_FONT(name, path)                                                                      \
+    asm(GOW3_FONT_BEGIN ".balign 16\n" GOW3_FONT_HIDE(name) ".global " name "\n" name ":\n"        \
+        ".incbin \"" path "\"\n" GOW3_FONT_HIDE(name "_end") ".global " name "_end\n" name "_end:\n" \
+        GOW3_FONT_END)
+GOW3_FONT("gow3_font_ttf", GOW3_FONT_PATH);
+GOW3_FONT("gow3_bold_ttf", GOW3_BOLD_PATH);
+extern "C" const unsigned char gow3_font_ttf[], gow3_font_ttf_end[];
+extern "C" const unsigned char gow3_bold_ttf[], gow3_bold_ttf_end[];
 
 namespace Gow3Overlay {
 
@@ -1102,6 +1097,9 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
     font_config.FontDataOwnedByAtlas = false;
     io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(gow3_font_ttf),
                                    int(gow3_font_ttf_end - gow3_font_ttf), 18.0f, &font_config);
+    PhotoPage::SetFont(io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(gow3_bold_ttf),
+                                                      int(gow3_bold_ttf_end - gow3_bold_ttf), 18.0f,
+                                                      &font_config));
 
     const vk::Instance vk_instance = instance.GetInstance();
     ImGui_ImplVulkan_LoadFunctions(
@@ -1306,7 +1304,7 @@ bool HandleEvent(const SDL_Event& event) {
         // R3+L2 opens the menu: L3+R3 is a game action in God of War III.
         if (button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
             r3_down = down;
-            if (down && l2_down) {
+            if (down && l2_down && (is_open || !PhotoPage::Visible())) {
                 SetOpen(!is_open);
                 return true;
             }
@@ -1322,7 +1320,7 @@ bool HandleEvent(const SDL_Event& event) {
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
             const bool down = event.gaxis.value > 16000;
-            if (down && !l2_down && r3_down) {
+            if (down && !l2_down && r3_down && (is_open || !PhotoPage::Visible())) {
                 l2_down = true;
                 SetOpen(!is_open);
                 return true;
@@ -1401,7 +1399,7 @@ bool Visible() {
     const auto& s = Gow3Settings::Get();
     return initialized && (loading || background_total || menu_open || text_entry_active || choice_active ||
                            choice_retiring || s.show_fps || NoticeActive() || !TestLabel().empty() ||
-                           (s.actor_watch_supported && s.enemy_health_bar));
+                           (s.actor_watch_supported && s.enemy_health_bar) || PhotoPage::Visible());
 }
 
 bool CapturesInput() {
@@ -1476,6 +1474,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
         TestLabelWindow();
     }
     if (!loading && !menu_open) {
+        PhotoPage::Draw(ImGui::GetBackgroundDrawList());
         HealthDisplay();
     }
     if (background_total && !loading && !menu_open) {

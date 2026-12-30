@@ -10,6 +10,7 @@
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/vk_bind_helper.h"
 #include "video_core/renderer_vulkan/vk_camera_motion.h"
+#include "video_core/renderer_vulkan/vk_photo_mode.h"
 #include "video_core/renderer_vulkan/vk_constant_ring.h"
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
 #include "video_core/renderer_vulkan/vk_object_motion.h"
@@ -247,6 +248,8 @@ private:
     AmdGpu::CbDbExtent CbExtent(u32 index) const;
     AmdGpu::CbDbExtent DbExtent() const;
 
+    /// wipeout: keeps the camera of the main scene when this binding holds it and photo mode wants it.
+    void ReadPhotoCamera(const Shader::Info& stage, u32 buffer_index, const void* data, u64 size);
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                      Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data, u32& write_index);
@@ -337,6 +340,7 @@ private:
     PipelineCache pipeline_cache;
     std::unique_ptr<DrawPreparation> draw_prep;
     std::unique_ptr<CameraMotion> camera_motion; // gow3: motion vectors (docs/upscaler.md)
+    std::unique_ptr<PhotoMode> photo_mode; // wipeout: the game's photo mode
     std::unique_ptr<SceneTargets> scene_targets;
     bool scene_started = false;
     bool scene_native_seen = false; ///< #211: WipEout's scene pass gave the scene size
@@ -353,6 +357,8 @@ private:
     std::array<float, 2> hud_y{1.0f, 0.0f};
     VAddr hud_buffer = 0;  ///< display buffer the HUD draws are counted in
     u32 hud_draws = 0;     ///< draws into hud_buffer; the first one is the scene
+    bool menu_draw = false; ///< the last hud_draw belongs to photo mode's menu
+    [[nodiscard]] bool HudHidden(const GraphicsPipeline& pipeline);
     /// shaders of hud_buffer's first draw: later draws with them are scenes too (split screen)
     decltype(GraphicsPipelineKey::stage_hashes) hud_scene_hashes{};
     /// HDR output: the game's own buffer for scene and HUD, copied to the display buffer by one
