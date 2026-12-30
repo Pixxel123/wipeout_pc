@@ -6,13 +6,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <optional>
 #include <set>
-#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -446,32 +443,13 @@ void Remember(Clock::time_point now, bool all) {
     history.Record(all);
     steps.store(history.Steps());
     last_step = now;
-    // GOW3_FRAME_STATS=1: what this costs the race.
-    static const bool stats = std::getenv("GOW3_FRAME_STATS") != nullptr;
-    if (stats) {
-        static double sum = 0, most = 0;
-        static int count = 0;
-        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - now).count();
-        sum += ms;
-        most = std::max(most, ms);
-        if (++count == 100) {
-            std::printf("Rewind: a step takes %.2f ms, at most %.2f; %zu KB for %d steps\n", sum / count, most,
-                        history.Bytes() / 1024, history.Steps());
-            sum = most = 0;
-            count = 0;
-        }
-    }
 }
 
 } // namespace
 
 void OnFrame() {
-    static const bool off = [] {
-        const char* value = std::getenv("GOW3_PHOTO_REWIND");
-        return value && value[0] == '0';
-    }();
     const int racing = runtime_wipeout_racing(); // -1: not this game
-    if (off || racing < 0) {
+    if (racing < 0) {
         return;
     }
     const auto now = Clock::now();

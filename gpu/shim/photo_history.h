@@ -133,13 +133,6 @@ public:
     [[nodiscard]] int Shown() const noexcept {
         return shown;
     }
-    [[nodiscard]] std::size_t Bytes() const noexcept {
-        std::size_t bytes = pages.size() * sizeof(Page);
-        for (const Step& step : steps) {
-            bytes += step.capacity() * sizeof(Piece);
-        }
-        return bytes;
-    }
     /// Puts memory to where it was `back` steps ago, 0 for the present. A value the paused game
     /// has changed itself since the last Record is left alone, but not in memory with links in it:
     /// that is put to the wanted moment as a whole.
