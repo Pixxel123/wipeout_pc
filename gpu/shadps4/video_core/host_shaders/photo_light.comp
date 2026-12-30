@@ -176,10 +176,12 @@ void main() {
             continue;
         }
         const float edge = dist2 / range2;
-        const float window = (1.0 - edge * edge) * (1.0 - edge * edge);
+        // Fades over the whole range, not as a real lamp: a weak light reaches as far as a strong one.
+        const float end = 1.0 - edge * edge * edge * edge;
+        const float fade = end * end / (1.0 + 4.0 * edge);
         const float polish = max(lamp.color.w * shines, ship ? Paint : 0.0);
         const float gloss = polish * Shine(smooth_normal, normalize(to_light), to_eye);
-        const vec3 light = (surface + gloss) * lamp.color.rgb * (reached * facing * window / (dist2 + 1.0));
+        const vec3 light = (surface + gloss) * lamp.color.rgb * (reached * facing * fade);
         const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
         const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
         added += light;

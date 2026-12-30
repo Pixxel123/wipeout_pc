@@ -323,7 +323,7 @@ int main() {
         assert(p.Press(Cross) == 0 && p.page.Slot() == 0);
         auto lighting = p.page.ToLighting();
         assert(lighting.count == 1);
-        assert(Near(lighting.lamps[0].position[2], 36.0f) && Near(lighting.lamps[0].color[0], 500.0f));
+        assert(Near(lighting.lamps[0].position[2], 36.0f) && Near(lighting.lamps[0].color[0], 17.5f));
         // A stage light aims from its place to where the ship is.
         const auto& aim = lighting.lamps[0].direction;
         assert(Near(Dot(aim, aim), 1.0f) && aim[0] < 0 && aim[1] < 0 && aim[2] > 0);
@@ -461,28 +461,11 @@ int main() {
     Light light;
     light.saturation = 100;
     assert((light.Tint() == Vec3{1, 0, 0}));
-    assert(Near(light.ToLamp().color[0], 500.0f) && light.ToLamp().color[1] == 0.0f);
+    assert(Near(light.ToLamp().color[0], 17.5f) && light.ToLamp().color[1] == 0.0f);
     light.saturation = 50; // half on the screen is a fifth of the light
     assert(std::abs(light.ToLamp().color[1] / light.ToLamp().color[0] - 0.214f) < 0.001f);
     light.saturation = 0;
     assert(light.ToLamp().color[0] == light.ToLamp().color[2]);
-    // The light can be seen just as far as its range says, or as its brightness allows.
-    const auto seen = [&](float distance) {
-        const Lamp lamp = light.ToLamp();
-        const float edge = std::pow(distance / lamp.range, 4.0f);
-        return edge < 1 && lamp.color[0] * (1 - edge) * (1 - edge) > 0.16f * (distance * distance + 1);
-    };
-    for (const int brightness : {5, 10, 50, 100}) {
-        light.brightness = brightness;
-        for (light.range = 1; light.range <= Light::Farthest; ++light.range) {
-            assert(light.Range() == std::min(light.range, light.MostRange()));
-            assert(seen(float(light.Range()) - 0.05f) && !seen(float(light.Range()) + 0.05f));
-            assert(light.ToLamp().range <= Light::LampEnd);
-        }
-        assert(light.MostRange() == (brightness == 5 ? 5 : brightness == 10 ? 11 : brightness == 50 ? 42 : 50));
-    }
-    light = {};
-    assert(light.Range() == 25 && std::abs(light.ToLamp().range - 29) < 0.5f);
     light.saturation = 100;
     light.hue = 120;
     assert((light.Tint() == Vec3{0, 1, 0}));

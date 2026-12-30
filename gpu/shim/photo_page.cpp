@@ -350,8 +350,7 @@ void DrawLight(const Canvas& c) {
     std::snprintf(text, sizeof(text), "%d°", light.hue);
     row({.name = "HUE", .value = text, .level = float(light.hue) / 360, .tint = light.Tint(), .wraps = true});
     row({.name = "SATURATION", .value = Percent(light.saturation), .level = float(light.saturation) / 100});
-    row({.name = "RANGE", .value = std::to_string(light.Range()) + " M", .level = float(light.Range()) / Light::Farthest,
-         .more = light.Range() < light.MostRange()});
+    row({.name = "RANGE", .value = std::to_string(light.range) + " M", .level = float(light.range) / Light::Farthest});
     std::snprintf(text, sizeof(text), "%.1f", float(light.softness) / 10.0f);
     row({.name = "SOFTNESS", .value = text, .level = float(light.softness) / 20});
     row({.name = "SHADOWS", .value = light.shadows ? "ON" : "OFF"});
@@ -685,8 +684,8 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
         }
         return out;
     };
-    // The line is as long as the light can be seen, and the rings stand on it.
-    const float range = float(light.Range()), reach = std::min(size * 8, range), cross = size * 0.6f;
+    // The line is as long as the light reaches, and the rings stand on it.
+    const float range = float(light.range), reach = std::min(size * 8, range), cross = size * 0.6f;
     if (light.type == Light::Stage) {
         scene.Line(light.position, point(0, 0, range), edge, 1.2f);
         scene.Line(point(-cross, 0, range), point(cross, 0, range), edge, 1.6f);

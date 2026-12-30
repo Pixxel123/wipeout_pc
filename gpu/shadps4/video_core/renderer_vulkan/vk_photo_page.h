@@ -482,10 +482,7 @@ private:
             change(light.saturation, standard.saturation, 5, 0, 100);
             break;
         case Range:
-            if (side || restore) { // else it comes back with the brightness
-                light.range = light.Range();
-                change(light.range, standard.range, 1, 1, light.MostRange());
-            }
+            change(light.range, standard.range, 1, 1, Light::Farthest);
             break;
         case Softness:
             change(light.softness, standard.softness, 1, 0, 20);

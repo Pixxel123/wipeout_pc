@@ -61,8 +61,7 @@ struct Light {
     int hue = 0;         ///< degrees
     int saturation = 0;  ///< percent
     static constexpr int Farthest = 50;
-    static constexpr float LampEnd = 60; ///< no lamp goes further, however little of it is seen there
-    int range = 25; ///< how far its light can be seen, see Range
+    int range = 25;
     int softness = 3; ///< the lamp's radius in tenths
     bool shadows = true;
     int lights = Lamp::Everything;
@@ -78,6 +77,7 @@ struct Light {
         return out;
     }
     [[nodiscard]] Lamp ToLamp() const noexcept {
+        const float level = float(brightness) / 100.0f;
         const Vec3 tint = Tint();
         Lamp lamp;
         lamp.position = position;
@@ -85,9 +85,9 @@ struct Light {
             // Added to linear light: as it is, a pale tint would be much paler than the page shows.
             const float linear = tint[i] <= 0.04045f ? tint[i] / 12.92f
                                                      : std::pow((tint[i] + 0.055f) / 1.055f, 2.4f);
-            lamp.color[i] = Strength() * linear;
+            lamp.color[i] = 70.0f * level * level * linear;
         }
-        lamp.range = std::min(End(Range()), LampEnd);
+        lamp.range = float(range);
         lamp.size = float(softness) / 10.0f;
         lamp.shadows = shadows;
         lamp.lights = lights;
@@ -99,17 +99,6 @@ struct Light {
         }
         return lamp;
     }
-    /// The range as it is with this brightness: a weak light cannot be seen as far.
-    [[nodiscard]] int Range() const noexcept {
-        return std::min(range, MostRange());
-    }
-    [[nodiscard]] int MostRange() const noexcept {
-        int most = Farthest;
-        while (most > 1 && End(most) > LampEnd) {
-            --most;
-        }
-        return most;
-    }
     /// Which way the beam turns, 1 or -1, for its end to go to the right on the screen: the other
     /// way when it points at the camera.
     [[nodiscard]] float TurnOnScreen(const Vec3& camera_right) const noexcept {
@@ -120,19 +109,6 @@ struct Light {
         const float yaw = std::atan2(direction[0], direction[2]) + around;
         const float pitch = std::clamp(std::asin(std::clamp(direction[1], -1.0f, 1.0f)) + up, -1.55f, 1.55f);
         direction = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
-    }
-
-private:
-    [[nodiscard]] float Strength() const noexcept {
-        const float level = float(brightness) / 100.0f;
-        return 2000.0f * level * level;
-    }
-    /// Where the lamp has to end for its light to be seen as far as `seen` on a bright surface, as
-    /// photo_light.comp fades it. Without an end when it is too weak for that.
-    [[nodiscard]] float End(int seen) const noexcept {
-        const float distance = float(seen);
-        const float part = std::sqrt(0.16f * (distance * distance + 1.0f) / std::max(Strength(), 1e-6f));
-        return part < 1.0f ? distance / std::pow(1.0f - part, 0.25f) : 1e6f;
     }
 };
 
