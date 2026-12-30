@@ -93,6 +93,7 @@ public:
             open = false;
             reopen_at = 0;
             game_row = at_row = 0; // where the game's list starts, too
+            photo_due = false;
             reset_at = 0;
         } else if (!open && time_us >= reopen_at) {
             open = true;
@@ -104,6 +105,10 @@ public:
             pressed = 0;
         }
         if (open) {
+            if (pressed & Cross) {
+                photo_due = true;
+                pressed &= ~Cross;
+            }
             if (pressed & Triangle) {
                 bare = !bare;
             } else if (bare) {
@@ -133,6 +138,14 @@ public:
         }
     }
 
+    /// A photo is being taken, and nothing is for the page or the game. What is held then is no
+    /// press afterwards.
+    void Ignore(std::uint32_t buttons) noexcept {
+        last_buttons = buttons;
+        hidden |= buttons;
+        pulse_until = 0;
+    }
+
     [[nodiscard]] bool Open() const noexcept {
         return open;
     }
@@ -146,6 +159,10 @@ public:
     /// The roll in degrees the camera is to have, while it is new.
     [[nodiscard]] std::optional<int> WantedRoll() const noexcept {
         return roll;
+    }
+    /// Whether a photo is to be taken, once for each press of Cross.
+    [[nodiscard]] bool TakePhoto() noexcept {
+        return std::exchange(takes_photo, false);
     }
     [[nodiscard]] int ShownRoll(const std::optional<Camera>& camera) const noexcept {
         return roll ? *roll : camera ? int(std::lround(camera->Roll())) : 0;
@@ -176,9 +193,14 @@ private:
 
     /// Brings the game's selection to the page's with presses, until the game has it there: it can
     /// miss some. It is on the first row for the page's own ones. With FOCUS selected the game draws
-    /// a red line where the picture is sharp; that is for setting it, not for the bare picture.
+    /// a red line where the picture is sharp; that is for setting it, not for photos and the
+    /// bare picture.
     void Follow(std::uint64_t now, const GameSettings& game) noexcept {
-        const int wanted = game_row >= Ship || (game_row == Focus && bare) || to_close ? int(CameraKind) : game_row;
+        if (photo_due || takes_photo) {
+            parked_until = now + 300'000;
+        }
+        const bool parked = game_row == Focus && (bare || now < parked_until);
+        const int wanted = game_row >= Ship || parked || to_close ? int(CameraKind) : game_row;
         if (game.row >= 0 && now >= arrives_at) {
             at_row = game.row;
         }
@@ -195,6 +217,11 @@ private:
                 NextOfGame(at_row, way, game);
                 arrives_at = now + 200'000;
             }
+            settled_at = now + 200'000;
+        }
+        if (photo_due && at_row == wanted && now >= settled_at) {
+            photo_due = false;
+            takes_photo = true;
         }
     }
     static void NextOfGame(int& row, std::uint32_t way, const GameSettings& game) noexcept {
@@ -240,8 +267,8 @@ private:
     void Hide(Pad& pad, const Pad& raw, const GameSettings& game) noexcept {
         std::uint32_t mask = 0;
         if (open) {
-            mask = Up | Down | L3 | Triangle;
-            mask |= bare                         ? Left | Right | L1 | R1 | Circle | Cross
+            mask = Up | Down | L3 | Triangle | Cross;
+            mask |= bare                         ? Left | Right | L1 | R1 | Circle
                     : game_row != (game.row >= 0 ? game.row : at_row) ? Left | Right // another row's
                                                                       : 0;
         }
@@ -259,10 +286,11 @@ private:
     static constexpr std::uint64_t Never = ~std::uint64_t(0);
 
     bool open = false;
-    bool bare = false;
+    bool bare = false, takes_photo = false;
     int game_row = CameraKind; ///< selected on the page
     int at_row = CameraKind;   ///< and in the game, with the presses that are on their way
-    std::uint64_t arrives_at = 0;
+    bool photo_due = false;  ///< once the game has left FOCUS
+    std::uint64_t parked_until = 0, settled_at = 0, arrives_at = 0;
     std::optional<int> roll;
     std::uint64_t roll_until = 0;
     std::uint32_t last_buttons = 0, hidden = 0, pulse = 0;

@@ -11,6 +11,7 @@
 #include "sdl_window.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderdoc.h"
+#include "video_core/renderer_vulkan/vk_photo_shot.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "gow3_overlay.h"
 #include "photo_page.h"
@@ -41,6 +42,7 @@
 #include <span>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <vector>
 #include <vk_mem_alloc.h>
 #ifdef MemoryBarrier
@@ -229,9 +231,37 @@ std::filesystem::path ScreenshotPath() {
     return dir / name;
 }
 
+/// Writes the PNG.
+bool SaveScreenshot(const std::vector<u8>& rgba, u32 width, u32 height,
+                    const std::filesystem::path& path) {
+    size_t png_size = 0;
+    void* png = tdefl_write_image_to_png_file_in_memory_ex(rgba.data(), int(width), int(height), 4,
+                                                           &png_size, 6, MZ_FALSE);
+    bool saved = false;
+    if (png) {
+#ifdef _WIN32
+        FILE* f = _wfopen(path.wstring().c_str(), L"wb"); // the user folder may not be ASCII
+#else
+        FILE* f = std::fopen(path.c_str(), "wb");
+#endif
+        if (f) {
+            saved = std::fwrite(png, 1, png_size, f) == png_size;
+            saved = std::fclose(f) == 0 && saved;
+        }
+        mz_free(png);
+    }
+    if (saved) {
+        std::printf("Screenshot: %s (%ux%u)\n", Common::FS::PathToUTF8String(path).c_str(), width, height);
+    } else {
+        LOG_ERROR(Render_Vulkan, "Screenshot: cannot write {}", Common::FS::PathToUTF8String(path));
+    }
+    return saved;
+}
+
 /// Records the copy of `image` (layout TransferSrcOptimal) and saves it once the GPU is done.
+/// `part` of a photo of twice the size: kept until all are there; -1 for a picture of its own.
 void CaptureScreenshot(const Instance& instance, Scheduler& scheduler, vk::CommandBuffer cmdbuf,
-                       const Frame& frame) {
+                       const Frame& frame, int part) {
     const VkBufferCreateInfo buffer_ci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                        .size = VkDeviceSize(frame.width) * frame.height * 4,
                                        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
@@ -257,7 +287,7 @@ void CaptureScreenshot(const Instance& instance, Scheduler& scheduler, vk::Comma
                            vk::DependencyFlags{}, to_host, {}, {});
     scheduler.DeferPriorityOperation([allocator = instance.GetAllocator(), buffer, allocation, info,
                                       width = frame.width, height = frame.height, format = frame.format,
-                                      hdr = frame.is_hdr, path = ScreenshotPath()] {
+                                      hdr = frame.is_hdr, path = ScreenshotPath(), part] {
         vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
         std::vector<u8> rgba;
         const bool converted =
@@ -265,31 +295,29 @@ void CaptureScreenshot(const Instance& instance, Scheduler& scheduler, vk::Comma
         vmaDestroyBuffer(allocator, buffer, allocation);
         if (!converted) {
             LOG_ERROR(Render_Vulkan, "Screenshot: unsupported format {}", vk::to_string(format));
-            Gow3Overlay::ShowNotice("Screenshot failed: unsupported image format");
+            if (part >= 0) {
+                PhotoPage::ShowPhotoNote("PHOTO NOT SAVED", 3000);
+            } else {
+                Gow3Overlay::ShowNotice("Screenshot failed: unsupported image format");
+            }
             return;
         }
-        size_t png_size = 0;
-        void* png = tdefl_write_image_to_png_file_in_memory_ex(rgba.data(), int(width), int(height), 4,
-                                                               &png_size, 6, MZ_FALSE);
-        bool saved = false;
-        if (png) {
-#ifdef _WIN32
-            FILE* f = _wfopen(path.wstring().c_str(), L"wb"); // the user folder may not be ASCII
-#else
-            FILE* f = std::fopen(path.c_str(), "wb");
-#endif
-            if (f) {
-                saved = std::fwrite(png, 1, png_size, f) == png_size;
-                saved = std::fclose(f) == 0 && saved;
-            }
-            mz_free(png);
+        if (part < 0) {
+            Gow3Overlay::ShowNotice(SaveScreenshot(rgba, width, height, path)
+                                        ? "Screenshot saved: " + Common::FS::PathToUTF8String(path.filename())
+                                        : "Screenshot failed: cannot write the file");
+            return;
         }
-        if (saved) {
-            std::printf("Screenshot: %s (%ux%u)\n", Common::FS::PathToUTF8String(path).c_str(), width, height);
-            Gow3Overlay::ShowNotice("Screenshot saved: " + Common::FS::PathToUTF8String(path.filename()));
-        } else {
-            LOG_ERROR(Render_Vulkan, "Screenshot: cannot write {}", Common::FS::PathToUTF8String(path));
-            Gow3Overlay::ShowNotice("Screenshot failed: cannot write the file");
+        static std::vector<u8> whole; // only this thread's
+        Photo::Weave(whole, rgba, width, height, part);
+        if (part + 1 == Photo::Shot::Parts) {
+            // Some seconds of work, during which the game goes on.
+            std::thread{[whole = std::move(whole), width, height, path] {
+                const bool saved =
+                    SaveScreenshot(whole, width * Photo::Shot::Side, height * Photo::Shot::Side, path);
+                PhotoPage::ShowPhotoNote(saved ? "PHOTO SAVED" : "PHOTO NOT SAVED", 3000);
+            }}.detach();
+            whole = {};
         }
     });
 }
@@ -569,7 +597,20 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         texture_cache.UpdateImage(image_id);
     }
 
-    Frame* frame = GetRenderFrame();
+    // wipeout: a photo is made of the game's whole picture, not of one in the window's size.
+    u32 frame_width = expected_frame_width, frame_height = expected_frame_height;
+    if (Photo::whole_picture.load(std::memory_order_relaxed)) {
+        if (upscaled) {
+            frame_width = display.width;
+            frame_height = display.height;
+        } else {
+            const auto& size = texture_cache.GetImage(image_id).info.size;
+            frame_width = size.width;
+            frame_height = size.height;
+        }
+    }
+    Photo::picture_width.store(frame_width, std::memory_order_relaxed);
+    Frame* frame = GetRenderFrame(frame_width, frame_height);
 
     const auto frame_subresources = vk::ImageSubresourceRange{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -659,6 +700,9 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     const auto& graphics = Gow3Settings::Get();
     fsr_settings.enable = graphics.fsr1;
     fsr_settings.use_rcas = graphics.rcas;
+    if (Photo::whole_picture.load(std::memory_order_relaxed)) {
+        fsr_settings.enable = fsr_settings.use_rcas = false; // the parts of a photo are sharpened by none
+    }
     fsr_settings.rcas_attenuation = Gow3Graphics::RcasAttenuation(graphics.rcas_strength);
     Gow3Settings::Get().image_width = int(image_size.width);
     Gow3Settings::Get().image_height = int(image_size.height);
@@ -724,7 +768,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 
 Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     // Request a free presentation frame.
-    Frame* frame = GetRenderFrame();
+    Frame* frame = GetRenderFrame(expected_frame_width, expected_frame_height);
 
     auto& scheduler = present_thread ? present_scheduler : draw_scheduler;
     scheduler.EndRendering();
@@ -951,7 +995,10 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                          MakeImageBlitFit(frame->width, frame->height, extent.width, extent.height),
                          vk::Filter::eLinear);
         if (VideoCore::ConsumeGameOnlyScreenshotRequests() != 0) {
-            CaptureScreenshot(instance, scheduler, cmdbuf, *frame);
+            CaptureScreenshot(instance, scheduler, cmdbuf, *frame, -1);
+        }
+        if (const int part = Photo::wanted_part.exchange(-1); part >= 0) {
+            CaptureScreenshot(instance, scheduler, cmdbuf, *frame, part);
         }
         const auto picture = FitImage(frame->width, frame->height, extent.width, extent.height);
         PhotoPage::SetPicture(float(picture.offset.x), float(picture.offset.y),
@@ -1030,7 +1077,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     }
 }
 
-Frame* Presenter::GetRenderFrame() {
+Frame* Presenter::GetRenderFrame(u32 width, u32 height) {
     // Wait for free presentation frames
     Frame* frame;
     {
@@ -1061,9 +1108,8 @@ Frame* Presenter::GetRenderFrame() {
         }
     }
 
-    if (frame->width != expected_frame_width || frame->height != expected_frame_height ||
-        frame->is_hdr != swapchain.GetHDR()) {
-        RecreateFrame(frame, expected_frame_width, expected_frame_height);
+    if (frame->width != width || frame->height != height || frame->is_hdr != swapchain.GetHDR()) {
+        RecreateFrame(frame, width, height);
     }
 
     return frame;

@@ -155,11 +155,16 @@ int main() {
         p.row = Page::Focus;
         p.Hold({}, 1500);
         assert(p.row == Page::MotionBlur);
+        // What is held while a photo is taken does nothing afterwards.
+        p.page.Ignore(Circle);
+        assert(p.Hold({.buttons = Circle}, 100).buttons == 0 && p.page.Open());
+        p.Hold({});
+        assert(p.Press(Circle) == Circle);
     }
     { // On the game's rows it changes the values itself; sticks, triggers and pan stay its own.
         Player p;
         p.Hold({}, 1000);
-        assert(p.Press(Right) == Right && p.Press(Left) == Left && p.Press(Cross) == Cross && p.Press(Square) == Square);
+        assert(p.Press(Right) == Right && p.Press(Left) == Left && p.Press(Cross) == 0 && p.Press(Square) == Square);
         assert(p.Press(Options) == Options);
         const Pad sticks{.left_x = 200, .left_y = 10, .right_x = 3, .right_y = 90, .l2 = 80, .r2 = 0};
         assert(p.Hold(sticks) == sticks);
@@ -198,7 +203,9 @@ int main() {
         assert(p.page.Row() == Page::Ship);
         p.Press(Right);
         p.Hold({}, 100);
-        assert(p.ship == 1);
+        (void)p.page.TakePhoto();
+        assert(p.ship == 1 && p.Press(Cross) == 0);
+        assert(p.page.TakePhoto() && !p.page.TakePhoto()); // one photo for each press
         p.Press(Left);
         p.Hold({}, 100);
         p.Press(Left);
@@ -238,6 +245,15 @@ int main() {
             assert(p.row == Page::Focus && p.page.Row() == Page::Focus);
         };
         there_and_back(Triangle, Triangle);
+        p.Press(Cross);
+        bool taken = false;
+        for (int t = 0; t < 60 && !taken; ++t) {
+            p.Hold({}, 8);
+            taken = p.page.TakePhoto();
+        }
+        assert(taken && p.row == Page::CameraKind);
+        p.Hold({}, 800);
+        assert(p.row == Page::Focus && !p.page.TakePhoto());
         p.Press(Down);
         assert(p.page.Row() == Page::Ship && p.row == Page::CameraKind);
     }

@@ -248,6 +248,8 @@ private:
     AmdGpu::CbDbExtent CbExtent(u32 index) const;
     AmdGpu::CbDbExtent DbExtent() const;
 
+    /// wipeout: moves a draw of the scene by a part of a pixel while a photo is taken.
+    void ShiftForPhoto();
     /// wipeout: keeps the camera of the main scene when this binding holds it and photo mode wants it.
     void ReadPhotoCamera(const Shader::Info& stage, u32 buffer_index, const void* data, u64 size);
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
