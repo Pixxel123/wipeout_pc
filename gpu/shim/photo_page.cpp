@@ -377,7 +377,7 @@ void DrawLight(const Canvas& c) {
         }
         return at;
     };
-    const int count = place(Page::LightRows - 1) + 1, selected = place(page.Row());
+    const int count = place(Page::LightRows), selected = place(page.Row());
     first = std::clamp(std::clamp(first, selected - (ListLines - 1), selected), 0, std::max(count - ListLines, 0));
     if (first > 0) {
         c.More(203, FirstRow - 24, -1);
