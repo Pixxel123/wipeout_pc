@@ -84,8 +84,8 @@ public:
     };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
-        Type, Visibility, Brightness, InnerBeam, OuterBeam, Hue, Saturation, Range, Softness, Shadows,
-        Lights, LightRows
+        Type, Visibility, Brightness, InnerBeam, OuterBeam, Width, Height, Length, Size, Rotate, Hue,
+        Saturation, Range, Softness, Shadows, Lights, LightRows
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
@@ -93,9 +93,26 @@ public:
                : row == Aperture || row == Focus ? game.depth_of_field
                                                  : row != Roll || game.camera != GameSettings::Internal;
     }
-    /// A bulb has no beam.
+    /// Each type has the rows of its own shape. The size of a panel or ring makes its shadows soft.
     [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
-        return light.type == Light::Stage || (row != InnerBeam && row != OuterBeam);
+        switch (row) {
+        case InnerBeam:
+        case OuterBeam:
+            return light.HasBeam();
+        case Width:
+        case Height:
+            return light.type == Light::Softbox;
+        case Length:
+            return light.type == Light::Bar;
+        case Size:
+            return light.type == Light::RingLight;
+        case Rotate:
+            return light.IsPanel();
+        case Softness:
+            return light.type == Light::Stage || light.type == Light::Bulb;
+        default:
+            return true;
+        }
     }
 
     /// For each sample of the pad: takes what is the page's and leaves the game the rest.
@@ -465,6 +482,21 @@ private:
             change(light.outer, standard.outer, 5, 5, 140);
             light.inner = std::min(light.inner, light.outer);
             break;
+        case Width:
+            change(light.width, standard.width, 5, 5, Light::Widest);
+            break;
+        case Height:
+            change(light.height, standard.height, 5, 5, Light::Widest);
+            break;
+        case Length:
+            change(light.length, standard.length, 5, 5, Light::Longest);
+            break;
+        case Size:
+            change(light.ring, standard.ring, 5, 5, Light::Widest);
+            break;
+        case Rotate:
+            change(light.turned, standard.turned, 5, -90, 90);
+            break;
         case Visibility:
             turn(light.visible);
             break;
@@ -497,7 +529,7 @@ private:
         if (camera && !moves_camera) {
             const Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
             Move(light, raw, seconds, *camera, game.ship ? std::sqrt(Dot(ship, ship)) + PastShip : Farthest);
-            if (light.type == Light::Stage) {
+            if (light.type != Light::Bulb) {
                 const float side_way = Axis(raw.right_x);
                 // Kept while the stick is held, so that the beam can go all the way around.
                 if (side_way == 0.0f) {
@@ -554,7 +586,7 @@ private:
         trigger(pad.r2, R2, hide_r2);
         if (open && slot >= 0 && !moves_camera) {
             // The game turns its camera with the left stick, and zooms with the right one. The
-            // right one aims a stage light; a bulb leaves it for the camera.
+            // right one aims the light; a bulb leaves it for the camera.
             const bool bulb = slots[slot]->type == Light::Bulb;
             pad.left_x = bulb ? raw.right_x : 128;
             pad.left_y = bulb ? raw.right_y : 128;
