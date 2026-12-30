@@ -213,9 +213,10 @@ target_sources(gow3gpu PRIVATE third_party/imgui/imgui.cpp third_party/imgui/img
     third_party/imgui/backends/imgui_impl_vulkan.cpp)
 target_include_directories(gow3gpu PRIVATE third_party/imgui third_party/imgui/backends)
 target_compile_definitions(gow3gpu PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES
-    GOW3_FONT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf")
+    GOW3_FONT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf"
+    GOW3_BOLD_PATH="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans-Bold.ttf")
 set_source_files_properties(shim/gow3_overlay.cpp PROPERTIES
-    OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf)
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans-Bold.ttf")
 target_include_directories(gow3gpu PRIVATE shim shadps4 ${SHADER_INCLUDE} third_party/gcn/include third_party/half/include)
 target_compile_definitions(gow3gpu PRIVATE BOOST_ASIO_STANDALONE NDEBUG)
 target_compile_options(gow3gpu PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
@@ -569,6 +570,12 @@ add_executable(scene-signature-test EXCLUDE_FROM_ALL ../tests/test_scene_signatu
 target_compile_options(scene-signature-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_include_directories(scene-signature-test PRIVATE shim shadps4)
 target_link_libraries(scene-signature-test PRIVATE Vulkan::Headers)
+add_executable(photo-camera-test EXCLUDE_FROM_ALL ../tests/test_photo_camera.cpp)
+target_compile_options(photo-camera-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(photo-camera-test PRIVATE shadps4)
+add_executable(photo-page-test EXCLUDE_FROM_ALL ../tests/test_photo_page.cpp)
+target_compile_options(photo-page-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(photo-page-test PRIVATE shadps4)
 
 add_executable(resident-slab-test EXCLUDE_FROM_ALL ../tests/test_resident_slab.cpp)
 target_compile_options(resident-slab-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
