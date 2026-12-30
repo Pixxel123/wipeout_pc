@@ -466,6 +466,14 @@ int main() {
     assert(std::abs(light.ToLamp().color[1] / light.ToLamp().color[0] - 0.214f) < 0.001f);
     light.saturation = 0;
     assert(light.ToLamp().color[0] == light.ToLamp().color[2]);
+    assert(light.Reach() > 24 && light.Reach() < 27); // of 30
+    light.range = 60;
+    light.brightness = 10;
+    assert(light.Reach() > 8 && light.Reach() < 13);
+    light.brightness = 0;
+    assert(light.Reach() < 0.01f);
+    light.brightness = 50;
+    light.range = 30;
     light.saturation = 100;
     light.hue = 120;
     assert((light.Tint() == Vec3{0, 1, 0}));

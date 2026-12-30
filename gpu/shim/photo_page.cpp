@@ -684,10 +684,12 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
         }
         return out;
     };
-    // The line is as long as the light reaches, and the rings stand on it.
+    // The line is as long as the light's range, faint where little of it is left. The rings stand on it.
     const float range = float(light.range), reach = std::min(size * 8, range), cross = size * 0.6f;
     if (light.type == Light::Stage) {
-        scene.Line(light.position, point(0, 0, range), edge, 1.2f);
+        const Vec3 weak = point(0, 0, light.Reach());
+        scene.Line(light.position, weak, edge, 1.2f);
+        scene.Line(weak, point(0, 0, range), Color(light.Tint(), alpha / 3), 1.2f);
         scene.Line(point(-cross, 0, range), point(cross, 0, range), edge, 1.6f);
         scene.Line(point(0, -cross, range), point(0, cross, range), edge, 1.6f);
     }

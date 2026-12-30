@@ -98,6 +98,19 @@ struct Light {
         }
         return lamp;
     }
+    /// How far its light can be seen on a bright surface, as photo_light.comp fades it: up to the range,
+    /// less for a weak one.
+    [[nodiscard]] float Reach() const noexcept {
+        const Lamp lamp = ToLamp();
+        const float color = std::max({lamp.color[0], lamp.color[1], lamp.color[2]});
+        float near = 0.0f, far = lamp.range;
+        for (int i = 0; i < 16; ++i) {
+            const float middle = (near + far) / 2, edge = std::pow(middle / lamp.range, 4.0f);
+            const bool seen = color * (1.0f - edge) * (1.0f - edge) > 0.16f * (middle * middle + 1.0f);
+            (seen ? near : far) = middle;
+        }
+        return near;
+    }
     /// Which way the beam turns, 1 or -1, for its end to go to the right on the screen: the other
     /// way when it points at the camera.
     [[nodiscard]] float TurnOnScreen(const Vec3& camera_right) const noexcept {
