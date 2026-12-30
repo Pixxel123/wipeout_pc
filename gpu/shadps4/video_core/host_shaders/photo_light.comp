@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wipeout: up to five lamps, round or with a beam, placed in photo mode, added to the finished linear scene colour
+// wipeout: up to five lamps placed in photo mode, added to the finished linear scene colour
 // before the game's exposure and bloom, and the level of the game's own light. The scene's shaders
 // write their normal and shine for it (photo_material_pass.cpp); where they could not, the normal
 // comes from the depth of the neighbouring pixels and the surface is matt. The surface colour is
@@ -21,6 +21,7 @@ layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
 
 layout(binding = 2) uniform samplerCubeArrayShadow shadow_maps; // around the lamps, world axes
 
+const float Alpha = 0.09;    // of the shine: roughness 0.3
 const float Paint = 0.5;     // the least shine of a ship, most of them matt in the game
 const float HalfWhite = 0.3; // the scene brightness at which a surface counts as half white
 
@@ -31,6 +32,8 @@ struct Lamp {
     int lights;        // 0: everything, 1: the ships, 2: all but them
     float inner;       // the cosine at which the beam starts to fade
     vec4 direction;    // of the beam; w: the cosine at which it ends
+    vec4 half_width;   // of a panel or ring to be seen whole in this frame; w: 0: none, 1: a panel, 2: a ring
+    vec4 half_height;
 };
 
 layout(binding = 4, std140) uniform Constants { // vk_photo_light.cpp
@@ -77,7 +80,7 @@ float Reached(int lamp, vec3 centre, vec3 normal) {
 // The shine of a painted or polished surface (GGX, clear coat: 4% straight on, all of it at a
 // glancing angle), against a white matt one.
 float Shine(vec3 normal, vec3 to_light, vec3 to_eye) {
-    const float alpha2 = 0.0081; // roughness 0.3
+    const float alpha2 = Alpha * Alpha;
     const vec3 middle = normalize(to_light + to_eye);
     const float nl = max(dot(normal, to_light), 0.0);
     const float nv = max(dot(normal, to_eye), 1e-3);
@@ -87,6 +90,22 @@ float Shine(vec3 normal, vec3 to_light, vec3 to_eye) {
                           nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2);
     const float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(to_eye, middle), 0.0), 5.0);
     return alpha2 / (d * d) * 0.5 / max(masking, 1e-4) * fresnel;
+}
+
+// The shine of a whole panel or ring: that of the place on it nearest to the mirrored view, spread out
+// as the lamp is.
+float ShapeShine(Lamp lamp, vec3 normal, vec3 to_light, vec3 to_eye) {
+    const vec3 across = lamp.half_width.xyz, up = lamp.half_height.xyz;
+    const vec3 mirrored = reflect(-to_eye, normal), front = cross(across, up);
+    const float meets = dot(to_light, front) / dot(mirrored, front);
+    const vec3 seen = mirrored * (meets > 0.0 ? min(meets, 1e3) : 1e3) - to_light;
+    const vec2 half_size = vec2(length(across), length(up));
+    vec2 place = vec2(dot(seen, across), dot(seen, up)) / (half_size * half_size);
+    const bool ring = lamp.half_width.w > 1.5;
+    place = ring ? place / max(length(place), 1e-4) : clamp(place, -1.0, 1.0);
+    const vec2 spread = Alpha / (Alpha + half_size * (ring ? 3.14 : 1.0) / (2.0 * length(to_light)));
+    return Shine(normal, normalize(to_light + across * place.x + up * place.y), to_eye) *
+           spread.x * (ring ? 1.0 : spread.y);
 }
 
 // The normal from its place on the square.
@@ -180,7 +199,9 @@ void main() {
         const float end = 1.0 - edge * edge * edge * edge;
         const float fade = end * end / (1.0 + 4.0 * edge);
         const float polish = max(lamp.color.w * shines, ship ? Paint : 0.0);
-        const float gloss = polish * Shine(smooth_normal, normalize(to_light), to_eye);
+        const float gloss = polish * (lamp.half_width.w > 0.0
+                                          ? ShapeShine(lamp, smooth_normal, to_light, to_eye)
+                                          : Shine(smooth_normal, normalize(to_light), to_eye));
         const vec3 light = (surface + gloss) * lamp.color.rgb * (reached * facing * fade);
         const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
         const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
