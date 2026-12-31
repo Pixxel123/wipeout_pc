@@ -11,6 +11,7 @@ int runtime_wipeout_paused(void);
 int runtime_wipeout_racing(void);
 int runtime_wipeout_photo_open(void);
 int runtime_wipeout_photo_frames(int* all);
+float runtime_wipeout_photo_moment(void);
 int runtime_wipeout_photo_row(void);
 int runtime_wipeout_photo_settings(float values[5], int choices[4]);
 int runtime_wipeout_reset_photo_settings(void);

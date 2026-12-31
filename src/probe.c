@@ -245,18 +245,20 @@ static unsigned char *photo_row(const char *name) {
     }
     return NULL;
 }
-/* The option a row of the menu has selected, NULL when not known. */
+/* The option a row of the menu has selected, NULL when not known. By its number in the row: the marks of
+ * the options stay behind when the player goes through them. */
 static unsigned char *selected_photo_option(const unsigned char *row) {
     const unsigned char *list;
     unsigned char *option;
-    int flags;
+    int flags, number;
     if (!runtime_memory_is_mapped((uintptr_t)row,0x120)) return NULL;
     memcpy(&list,row+0x110,sizeof(list));
+    memcpy(&number,row+0x118,sizeof(number));
     if (!list || !runtime_memory_is_mapped((uintptr_t)list,0x28)) return NULL;
     memcpy(&option,list+0x20,sizeof(option));
     for (int i=0; option && i<1000 && runtime_memory_is_mapped((uintptr_t)option,0x88); i++) {
         memcpy(&flags,option+0x60,sizeof(flags));
-        if ((flags&0x2200)==0x2200) return option;
+        if ((flags&0x2000) && !number--) return option;
         memcpy(&option,option+0x18,sizeof(option));
     }
     return NULL;
@@ -358,6 +360,16 @@ int runtime_wipeout_photo_frames(int *all) {
     }
     *all=((volatile unsigned char *)image)[0x103ecec];
     return ((volatile unsigned char *)image)[0x103ec40];
+}
+/* How far back in the race the next frame of that picture is, in frames of the race: as the game works
+ * it out at 0x6808e0. 0 when it blends none. For the end of a frame: the game counts it right after. */
+float runtime_wipeout_photo_moment(void) {
+    float time;
+    if (!photo_state_known() || !runtime_wipeout_photo_open()) return 0;
+    const int next=image[0x103ec40]+1, all=image[0x103ecec];
+    if (!image[0x9a8196] || image[0x1047e25]!=1 || next>=all) return 0;
+    memcpy(&time,image+0x9a8180,sizeof(time));
+    return next*time/all;
 }
 static size_t page_size;
 typedef struct { uint64_t base, size, init, tls_address, tls_memsz, tls_filesz, tls_module; } LinkedModule;
