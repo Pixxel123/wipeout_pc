@@ -71,7 +71,8 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
                        VideoCore::BufferCache& buffer_cache_, Runtime& runtime_)
     : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_},
       buffer_cache{buffer_cache_}, runtime{runtime_},
-      shadow{instance_, scheduler_, buffer_cache_, runtime_}, material{instance_, scheduler_} {}
+      shadow{instance_, scheduler_, buffer_cache_, runtime_}, material{instance_, scheduler_},
+      streak{instance_, scheduler_, buffer_cache_, runtime_} {}
 
 PhotoLight::~PhotoLight() = default;
 
@@ -101,6 +102,7 @@ void PhotoLight::Prepare(bool lamps) {
     if (!passes.valid()) {
         passes = std::async(std::launch::async, [this] {
             CreatePipelines();
+            streak.Prepare();
         });
     }
     if (lamps) {
@@ -306,6 +308,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         auto& out = constants.lamps[n];
         // The frames of a picture at rest make up the lamp's shape. One that moves has a single frame.
         const auto inside = moving ? Photo::Vec3{} : Photo::OnLamp(lamp, frame);
+        const auto color = Photo::ColorOf(lamp, inside);
         out.half_width[3] = float(lamp.shape);
         for (int i = 0; i < 3; ++i) {
             out.half_width[i] = lamp.half_width[i];
@@ -313,7 +316,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
             out.middle[i] = position[i] - camera->position[i];
             position[i] += inside[i];
             out.position[i] = position[i] - camera->position[i];
-            out.color[i] = lamp.color[i];
+            out.color[i] = color[i];
         }
         out.position[3] = lamp.range;
         out.middle[3] = lamp.size;
@@ -378,6 +381,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
                            PhotoCompute::Storage(others_all)},
                           {}, width, height);
     });
+    streak.Render(color, color_view, depth_view, depth_samples, *camera, shown, constants.brightest);
     Report("on");
     scheduler.DeferOperation([device, depth_view, color_view] {
         device.destroyImageView(depth_view);

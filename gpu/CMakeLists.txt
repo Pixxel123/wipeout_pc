@@ -142,6 +142,8 @@ add_host_shader(photo_depth.comp photo_depth_comp)
 add_host_shader(photo_depth.comp photo_depth_ms_comp DEPTH_MS=1)
 add_host_shader(photo_light.comp photo_light_comp)
 add_host_shader(photo_light.comp photo_light_ms_comp DEPTH_MS=1)
+add_host_shader(photo_streak.comp photo_streak_comp)
+add_host_shader(photo_streak.comp photo_streak_ms_comp DEPTH_MS=1)
 add_host_shader(upscale_reactive.comp upscale_reactive_comp)
 add_host_shader(taa.comp taa_comp)
 # taa.comp while every A/B switch is off (vk_temporal_upscaler.cpp RecordTaa).

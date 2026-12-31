@@ -413,7 +413,13 @@ void DrawLight(const Canvas& c) {
          .value = light.lights == Lamp::Ships ? "SHIPS"
                   : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
     row({.name = "PATH", .value = std::to_string(light.path.Count()) + (light.path.Count() == 1 ? " POINT" : " POINTS"), .arrows = false});
+    row({.name = "STREAK", .value = Percent(light.streak), .level = float(light.streak) / 100});
     row({.name = "BRUSH", .value = light.brush_bar ? "BAR" : "ROUND"});
+    std::snprintf(text, sizeof(text), "%d.%d TURNS", light.twist / 2, light.twist % 2 * 5);
+    row({.name = "TWIST", .value = light.twist ? text : "OFF", .level = float(light.twist) / 10});
+    const int end_hue = (light.hue + light.end_hue) % 360;
+    std::snprintf(text, sizeof(text), "%d°", end_hue);
+    row({.name = "HUE 2", .value = text, .level = float(end_hue) / 360, .tint = light.Tint(light.end_hue), .wraps = true});
     for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
         std::snprintf(text, sizeof(text), "%d°", width);
         row({.name = name, .value = text, .level = float(width) / 140});
