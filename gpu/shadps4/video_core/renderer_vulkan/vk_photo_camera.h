@@ -13,10 +13,31 @@ namespace Vulkan::Photo {
 /// The first pass reading the finished scene colour, before the exposure and the bloom.
 inline constexpr unsigned long long SceneReader = 0x4f6cc41b;
 
-/// Draws the flame of an engine. Its constants, in buffer 0: the fourth is the strength of its colour.
-inline constexpr unsigned long long FlameShader = 0x42e3831a;
-inline constexpr unsigned FlameStrength = 3;
-using FlameConstants = std::array<float, 12>;
+/// The draws of the engines' light, by the shader whose buffer 0 has how strong it is.
+struct EngineDraw {
+    unsigned long long shader;
+    unsigned floats, scaled; ///< the size of the buffer; a bit for each of them that goes with the strength
+    bool after_lamps;        ///< drawn after the lamps' pass, which dims the scene
+
+    void Scale(float* constants, float level) const noexcept {
+        for (unsigned i = 0; i < floats; ++i) {
+            constants[i] *= scaled >> i & 1 ? level : 1.0f;
+        }
+    }
+};
+inline constexpr EngineDraw EngineDraws[]{
+    {0x42e3831a, 12, 0x78, false},                                 // the flames
+    {0x1a743e4e, 12, 0x74, false}, {0x8c5823be, 12, 0x74, false}, // the glow they start with
+    {0xa47c9371, 20, 1 << 17, true},                               // the flare in the lens
+};
+[[nodiscard]] constexpr const EngineDraw* FindEngineDraw(unsigned long long shader) noexcept {
+    for (const EngineDraw& draw : EngineDraws) {
+        if (draw.shader == shader) {
+            return &draw;
+        }
+    }
+    return nullptr;
+}
 
 /// The pass that blurs the picture for the depth of field, and its constants: 16 bytes in buffer 0.
 inline constexpr unsigned long long BlurPass = 0x5da8063a;

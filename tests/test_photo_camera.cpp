@@ -136,7 +136,21 @@ static void TestTakenAlong() {
     assert(same(TakenAlong(lamp, rest, rest).position, lamp.position));
 }
 
+void TestEngine() {
+    assert(!FindEngineDraw(BlurPass));
+    std::array<float, 12> flame{1, 1, 1, 2, 0, 0, 0, 1}, glow{1, 1, 10, 1, 0.5f, 1, 1, 1};
+    std::array<float, 20> flare;
+    flare.fill(1.5f);
+    FindEngineDraw(0x42e3831a)->Scale(flame.data(), 4.0f);
+    FindEngineDraw(0x1a743e4e)->Scale(glow.data(), 0.5f);
+    FindEngineDraw(0xa47c9371)->Scale(flare.data(), 0.0f);
+    assert((flame == std::array<float, 12>{1, 1, 1, 8, 0, 0, 0, 1}));
+    assert((glow == std::array<float, 12>{1, 1, 5, 1, 0.25f, 0.5f, 0.5f, 1}));
+    assert(flare[16] == 1.5f && flare[17] == 0.0f && flare[18] == 1.5f);
+}
+
 int main() {
+    TestEngine();
     TestIsNear();
     TestTakenAlong();
     TestInsideLamp();

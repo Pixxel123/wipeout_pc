@@ -266,6 +266,7 @@ void DrawTabs(const Canvas& c) {
     key("L1");
     tab("PHOTO MODE", Page::Tab::Game);
     tab("LIGHTING", Page::Tab::Lighting);
+    tab("EFFECTS", Page::Tab::Effects);
     tab(page.Back() ? ("REWIND " + PastTime()).c_str() : "REWIND", Page::Tab::Rewind);
     key("R1");
 }
@@ -291,6 +292,11 @@ std::string Team() {
     return team;
 }
 
+/// As the game orders them: HUD DISPLAY starts with OFF, the others with ON.
+Row Choice(const char* name, bool on, bool first) {
+    return {.name = name, .value = on ? "ON" : "OFF", .less = on != first, .more = on == first};
+}
+
 void DrawGame(const Canvas& c) {
     const GameSettings game = Game();
     char roll[16];
@@ -299,26 +305,22 @@ void DrawGame(const Canvas& c) {
     const auto percent = [](const char* name, int value) {
         return Row{.name = name, .value = Percent(value), .level = float(value) / 100};
     };
-    // As the game orders them: HUD DISPLAY starts with OFF, the others with ON.
-    const auto choice = [](const char* name, bool on, bool first) {
-        return Row{.name = name, .value = on ? "ON" : "OFF", .less = on != first, .more = on == first};
-    };
     static constexpr const char* cameras[] = {"CLOSE", "TRACK", "INTERNAL"};
     static_assert(std::size(cameras) == GameSettings::Kinds);
     const Row rows[] = {
         {.name = "CAMERA", .value = cameras[game.camera],
          .less = game.camera > 0, .more = game.camera + 1 < GameSettings::Kinds},
-        choice("HUD DISPLAY", game.hud, false),
+        Choice("HUD DISPLAY", game.hud, false),
         percent("EXPOSURE", game.exposure),
-        choice("MOTION BLUR", game.motion_blur, true),
+        Choice("MOTION BLUR", game.motion_blur, true),
         {.name = "SHUTTER SPEED", .value = Percent(game.shutter),
          .level = game.shutter <= 100 // the game's own in the first half
                       ? float(game.shutter) / 200
                       : 0.5f + 0.5f * float(game.shutter - 100) / (Page::LongestShutter - 100)},
-        choice("DEPTH OF FIELD", game.depth_of_field, true),
+        Choice("DEPTH OF FIELD", game.depth_of_field, true),
         percent("APERTURE", game.aperture),
         percent("FOCUS", game.focus),
-        choice("FOCUS GUIDE", page.Guides(), false),
+        Choice("FOCUS GUIDE", page.Guides(), false),
         {.name = "SHIP", .value = Team()},
         {.name = "ROLL", .value = roll, .level = float(degrees + 180) / 360, .wraps = true},
     };
@@ -374,6 +376,14 @@ void DrawList(const Canvas& c) {
         }
     }
     row({.name = "SCENE LIGHT", .value = Percent(page.Scene()), .level = float(page.Scene()) / 200.0f});
+}
+
+void DrawEffects(const Canvas& c) {
+    DrawRow(c, 0, Choice("ENGINE LIGHT", page.Engine(), true), page.Row() == Page::EngineLight);
+    const int brightness = page.BrightnessOfEngine();
+    DrawRow(c, 1, {.name = "ENGINE BRIGHTNESS", .value = Percent(brightness), .level = float(brightness) / 200,
+                   .enabled = page.Engine()},
+            page.Row() == Page::EngineBrightness);
 }
 
 void DrawLight(const Canvas& c) {
@@ -543,6 +553,8 @@ void DrawHelp(const Canvas& c) {
         rows = row == Page::SceneLight ? std::span<const Help>(empty).last(1)
                : page.Slots()[row]     ? std::span<const Help>(used)
                                        : std::span<const Help>(empty);
+    } else if (page.CurrentTab() == Page::Tab::Effects) {
+        rows = std::span<const Help>(empty).last(1);
     }
     if (page.CurrentTab() == Page::Tab::Rewind) {
         DrawButton(c, 590, 672, Square);
@@ -1096,6 +1108,7 @@ void Draw(ImDrawList* draw) {
         }
     }
     DrawTabs(canvas);
+    const bool effects = page.CurrentTab() == Page::Tab::Effects;
     if (page.CurrentTab() == Page::Tab::Rewind) {
         DrawTimeline(canvas);
         DrawHelp(canvas);
@@ -1104,6 +1117,7 @@ void Draw(ImDrawList* draw) {
     DrawHeading(canvas, page.EditsPath() ? PathHeading(page.Slots()[page.Slot()]->path).c_str()
                         : page.Slot() >= 0 ? ("LIGHT " + std::to_string(page.Slot() + 1)).c_str()
                         : lighting       ? "LIGHTING"
+                        : effects        ? "EFFECTS"
                                          : "PHOTO MODE");
     if (page.EditsPath()) {
         // The list of its buttons takes the place of the rows.
@@ -1111,6 +1125,8 @@ void Draw(ImDrawList* draw) {
         DrawLight(canvas);
     } else if (lighting) {
         DrawList(canvas);
+    } else if (effects) {
+        DrawEffects(canvas);
     } else {
         DrawGame(canvas);
     }

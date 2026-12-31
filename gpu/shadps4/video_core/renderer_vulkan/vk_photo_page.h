@@ -78,7 +78,7 @@ struct Past {
 
 class Page {
 public:
-    enum class Tab : int { Game, Lighting, Rewind, Tabs };
+    enum class Tab : int { Game, Lighting, Effects, Rewind, Tabs };
     /// The game's rows, then the page's own.
     enum GameRow : int {
         CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, FocusGuide, Ship, Roll,
@@ -86,6 +86,7 @@ public:
         FirstOwn = FocusGuide
     };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
+    enum EffectRow : int { EngineLight, EngineBrightness, EffectRows };
     enum LightRow : int {
         Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, PathPoints,
         Streak, Brush, Twist, Pivot, Segments, EndHue, InnerBeam, OuterBeam, Rotate, LightRows
@@ -148,7 +149,10 @@ public:
                 scene = 100;
                 shutter = 100;
                 guides = false;
+                engine = true;
+                engine_brightness = 100;
                 list_row = FirstSlot;
+                effect_row = EngineLight;
                 light_row = Brightness;
                 moves_camera = false;
             }
@@ -202,6 +206,8 @@ public:
                 OnLight(pressed, raw, seconds, camera, game);
             } else if (tab == Tab::Lighting) {
                 OnList(pressed, camera, game);
+            } else if (tab == Tab::Effects) {
+                OnEffects(pressed);
             } else if (tab == Tab::Rewind) {
                 OnRewind(pressed, raw, seconds, past);
             } else {
@@ -233,9 +239,9 @@ public:
     [[nodiscard]] bool Bare() const noexcept {
         return bare;
     }
-    /// The row of the game's list, the slot list or the open light.
+    /// The row of the game's list, the slot list, the effects or the open light.
     [[nodiscard]] int Row() const noexcept {
-        return slot >= 0 ? light_row : tab == Tab::Game ? game_row : list_row;
+        return slot >= 0 ? light_row : tab == Tab::Game ? game_row : tab == Tab::Effects ? effect_row : list_row;
     }
     /// The roll in degrees the camera is to have, once when it is new.
     [[nodiscard]] std::optional<int> TakeRoll() noexcept {
@@ -281,6 +287,13 @@ public:
     [[nodiscard]] int Scene() const noexcept {
         return scene;
     }
+    /// ENGINE LIGHT is on, and ENGINE BRIGHTNESS in percent.
+    [[nodiscard]] bool Engine() const noexcept {
+        return engine;
+    }
+    [[nodiscard]] int BrightnessOfEngine() const noexcept {
+        return engine_brightness;
+    }
     [[nodiscard]] Lighting ToLighting() const {
         Lighting out;
         for (const auto& light : slots) {
@@ -289,6 +302,7 @@ public:
             }
         }
         out.scene = float(scene) / 100.0f;
+        out.engine = engine ? float(engine_brightness) / 100.0f : 0.0f;
         return out;
     }
     /// The pause ended: the lamps belong to its moment.
@@ -461,6 +475,25 @@ private:
                 light_row = Type;
                 moves_camera = false;
             }
+        }
+    }
+
+    void OnEffects(std::uint32_t pressed) {
+        if (NextTab(pressed)) {
+            return;
+        }
+        if (pressed & Circle) {
+            SwitchTab(Tab::Game);
+            return;
+        }
+        if (engine) { // else the brightness is left out
+            Step(effect_row, pressed, EffectRows);
+        }
+        const int side = Side(pressed);
+        if (effect_row == EngineLight) {
+            engine = side ? side < 0 : engine;
+        } else {
+            engine_brightness = pressed & Square ? 100 : std::clamp(engine_brightness + side * 5, 5, 200);
         }
     }
 
@@ -734,13 +767,15 @@ private:
     Tab tab = Tab::Game;
     int game_row = CameraKind; ///< selected on the page
     int at_row = CameraKind;   ///< and in the game, with the presses that are on their way
-    int list_row = FirstSlot, light_row = Brightness, slot = -1;
+    int list_row = FirstSlot, effect_row = EngineLight, light_row = Brightness, slot = -1;
     bool moves_camera = false, edits_path = false;
     float turn_way = 1; ///< of the light's aim, see TurnOnScreen
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
     int shutter = 100;
     bool guides = false;
+    bool engine = true;
+    int engine_brightness = 100;
     int back = 0;            ///< steps into the past
     std::uint32_t leave = 0; ///< pressed there, the game gets it in the present
     bool photo_due = false;  ///< once the game has left FOCUS

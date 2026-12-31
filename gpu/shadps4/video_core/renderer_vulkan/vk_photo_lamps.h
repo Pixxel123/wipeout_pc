@@ -63,9 +63,10 @@ struct Lighting {
     [[nodiscard]] float SceneLevel() const noexcept {
         return std::max(scene, 1.0f / 1024.0f);
     }
-    /// How much brighter the game is to draw the flames, which then get the level of the scene.
-    [[nodiscard]] float FlameLevel() const noexcept {
-        return engine / SceneLevel();
+    /// How much brighter the game is to draw the engines' light, which the scene's level then dims unless it
+    /// comes `after_lamps`.
+    [[nodiscard]] float EngineLevel(bool after_lamps) const noexcept {
+        return after_lamps ? engine : engine / SceneLevel();
     }
     /// Whether the lamps' pass is needed.
     [[nodiscard]] bool Changes() const noexcept {

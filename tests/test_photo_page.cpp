@@ -749,6 +749,43 @@ int main() {
         p.page.Clear();
         assert(!p.page.Open() && !p.page.ToLighting().Changes());
     }
+    { // The engines, on the tab after LIGHTING. They are no reason for the lamps' pass.
+        Player p;
+        p.ToLighting();
+        p.Press(R1);
+        assert(p.page.CurrentTab() == Page::Tab::Effects && p.page.Row() == Page::EngineLight);
+        assert(p.page.Engine() && p.page.ToLighting().EngineLevel(false) == 1.0f);
+        p.Press(Down);
+        p.Press(Right);
+        assert(p.page.Row() == Page::EngineBrightness && p.page.BrightnessOfEngine() == 105);
+        assert(p.page.ToLighting().EngineLevel(false) == 1.05f && !p.page.ToLighting().Changes());
+        p.Hold({.buttons = Left}, 5000);
+        assert(p.page.BrightnessOfEngine() == 5);
+        p.Hold({});
+        p.Press(Square);
+        assert(p.page.BrightnessOfEngine() == 100);
+        p.Press(Up);
+        p.Press(Right);
+        assert(!p.page.Engine() && p.page.ToLighting().EngineLevel(false) == 0.0f);
+        assert(p.page.ToLighting().EngineLevel(true) == 0.0f);
+        p.Press(Down); // no brightness then
+        assert(p.page.Row() == Page::EngineLight);
+        p.Press(Left);
+        assert(p.page.Engine());
+        (void)p.page.TakePhoto();
+        assert(p.Press(Cross) == 0 && p.page.TakePhoto());
+        const Pad sticks{.left_x = 200, .right_y = 90, .l2 = 80};
+        assert(p.Hold(sticks) == sticks); // for the camera
+        p.Hold({});
+        assert(p.Press(Circle) == 0 && p.page.CurrentTab() == Page::Tab::Game && p.page.Open());
+    }
+    { // They keep their brightness when the scene gets dark.
+        Lighting dark;
+        dark.scene = 0.25f;
+        assert(dark.EngineLevel(false) * dark.SceneLevel() == 1.0f);
+        dark.scene = 0.0f;
+        assert(dark.EngineLevel(true) == 1.0f && dark.SceneLevel() > 0.0f && dark.EngineLevel(false) * dark.SceneLevel() == 1.0f);
+    }
     Light light;
     light.saturation = 100;
     assert((light.Tint() == Vec3{1, 0, 0}));
@@ -795,7 +832,7 @@ int main() {
             p.Press(Left);
             assert(p.page.Back() > 0 && p.past.shown > 0);
             const int back = p.page.Back();
-            assert(p.Press(Options) == 0 && p.Press(L1) == 0 && p.page.CurrentTab() == Page::Tab::Lighting);
+            assert(p.Press(Options) == 0 && p.Press(L1) == 0 && p.page.CurrentTab() == Page::Tab::Effects);
             assert(p.Press(R1) == 0 && p.Press(Circle) == 0);
             assert(p.page.CurrentTab() == Page::Tab::Game && p.page.Back() == back); // it stays
             bool got = false;

@@ -2423,26 +2423,26 @@ void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index,
     }
 }
 
-bool Rasterizer::BindFlame(const Shader::Info& stage, const Shader::BufferResource& desc,
-                           const RingBinding* ring) {
-    const float level = photo_mode->FlameLevel();
+bool Rasterizer::BindEngine(const Photo::EngineDraw& draw, const Shader::Info& stage,
+                            const Shader::BufferResource& desc, const RingBinding* ring) {
+    const float level = photo_mode->EngineLevel(draw.after_lamps);
     if (level == 1.0f) {
         return false;
     }
-    Photo::FlameConstants values;
+    std::array<float, 20> constants;
     const auto vsharp = desc.GetSharp(stage);
-    const u64 size = ring ? ring->size : vsharp.GetSize();
-    if (size != sizeof(values) ||
-        (!ring && !memory->IsValidGpuMapping(vsharp.base_address, sizeof(values)))) {
+    const u64 size = draw.floats * sizeof(float);
+    if ((ring ? ring->size : vsharp.GetSize()) != size ||
+        (!ring && !memory->IsValidGpuMapping(vsharp.base_address, size))) {
         return false;
     }
-    std::memcpy(values.data(), ring ? static_cast<const void*>(constant_ring->Data(ring->offset))
-                                    : reinterpret_cast<const void*>(vsharp.base_address),
-                sizeof(values));
-    values[Photo::FlameStrength] *= level;
+    std::memcpy(constants.data(), ring ? static_cast<const void*>(constant_ring->Data(ring->offset))
+                                       : reinterpret_cast<const void*>(vsharp.base_address),
+                size);
+    draw.Scale(constants.data(), level);
     auto& stream = buffer_cache.GetStreamBuffer();
-    const u64 offset = stream.Copy(values.data(), sizeof(values), instance.StorageMinAlignment());
-    buffer_infos.emplace_back(stream.Handle(), offset, sizeof(values));
+    const u64 offset = stream.Copy(constants.data(), size, instance.StorageMinAlignment());
+    buffer_infos.emplace_back(stream.Handle(), offset, size);
     return true;
 }
 
@@ -2453,8 +2453,10 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
     for (u32 buffer_index = 0; buffer_index < stage.buffers.size(); ++buffer_index) {
         const auto& desc = stage.buffers[buffer_index];
         const RingBinding* ring = num_ring_stages ? FindRingBinding(stage, buffer_index) : nullptr;
-        if (stage.pgm_hash == Photo::FlameShader && buffer_index == 0 && !desc.IsSpecial() &&
-            BindFlame(stage, desc, ring)) {
+        const auto* engine = buffer_index == 0 && photo_mode->Active() && !desc.IsSpecial()
+                                 ? Photo::FindEngineDraw(stage.pgm_hash)
+                                 : nullptr;
+        if (engine && BindEngine(*engine, stage, desc, ring)) {
             push_data.AddOffset(binding.buffer, 0);
         } else if (ring) {
             // Copied by the GPU command thread into the constant ring (read-only).
