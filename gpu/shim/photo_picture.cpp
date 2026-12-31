@@ -8,21 +8,30 @@
 namespace PhotoPicture {
 namespace {
 
-std::atomic<bool> restart{false};
+std::atomic<bool> restart{false}, wants_hold{false};
+bool held = false, reset = false; ///< `reset`: the settings, since photo mode was opened
 
 } // namespace
 
 void OnFrame() {
-    static bool reset = false; ///< since photo mode was opened
-    const bool photo = runtime_wipeout_paused() != 0 && runtime_wipeout_photo_open() != 0;
-    reset = photo && (reset || runtime_wipeout_reset_photo_settings() != 0);
-    if (const auto roll = PhotoPage::TakeRoll(); roll && photo) {
-        runtime_wipeout_set_photo_roll(float(*roll));
-        restart = true;
+    const auto roll = PhotoPage::TakeRoll();
+    bool start = restart.exchange(false);
+    if (!runtime_wipeout_paused() || !runtime_wipeout_photo_open()) {
+        held = reset = false;
+        return;
     }
-    if (restart.exchange(false) && photo) {
+    reset = reset || runtime_wipeout_reset_photo_settings() != 0;
+    if (roll) {
+        runtime_wipeout_set_photo_roll(float(*roll));
+        start = true;
+    }
+    const bool hold = wants_hold;
+    if (hold) {
+        runtime_wipeout_show_live(); // every frame
+    } else if (start || held) {
         runtime_wipeout_restart_photo();
     }
+    held = hold;
 }
 
 void Restart() {
@@ -30,6 +39,9 @@ void Restart() {
 }
 bool Restarting() {
     return restart;
+}
+void Hold(bool hold) {
+    wants_hold = hold;
 }
 
 } // namespace PhotoPicture

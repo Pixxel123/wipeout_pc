@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: the lamps placed in the game's photo mode and the level of the game's own light
+// (photo_light.comp). They come from the page (shim/photo_page.h). The lamps stay
+// where they were placed while the camera moves. A change starts the game's picture again.
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <future>
+#include <optional>
+#include <string>
+
+#include "video_core/renderer_vulkan/vk_common.h"
+#include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_compute.h"
+#include "video_core/renderer_vulkan/vk_photo_lamps.h"
+#include "video_core/renderer_vulkan/vk_photo_shadow.h"
+#include "video_core/texture_cache/image.h"
+
+namespace VideoCore {
+class TextureCache;
+}
+
+namespace Vulkan {
+
+class Instance;
+class Scheduler;
+class Runtime;
+
+class PhotoLight {
+public:
+    PhotoLight(const Instance& instance, Scheduler& scheduler,
+               VideoCore::TextureCache& texture_cache, VideoCore::BufferCache& buffer_cache,
+               Runtime& runtime);
+    ~PhotoLight();
+
+    /// Photo mode's scene in this frame, as far as it is known.
+    struct Scene {
+        VideoCore::ImageId color{}, depth{};
+        std::optional<Photo::Camera> camera;
+    };
+    /// Before the pass that reads the finished scene. `takes_photo`: a photo is being taken.
+    void Apply(const Scene& scene, bool takes_photo);
+    /// The picture was started again, which is no move of a lamp.
+    void PictureStarted() noexcept {
+        settled = std::chrono::steady_clock::now();
+    }
+    /// The game's shadow casters are wanted: a lamp casts shadows, or may soon.
+    [[nodiscard]] bool WantsCasters() const noexcept;
+    void OnCaster(const PhotoShadow::Caster& caster) {
+        shadow.Add(caster);
+    }
+    /// Photo mode is open: makes the passes, on a thread of their own as some drivers take half a second.
+    /// `lamps`: the page is on its LIGHTING tab, so what the first lamp needs besides them too.
+    void Prepare(bool lamps);
+    /// After a frame. `blends`: the picture may be held at single frames, no photo is being taken.
+    void OnFrame(bool blends);
+    /// Photo mode was closed.
+    void Close();
+
+private:
+    /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
+    /// the shadow maps of those that stand still are kept. Counts finished_frames.
+    bool Moving(const Photo::Camera& camera, int frame, int all, bool changed, bool takes_photo);
+    void CreatePipelines();
+    /// Prints what the light did in this frame when it differs from the frame before.
+    void Report(std::string state);
+
+    const Instance& instance;
+    Scheduler& scheduler;
+    VideoCore::TextureCache& texture_cache;
+    VideoCore::BufferCache& buffer_cache;
+    Runtime& runtime;
+    std::string reported;
+    Photo::Lighting shown; ///< what the game's current picture is lit with
+    PhotoShadow shadow;
+    int last_frame = 0;       ///< of the picture
+    Photo::Camera last_camera{};
+    bool preview = false;     ///< what Moving() last gave
+    std::chrono::steady_clock::time_point last_move{}, settled{}, preview_since{};
+    std::chrono::milliseconds rest{}; ///< after the last move, until the picture starts again
+    int full_frames = 0;      ///< since the game's count was full
+    int finished_frames = 0;  ///< the same, without those of a move
+    PhotoCompute pass;
+    std::future<void> passes; ///< being made; the last member, so that its thread ends first
+};
+
+} // namespace Vulkan

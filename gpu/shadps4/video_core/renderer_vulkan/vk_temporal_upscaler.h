@@ -50,7 +50,7 @@ public:
         return enabled;
     }
     /// wipeout: from the next OnFrameStart on the scene is drawn at its own size and nothing is
-    /// upscaled: photo mode blends many frames into its picture itself.
+    /// upscaled: photo mode lights that scene, and blends many frames into its picture itself.
     void Pause(bool pause) noexcept {
         paused = pause;
     }

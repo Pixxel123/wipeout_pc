@@ -308,7 +308,7 @@ int main() {
         assert(p.Press(Cross) == 0 && p.page.Slot() == 0);
         auto lighting = p.page.ToLighting();
         assert(lighting.count == 1);
-        assert(Near(lighting.lamps[0].position[2], 36.0f) && Near(lighting.lamps[0].color[0], 17.5f));
+        assert(Near(lighting.lamps[0].position[2], 36.0f) && Near(lighting.lamps[0].color[0], 8.575f));
         // A stage light aims from its place to where the ship is.
         const auto& aim = lighting.lamps[0].direction;
         assert(Near(Dot(aim, aim), 1.0f) && aim[0] < 0 && aim[1] < 0 && aim[2] > 0);
@@ -317,12 +317,12 @@ int main() {
         p.Press(Down);
         assert(p.page.Row() == Page::Brightness);
         p.Press(Right);
-        assert(p.page.Slots()[0]->brightness == 55);
+        assert(p.page.Slots()[0]->brightness == 40);
         p.Hold({.buttons = Right}, 1000); // repeats
         assert(p.page.Slots()[0]->brightness > 80);
         p.Hold({});
         p.Press(Square);
-        assert(p.page.Slots()[0]->brightness == 50);
+        assert(p.page.Slots()[0]->brightness == 35);
         p.Press(Down);
         assert(p.page.Row() == Page::InnerBeam);
         p.Press(Down);
@@ -446,7 +446,7 @@ int main() {
     Light light;
     light.saturation = 100;
     assert((light.Tint() == Vec3{1, 0, 0}));
-    assert(Near(light.ToLamp().color[0], 17.5f) && light.ToLamp().color[1] == 0.0f);
+    assert(Near(light.ToLamp().color[0], 8.575f) && light.ToLamp().color[1] == 0.0f);
     light.saturation = 50; // half on the screen is a fifth of the light
     assert(std::abs(light.ToLamp().color[1] / light.ToLamp().color[0] - 0.214f) < 0.001f);
     light.saturation = 0;

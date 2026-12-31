@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: how far away photo mode's scene is, at every fourth pixel, for the icon of the light that is
+// placed (vk_photo_depth.cpp).
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#ifdef DEPTH_MS
+layout(binding = 0) uniform texture2DMS depth_tex;
+#else
+layout(binding = 0) uniform texture2D depth_tex;
+#endif
+layout(binding = 1, std430) writeonly buffer Distances {
+    float distances[];
+};
+layout(push_constant) uniform Constants {
+    ivec2 size;       // of the result
+    vec2 depth_param; // depth = x + y / distance
+};
+
+void main() {
+    const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(at, size))) {
+        const float depth = texelFetch(depth_tex, at * 4 + 2, 0).r;
+        distances[at.y * size.x + at.x] = min(depth_param.y / min(depth - depth_param.x, -1e-7), 1e6);
+    }
+}

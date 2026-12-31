@@ -52,7 +52,7 @@ struct Light {
     Vec3 position{};           ///< world space
     Vec3 direction{0, 0, 1};   ///< of a stage light's beam
     bool visible = true;
-    int brightness = 50;       ///< percent
+    int brightness = 35;       ///< percent
     int inner = 20, outer = 60; ///< the beam's width in degrees
     int hue = 0;         ///< degrees
     int saturation = 0;  ///< percent

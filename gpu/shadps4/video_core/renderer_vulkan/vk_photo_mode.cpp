@@ -11,20 +11,40 @@
 
 namespace Vulkan {
 
+PhotoMode::PhotoMode(const Instance& instance, Scheduler& scheduler,
+                     VideoCore::TextureCache& texture_cache_, VideoCore::BufferCache& buffer_cache,
+                     Runtime& runtime)
+    : texture_cache{texture_cache_}, light{instance, scheduler, texture_cache_, buffer_cache, runtime},
+      depth{instance, scheduler, runtime} {}
+
+void PhotoMode::OnFinishedScene() {
+    if (PhotoPage::ShowsLights() && !shot.Active() && scene.depth && scene.camera) {
+        depth.Read(texture_cache.GetImage(scene.depth), *scene.camera);
+    }
+    light.Apply(scene, shot.Active());
+}
+
 void PhotoMode::OnFrame() {
     const bool was_active = mode.Active();
     mode.OnFrame(runtime_wipeout_paused() != 0, runtime_wipeout_photo_open() != 0);
     if (mode.Active() != was_active) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
+        PhotoPage::Clear();
+        if (was_active) {
+            light.Close();
+        }
     }
-    PhotoPage::SetScene(camera);
+    PhotoPage::SetScene(scene.camera);
+    if (mode.Active()) {
+        light.Prepare(PhotoPage::ShowsLights());
+    }
     TakePhoto();
-    scene_depth = {};
-    camera.reset();
+    light.OnFrame(mode.Shown() && !shot.Active());
+    scene = {};
 }
 
 std::array<float, 2> PhotoMode::Shift(VideoCore::ImageId depth) const {
-    if (!shot.Active() || !depth || depth != scene_depth) {
+    if (!shot.Active() || !depth || depth != scene.depth) {
         return {};
     }
     return Photo::ToScene(shot.Shift(), texture_cache.GetImage(depth).info.size.width);
@@ -61,6 +81,7 @@ void PhotoMode::TakePhoto() {
     PhotoPage::SetPhotoProgress(shot.Progress(all));
     switch (shot.OnFrame(finished, Photo::wanted_part.load() < 0)) {
     case Photo::Shot::Step::Restart:
+        light.PictureStarted();
         PhotoPicture::Restart();
         break;
     case Photo::Shot::Step::Capture:
