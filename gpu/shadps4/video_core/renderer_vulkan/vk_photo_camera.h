@@ -22,6 +22,7 @@ struct Camera {
     Vec3 position{}, right{}, up{}, forward{}; ///< world space, axes of unit length
     float scale_x{}, scale_y{};                ///< clip x and y per camera x and y
     float depth_scale{}, depth_offset{};       ///< depth = depth_scale + depth_offset / distance
+    bool operator==(const Camera&) const = default;
 
     /// The viewport's part of the depth: stored = scale * (clip z / w) + offset.
     void ApplyViewport(float scale, float offset) noexcept {

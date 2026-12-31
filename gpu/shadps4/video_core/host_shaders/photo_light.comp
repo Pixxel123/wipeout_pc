@@ -17,6 +17,7 @@ layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
 
 layout(binding = 2) uniform samplerCubeArrayShadow shadow_maps; // around the lamps, world axes
 layout(binding = 4) uniform samplerCubeArrayShadow map_apart; // of the only lamp that moves
+layout(binding = 5, rgba16f) uniform image2D others_img; // the light of all lamps but `moved`
 
 const float HalfWhite = 0.3; // the scene brightness at which a surface counts as half white
 
@@ -38,6 +39,8 @@ layout(binding = 3, std140) uniform Constants { // vk_photo_light.cpp
     float scene; // level of the game's own light
     float brightest; // the game shows no more of a channel
     int apart;       // the map that is in map_apart instead, or -1
+    int moved;       // the lamp that is moved, or was last
+    int others;      // 1: writes others_img, 2: reads it
 };
 
 vec3 ViewPosition(ivec2 pixel) {
@@ -93,11 +96,17 @@ void main() {
     vec3 centre = ViewPosition(pixel);
     // Most pixels are out of every lamp's beam: they stay as they are, and need no surface.
     const vec3 place = ToWorld(centre);
-    bool near = scene != 1.0;
+    // w: how much of it is from coloured lamps, times their saturation
+    vec4 added = others == 2 ? imageLoad(others_img, pixel) : vec4(0.0);
+    bool near = scene != 1.0 || added != vec4(0.0);
     for (int i = 0; i < count && !near; ++i) {
-        near = Beam(lamps[i], lamps[i].position.xyz - place) > 0.0;
+        near = (others != 2 || i == moved) && Beam(lamps[i], lamps[i].position.xyz - place) > 0.0;
     }
+    vec4 added_others = vec4(0.0);
     if (!near) {
+        if (others == 1) {
+            imageStore(others_img, pixel, added_others);
+        }
         return;
     }
     // At the frame's edge both neighbours can be the pixel itself.
@@ -117,13 +126,14 @@ void main() {
     normal = ToWorld(normal);
     const vec3 lit = imageLoad(color_img, pixel).rgb;
     const vec3 surface = lit / (max(lit.r, max(lit.g, lit.b)) + HalfWhite);
-    vec3 added = vec3(0.0);
-    float tinted = 0.0; // how much of it is from coloured lamps, times their saturation
     int maps = 0; // only the lamps with shadows have one
     for (int i = 0; i < count; ++i) {
         const Lamp lamp = lamps[i];
         const int map = maps;
         maps += int(lamp.shadow_param.x != 0.0);
+        if (others == 2 && i != moved) {
+            continue;
+        }
         const vec3 to_light = lamp.position.xyz - centre;
         const float dist2 = dot(to_light, to_light);
         const float range2 = lamp.position.w * lamp.position.w;
@@ -146,16 +156,23 @@ void main() {
         const vec3 light = surface * lamp.color.rgb * (reached * facing * fade);
         const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
         const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
-        added += light;
-        tinted += max(light.r, max(light.g, light.b)) * (1.0 - least / max(most, 1e-6));
+        const vec4 adds = vec4(light, max(light.r, max(light.g, light.b)) * (1.0 - least / max(most, 1e-6)));
+        added += adds;
+        if (i != moved) {
+            added_others += adds;
+        }
     }
-    vec3 result = lit * scene + added;
+    if (others == 1) {
+        const float Most = 65504.0; // of a half float
+        imageStore(others_img, pixel, min(added_others, Most));
+    }
+    vec3 result = lit * scene + added.rgb;
     // The game cuts each channel off by itself, which turns a strong coloured light white. This keeps
     // its hue. White lamps burn out as the game's own lights do.
     const float full = max(result.r, max(result.g, result.b));
-    if (tinted > 0.0 && full > brightest) {
+    if (added.w > 0.0 && full > brightest) {
         const float strength = max(added.r, max(added.g, added.b));
-        result *= mix(1.0, brightest / full, smoothstep(0.0, 0.25, tinted / strength));
+        result *= mix(1.0, brightest / full, smoothstep(0.0, 0.25, added.w / strength));
     }
     if (result != lit) {
         imageStore(color_img, pixel, vec4(result, 0.0));

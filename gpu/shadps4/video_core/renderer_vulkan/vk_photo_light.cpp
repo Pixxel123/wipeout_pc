@@ -45,7 +45,7 @@ struct Constants {
     float scene;
     float brightest;
     s32 map_apart; ///< the lamp with shadows that has it, or -1
-    std::array<float, 2> unused;
+    s32 moved, others;
 };
 static_assert(sizeof(Constants) == 64 * Photo::MaxLamps + 96);
 
@@ -56,6 +56,9 @@ float Brightest() {
     const float exposure = runtime_wipeout_photo_settings(values, choices) ? values[4] : 1.0f;
     return 1.6f / std::max(exposure, 0.1f);
 }
+
+/// The light of all lamps but one.
+constexpr vk::ImageSubresourceRange OthersLayers{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
 
 } // namespace
 
@@ -75,7 +78,7 @@ bool PhotoLight::WantsCasters() const noexcept {
 void PhotoLight::CreatePipelines() {
     using enum vk::DescriptorType;
     static constexpr std::array Types{eSampledImage, eStorageImage, eCombinedImageSampler, eUniformBuffer,
-                                      eCombinedImageSampler};
+                                      eCombinedImageSampler, eStorageImage};
     pass.Create(instance.GetDevice(), Types, 0, PHOTO_LIGHT_COMP, PHOTO_LIGHT_MS_COMP);
 }
 
@@ -99,6 +102,7 @@ void PhotoLight::Prepare(bool lamps) {
 
 void PhotoLight::Close() {
     shadow.Release();
+    ReleaseOthers();
     shown = {};
 }
 
@@ -148,6 +152,59 @@ bool PhotoLight::Moving(const Photo::Camera& camera, int frame, int all, bool ch
     return preview;
 }
 
+PhotoLight::Others PhotoLight::OthersIn(const Photo::Camera& camera, bool moving) {
+    for (int n = 0; n < shown.count; ++n) {
+        if (n != moved_lamp && shown.lamps[n] != others_shown.lamps[n]) {
+            moved_lamp = n;
+            still_frames = 0;
+        }
+    }
+    others_shown.lamps[moved_lamp] = shown.lamps[moved_lamp];
+    const bool still = moving && shown == others_shown && camera == others_camera;
+    others_shown = shown;
+    others_camera = camera;
+    still_frames = still ? still_frames + 1 : 0;
+    // The game is a few frames ahead: the scene can still change after its settings.
+    constexpr int Settled = 5;
+    // One more lamp takes about as long as reading the image.
+    return still_frames < Settled || shown.count < 3 ? Others::Unused
+           : still_frames == Settled                 ? Others::Written
+                                                     : Others::Read;
+}
+
+void PhotoLight::CreateOthers(u32 width, u32 height) {
+    ReleaseOthers();
+    const auto device = instance.GetDevice();
+    constexpr auto Format = vk::Format::eR16G16B16A16Sfloat;
+    others_image = VideoCore::UniqueImage(device, instance.GetAllocator());
+    others_image.Create(vk::ImageCreateInfo{
+        .imageType = vk::ImageType::e2D,
+        .format = Format,
+        .extent = {width, height, 1},
+        .mipLevels = 1,
+        .arrayLayers = OthersLayers.layerCount,
+        .samples = vk::SampleCountFlagBits::e1,
+        .tiling = vk::ImageTiling::eOptimal,
+        .usage = vk::ImageUsageFlagBits::eStorage,
+        .initialLayout = vk::ImageLayout::eUndefined,
+    });
+    others_view = Check(device.createImageViewUnique({
+        .image = vk::Image(others_image),
+        .viewType = vk::ImageViewType::e2D,
+        .format = Format,
+        .subresourceRange = OthersLayers,
+    }));
+    others_size = {width, height};
+}
+
+void PhotoLight::ReleaseOthers() {
+    still_frames = 0;
+    if (others_image) {
+        // The GPU may still use them.
+        scheduler.DeferOperation([old = std::move(others_image), old_view = std::move(others_view)] {});
+    }
+}
+
 void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     const auto& camera = scene.camera;
     if (!scene.color || !scene.depth || !camera) {
@@ -188,6 +245,10 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     }
     Prepare(false); // a lamp in the frame photo mode opened
     passes.wait();
+    if (!others_image || others_size != std::array{width, height}) {
+        CreateOthers(width, height);
+    }
+    const Others others = OthersIn(*camera, moving);
     Constants constants{
         .axes = {},
         .view_scale = {1.0f / camera->scale_x, 1.0f / camera->scale_y},
@@ -197,7 +258,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         .scene = shown.scene,
         .brightest = Brightest(),
         .map_apart = -1,
-        .unused = {},
+        .moved = moved_lamp,
+        .others = s32(others),
     };
     const std::array axes{camera->right, camera->up, camera->forward};
     for (int i = 0; i < 3; ++i) {
@@ -245,12 +307,28 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     }
     // Runs on the recording thread, so it owns all it uses.
     scheduler.Record([=, uniforms = stream.Handle(), maps = shadow.Maps(), apart = shadow.MapApart(), layout = *pass.layout,
-                      pipeline = pass.For(depth_samples)](vk::CommandBuffer cmdbuf) {
+                      pipeline = pass.For(depth_samples), image = vk::Image(others_image),
+                      others_all = *others_view](vk::CommandBuffer cmdbuf) {
+        if (others != Others::Unused) {
+            const bool is_new = others == Others::Written;
+            const vk::ImageMemoryBarrier2 wait{
+                .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .srcAccessMask = is_new ? vk::AccessFlagBits2::eNone : vk::AccessFlagBits2::eShaderWrite,
+                .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .dstAccessMask = is_new ? vk::AccessFlagBits2::eShaderWrite : vk::AccessFlagBits2::eShaderRead,
+                .oldLayout = is_new ? vk::ImageLayout::eUndefined : vk::ImageLayout::eGeneral,
+                .newLayout = vk::ImageLayout::eGeneral,
+                .image = image,
+                .subresourceRange = OthersLayers,
+            };
+            cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &wait});
+        }
         PhotoCompute::Run(cmdbuf, layout, pipeline,
                           {PhotoCompute::Sampled(depth_view), PhotoCompute::Storage(color_view),
                            {vk::DescriptorType::eCombinedImageSampler, maps},
                            {vk::DescriptorType::eUniformBuffer, {}, {uniforms, offset, sizeof(Constants)}},
-                           {vk::DescriptorType::eCombinedImageSampler, apart}},
+                           {vk::DescriptorType::eCombinedImageSampler, apart},
+                           PhotoCompute::Storage(others_all)},
                           {}, width, height);
     });
     Report("on");
