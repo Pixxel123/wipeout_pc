@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 int runtime_wipeout_paused(void);
+int runtime_wipeout_racing(void);
 int runtime_wipeout_photo_open(void);
 int runtime_wipeout_photo_frames(int* all);
 int runtime_wipeout_photo_row(void);

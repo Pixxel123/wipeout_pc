@@ -11,3 +11,4 @@ int runtime_wipeout_reset_photo_settings() { return 0; }
 const char* runtime_wipeout_photo_ship() { return nullptr; }
 void runtime_wipeout_show_live(void) {}
 int runtime_wipeout_photo_ship_place(float*) { return 0; }
+int runtime_wipeout_racing() { return -1; }
