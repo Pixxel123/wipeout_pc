@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: keeps the ship of photo mode solid at a long SHUTTER SPEED. It stays in its place of the picture
+// while the track goes by, and what passes before it would show in the blend as if it was seen through.
+// Where something does, this puts the ship back as it was in the last frame without it.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#ifdef DEPTH_MS
+layout(binding = 0) uniform texture2DMS depth_tex;
+#else
+layout(binding = 0) uniform texture2D depth_tex;
+#endif
+layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
+layout(binding = 2, rg16f) uniform image2D distance_img; // x: from the camera, for the depth of field
+layout(binding = 3, rgba16f) uniform image2D kept_img;   // w: how far away it is, 0: nothing is kept
+
+layout(push_constant) uniform Constants { // vk_photo_keep.cpp
+    vec4 ship;        // from the camera: right, up and forward; w: the radius around all of it
+    vec2 view_scale;  // camera x and y at distance 1 for clip 1
+    vec2 depth_param; // depth = x + y / distance
+    ivec2 size;
+    int starts; // nothing of the frames before is used
+};
+
+const float Before = 0.97; // of the ship's distance: what is nearer is before it
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    const float depth = texelFetch(depth_tex, pixel, 0).r;
+    const float distance_ = depth_param.y / min(depth - depth_param.x, -1e-7);
+    const vec4 kept = starts != 0 ? vec4(0.0) : imageLoad(kept_img, pixel);
+    if (distance_ < kept.w * Before) {
+        imageStore(color_img, pixel, vec4(kept.rgb, 0.0));
+        imageStore(distance_img, pixel, vec4(kept.w, imageLoad(distance_img, pixel).y, 0.0, 0.0));
+        return;
+    }
+    const vec2 clip = (vec2(pixel) + 0.5) / vec2(size) * 2.0 - 1.0;
+    const vec3 place = vec3(clip.x * view_scale.x, -clip.y * view_scale.y, 1.0) * distance_;
+    if (distance(place, ship.xyz) < ship.w) {
+        imageStore(kept_img, pixel, vec4(imageLoad(color_img, pixel).rgb, distance_));
+    } else if (starts != 0) {
+        imageStore(kept_img, pixel, vec4(0.0));
+    }
+}

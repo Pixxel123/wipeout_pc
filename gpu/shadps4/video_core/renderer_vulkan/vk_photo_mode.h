@@ -9,6 +9,7 @@
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
 #include "video_core/renderer_vulkan/vk_photo_depth.h"
 #include "video_core/renderer_vulkan/vk_photo_guide.h"
+#include "video_core/renderer_vulkan/vk_photo_keep.h"
 #include "video_core/renderer_vulkan/vk_photo_light.h"
 #include "video_core/renderer_vulkan/vk_photo_shot.h"
 
@@ -79,6 +80,7 @@ public:
 
 private:
     void OnFinishedScene();
+    void KeepShip();
     void TakePhoto();
     void ShowShot();
     void StopShot();
@@ -91,6 +93,8 @@ private:
     PhotoLight light;
     PhotoDepth depth;
     PhotoGuide guide;
+    PhotoKeep keep;
+    Photo::Keeping keeping;
     bool guided = false; ///< the game's current picture has it
 };
 

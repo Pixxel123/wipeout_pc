@@ -86,5 +86,18 @@ int main() {
         step = shot.OnFrame(false, true);
     }
     assert(step == Shot::Step::Failed && !shot.Active());
+    // The ship is kept from the picture's first frames on, until the last ones the game took have come.
+    using Step = Keeping::Step;
+    Keeping keeping;
+    assert(keeping.OnScene(false, 0, 60) == Step::None);
+    for (int count = 0; count < 60; ++count) {
+        assert(keeping.OnScene(true, count, 60) == (count <= 4 ? Step::Start : Step::Keep));
+    }
+    for (int i = 0; i < 6; ++i) {
+        assert(keeping.OnScene(false, 60, 60) == (i < 3 ? Step::Keep : Step::None));
+    }
+    // The camera turns while the game blends; it starts again later than it is seen to.
+    assert(keeping.OnScene(true, 0, 60) == Step::Start && keeping.OnScene(true, 30, 60) == Step::Keep);
+    assert(keeping.OnScene(false, 30, 60) == Step::None && keeping.OnScene(true, 7, 60) == Step::Start);
     std::puts("photo shot: ok");
 }
