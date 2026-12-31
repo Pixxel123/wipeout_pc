@@ -28,6 +28,7 @@ int runtime_wipeout_paused(void) { return 0; }
 #include "photo_game_stubs.h"
 int runtime_memory_mapping(uintptr_t, uintptr_t*, uintptr_t*) { return 0; }
 unsigned char* runtime_image_base() { return nullptr; }
+uint64_t runtime_image_size() { return 0; }
 void runtime_set_target_fps(double) {}
 void runtime_restart() { std::abort(); }
 void runtime_report() {}

@@ -74,6 +74,10 @@ void PhotoMode::TakePhoto() {
         PhotoPicture::Restart();
     }
     ShowShot();
+    if (shot.Active() && PhotoPicture::Moving()) {
+        PhotoPicture::Settle(); // the shot starts its pictures itself, from the next frame on
+        return;
+    }
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
     const bool finished = !PhotoPicture::Restarting() && frame > 0 && frame >= all;

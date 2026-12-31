@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "photo_picture.h"
+#include "photo_rewind.h"
 #include "gnm_error.h"
 #include "gnmdriver.h"
 
@@ -2362,6 +2363,7 @@ s32 PS4_SYSV_ABI sceGnmSubmitDone() {
     // or left, the loading screen's thread ends frames, too: the later of the two leaves it out.
     static std::mutex photo_mode;
     if (const std::unique_lock lock{photo_mode, std::try_to_lock}; lock) {
+        PhotoRewind::OnFrame();
         PhotoPicture::OnFrame();
     }
     std::scoped_lock lk{m_submit_lock};
