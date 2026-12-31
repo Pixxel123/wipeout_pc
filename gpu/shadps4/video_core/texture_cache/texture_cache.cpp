@@ -1326,7 +1326,10 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
 ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     auto& image = slot_images[image_id];
     if (image.CanGrowMipLevels(info)) {
-        ResolveReadbacks(info.guest_address, info.guest_size, true, ReadbackSource::ImageRefresh);
+        if (!TargetUploadNoWait() || !stale_readbacks ||
+            !(image.usage.render_target || image.usage.depth_target)) {
+            ResolveReadbacks(info.guest_address, info.guest_size, true, ReadbackSource::Unknown);
+        }
         RefreshImage(image);
         const u32 first_mip = image.info.resources.levels;
         const VAddr old_end = image.guest_end;
