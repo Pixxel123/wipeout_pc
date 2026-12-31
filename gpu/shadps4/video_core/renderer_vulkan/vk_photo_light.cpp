@@ -36,6 +36,8 @@ struct Constants {
         s32 lights;
         float inner;                       ///< cosine at which the beam starts to fade
         Vec4 direction;                    ///< of the beam; w: the cosine at which it ends
+        Vec4 half_width;                   ///< of a panel or ring seen whole; w: 1 a panel, 2 a ring
+        Vec4 half_height;
     };
     std::array<Lamp, Photo::MaxLamps> lamps;
     std::array<Vec4, 3> axes; ///< the camera's right, up and forward in the world
@@ -48,7 +50,7 @@ struct Constants {
     s32 map_apart; ///< the lamp with shadows that has it, or -1
     s32 moved, others;
 };
-static_assert(sizeof(Constants) == 64 * Photo::MaxLamps + 96);
+static_assert(sizeof(Constants) == 96 * Photo::MaxLamps + 96);
 
 /// About where the game's tone curve ends, in the scene's light. EXPOSURE is 1 in the middle.
 float Brightest() {
@@ -292,14 +294,20 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     for (int i = 0; i < 3; ++i) {
         constants.axes[i] = {axes[i][0], axes[i][1], axes[i][2], 0.0f};
     }
-    const auto inside = Photo::InsideLamp(moving ? 0 : frame);
     std::vector<PhotoShadow::Source> views; ///< of the lamps with shadows, as photo_light.comp counts them
     for (int n = 0; n < shown.count; ++n) {
         const Photo::Lamp& lamp = shown.lamps[n];
         auto position = lamp.position;
         auto& out = constants.lamps[n];
+        // The frames of a picture at rest make up the lamp's shape. One that moves has a single frame.
+        const auto inside = moving ? Photo::Vec3{} : Photo::OnLamp(lamp, frame);
+        if (moving && lamp.shape != Photo::Lamp::Ball) {
+            const auto &w = lamp.half_width, &h = lamp.half_height;
+            out.half_width = {w[0], w[1], w[2], float(lamp.shape)};
+            out.half_height = {h[0], h[1], h[2], 0.0f};
+        }
         for (int i = 0; i < 3; ++i) {
-            position[i] += lamp.size * inside[i];
+            position[i] += inside[i];
             out.position[i] = position[i] - camera->position[i];
             out.color[i] = lamp.color[i];
         }

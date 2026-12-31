@@ -27,6 +27,10 @@ struct Lamp {
     /// As they are here it shines everywhere.
     std::array<float, 3> direction{0.0f, 0.0f, 1.0f};
     float inner = -2.0f, outer = -3.0f;
+    /// A lamp that is no ball: from its middle to the end of its width and of its height, in the world.
+    enum Shape : int { Ball, Panel, Ring };
+    int shape = Ball;
+    std::array<float, 3> half_width{}, half_height{};
     bool operator==(const Lamp&) const = default;
 };
 
@@ -128,6 +132,28 @@ struct Light {
     const float angle = 6.2831853f * part(0.0f, 0.5497005f);
     const float flat = std::sqrt(1.0f - z * z);
     return {radius * flat * std::cos(angle), radius * flat * std::sin(angle), radius * z};
+}
+
+/// From the lamp's middle to where it shines from in a frame of the photo: over them all, its shape.
+[[nodiscard]] inline Vec3 OnLamp(const Lamp& lamp, int frame) noexcept {
+    if (lamp.shape == Lamp::Ball) {
+        const Vec3 inside = InsideLamp(frame);
+        return {inside[0] * lamp.size, inside[1] * lamp.size, inside[2] * lamp.size};
+    }
+    const auto part = [n = float(std::max(frame, 0))](float start, float step) {
+        return std::fmod(start + n * step, 1.0f);
+    };
+    float across = 2.0f * part(0.5f, 0.7548777f) - 1.0f, up = 2.0f * part(0.5f, 0.5698403f) - 1.0f;
+    if (lamp.shape == Lamp::Ring) {
+        const float angle = 6.2831853f * part(0.0f, 0.6180340f);
+        across = std::cos(angle);
+        up = std::sin(angle);
+    }
+    Vec3 out;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = lamp.half_width[i] * across + lamp.half_height[i] * up;
+    }
+    return out;
 }
 
 /// The vertex shaders of the game's sun shadow passes. All take the position from attribute 0.
