@@ -85,8 +85,8 @@ public:
     };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
-        Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, InnerBeam,
-        OuterBeam, Rotate, LightRows
+        Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, PathPoints,
+        Brush, InnerBeam, OuterBeam, Rotate, LightRows
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
@@ -97,6 +97,9 @@ public:
     /// All types have the same rows in the same place, and those of their own shape after them.
     [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
         switch (row) {
+        case PathPoints:
+        case Brush:
+            return light.type == Light::Paint;
         case InnerBeam:
         case OuterBeam:
             return light.HasBeam();
@@ -139,6 +142,7 @@ public:
             }
             tab = Tab::Game;
             slot = -1;
+            edits_path = false;
             bare = false;
             pressed = 0;
         }
@@ -240,6 +244,10 @@ public:
     [[nodiscard]] int Slot() const noexcept {
         return slot;
     }
+    /// The path of the open light is shown with its points, and the buttons are for them.
+    [[nodiscard]] bool EditsPath() const noexcept {
+        return edits_path;
+    }
     [[nodiscard]] bool MovesCamera() const noexcept {
         return moves_camera;
     }
@@ -249,7 +257,7 @@ public:
     [[nodiscard]] int Scene() const noexcept {
         return scene;
     }
-    [[nodiscard]] Lighting ToLighting() const noexcept {
+    [[nodiscard]] Lighting ToLighting() const {
         Lighting out;
         for (const auto& light : slots) {
             if (light && light->visible) {
@@ -411,11 +419,7 @@ private:
                 light.reset();
             } else if ((pressed & Cross) && (light || camera)) {
                 if (!light) {
-                    // Beside the ship, towards it; the internal camera has none in front of it.
-                    Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
-                    if (ship[2] < 5.0f) {
-                        ship = {0.0f, -1.0f, 10.0f};
-                    }
+                    const Vec3 ship = ShipInView(*camera, game); // beside it, towards it
                     light.emplace().position = camera->ToWorld({ship[0] + 3.0f, ship[1] + 3.0f, ship[2] - 4.0f});
                     Vec3 aim = camera->ToWorld(ship);
                     for (int i = 0; i < 3; ++i) {
@@ -430,20 +434,90 @@ private:
         }
     }
 
+    /// The internal camera has none in front of it.
+    [[nodiscard]] static Vec3 ShipInView(const Camera& camera, const GameSettings& game) noexcept {
+        const Vec3 ship = game.ship ? camera.ToView(*game.ship) : Vec3{};
+        return ship[2] < 5.0f ? Vec3{0.0f, -1.0f, 10.0f} : ship;
+    }
+    /// An arch over the ship as the camera sees it.
+    static void NewPath(Light& light, const Camera& camera, const GameSettings& game) {
+        const Vec3 ship = ShipInView(camera, game);
+        light.path = {};
+        light.path.target = camera.ToWorld(ship);
+        for (const auto& [x, y] : {std::pair{-4.0f, -0.3f}, {-3.0f, 2.2f}, {0.0f, 3.0f}, {3.0f, 2.2f}, {4.0f, -0.3f}}) {
+            light.path.points.push_back({.position = camera.ToWorld({ship[0] + x, ship[1] + y, ship[2]})});
+        }
+    }
+
+    /// The buttons for the points of a path.
+    void OnPath(Light& light, std::uint32_t pressed, const Camera& camera, const GameSettings& game) {
+        Path& path = light.path;
+        if (pressed & (Left | Right)) {
+            path.Choose(Side(pressed));
+        } else if (pressed & (Up | Down)) {
+            path.ChooseHandle(pressed & Up ? Path::Out : Path::In);
+        } else if (pressed & Cross) {
+            path.Add(Plus({}, camera.right, 1.5f));
+        } else if (pressed & L1) {
+            path.Bend();
+        } else if ((pressed & Square) && !moves_camera) { // the camera pans with it
+            path.chosen == Path::All ? NewPath(light, camera, game) : path.Remove();
+        } else {
+            return;
+        }
+        light.Stand();
+    }
+
     void OnLight(std::uint32_t pressed, const Pad& raw, float seconds,
                  const std::optional<Camera>& camera, const GameSettings& game) {
         Light& light = *slots[slot];
         if (pressed & Circle) {
-            slot = -1;
+            if (std::exchange(edits_path, false)) {
+                light.path.chosen = Path::All;
+                light.path.handle.reset();
+                light.Stand();
+            } else {
+                slot = -1;
+            }
             return;
+        }
+        if (light.type == Light::Paint && game.ship) {
+            light.path.target = *game.ship;
         }
         if (pressed & R1) {
             moves_camera = !moves_camera;
         }
         if (camera && (pressed & R3)) {
-            light.position = camera->ToWorld({0.0f, 0.0f, Nearest});
-            light.direction = camera->forward;
+            light.MoveTo(camera->ToWorld({0.0f, 0.0f, Nearest}));
+            light.PointTo(camera->forward);
         }
+        if (!edits_path) {
+            OnRows(light, pressed, camera, game);
+        } else if (camera) {
+            OnPath(light, pressed, *camera, game);
+        }
+        if (camera && !moves_camera) {
+            const Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
+            const Vec3 place = light.type == Light::Paint ? light.path.Place() : light.position;
+            const Vec3 moved = Moved(place, raw, seconds, *camera, game.ship ? std::sqrt(Dot(ship, ship)) + PastShip : Farthest);
+            if (moved != place) {
+                light.MoveTo(moved);
+            }
+            if (light.LampType() != Light::Bulb) {
+                const float side_way = Axis(raw.right_x), up = -Axis(raw.right_y);
+                // Kept while the stick is held, so that the beam can go all the way around.
+                if (side_way == 0.0f) {
+                    turn_way = light.TurnOnScreen(camera->right);
+                }
+                light.Aim(turn_way * side_way * 1.5f * seconds, up * 1.5f * seconds);
+                if (side_way != 0.0f || up != 0.0f) {
+                    light.PointTo(light.direction);
+                }
+            }
+        }
+    }
+
+    void OnRows(Light& light, std::uint32_t pressed, const std::optional<Camera>& camera, const GameSettings& game) {
         do {
             Step(light_row, pressed, LightRows);
         } while (!HasRow(light, light_row));
@@ -453,8 +527,8 @@ private:
         const auto change = [&](int& value, int usual, int step, int low, int high) {
             value = restore ? usual : std::clamp(value + side * step, low, high);
         };
-        const auto turn = [&](bool& value) {
-            value = restore || (value != (side != 0 || (pressed & Cross)));
+        const auto turn = [&](bool& value, bool usual = true) {
+            value = restore ? usual : value != (side != 0 || (pressed & Cross));
         };
         switch (light_row) {
         case Type:
@@ -464,8 +538,30 @@ private:
                 light.inner = next.inner;
                 light.outer = next.outer;
                 light.size = next.size;
+                light.brush_bar = false;
+                if (light.type == Light::Paint) {
+                    if (light.path.points.empty()) {
+                        camera ? NewPath(light, *camera, game) : light.path.points.push_back({.position = light.position});
+                    }
+                    light.Stand();
+                }
             }
             break;
+        case PathPoints:
+            if (pressed & Cross) {
+                edits_path = true;
+                light.path.Choose(1);
+                light.Stand();
+            }
+            break;
+        case Brush: {
+            const bool bar = light.brush_bar;
+            turn(light.brush_bar, false);
+            if (light.brush_bar != bar) {
+                light.size = light.brush_bar ? 20 : standard.size;
+            }
+            break;
+        }
         case InnerBeam:
             change(light.inner, standard.inner, 5, 5, 140);
             light.outer = std::max(light.outer, light.inner);
@@ -475,7 +571,7 @@ private:
             light.inner = std::min(light.inner, light.outer);
             break;
         case Size:
-            change(light.size, standard.size, 2, 2, Light::Largest);
+            change(light.size, light.brush_bar ? 20 : standard.size, 2, 2, Light::Largest);
             break;
         case Rotate:
             change(light.turned, standard.turned, 5, -90, 90);
@@ -506,29 +602,17 @@ private:
             light.lights = restore ? standard.lights : (light.lights + side + 3) % 3;
             break;
         }
-        if (camera && !moves_camera) {
-            const Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
-            Move(light, raw, seconds, *camera, game.ship ? std::sqrt(Dot(ship, ship)) + PastShip : Farthest);
-            if (light.type != Light::Bulb) {
-                const float side_way = Axis(raw.right_x);
-                // Kept while the stick is held, so that the beam can go all the way around.
-                if (side_way == 0.0f) {
-                    turn_way = light.TurnOnScreen(camera->right);
-                }
-                light.Aim(turn_way * side_way * 1.5f * seconds, -Axis(raw.right_y) * 1.5f * seconds);
-            }
-        }
     }
 
     /// As seen on the screen: the stick sideways and up, the triggers away and closer. It goes as far as
     /// `limit` from the camera; one that is already further, as the camera has moved, stays there.
-    static void Move(Light& light, const Pad& raw, float seconds, const Camera& camera, float limit) {
+    [[nodiscard]] static Vec3 Moved(const Vec3& place, const Pad& raw, float seconds, const Camera& camera, float limit) {
         const float x = Axis(raw.left_x), y = -Axis(raw.left_y);
         const float in = Trigger(raw.r2) - Trigger(raw.l2);
         if (x == 0.0f && y == 0.0f && in == 0.0f) {
-            return;
+            return place;
         }
-        Vec3 view = camera.ToView(light.position);
+        Vec3 view = camera.ToView(place);
         const float start = std::sqrt(Dot(view, view));
         const float distance = std::clamp(start, 2.0f, Farthest);
         view[0] += x * distance * 0.6f * seconds;
@@ -538,7 +622,7 @@ private:
         for (float& v : view) {
             v *= before > 1e-3f ? after / before : 1.0f;
         }
-        light.position = camera.ToWorld(view);
+        return camera.ToWorld(view);
     }
 
     void Hide(Pad& pad, const Pad& raw, const GameSettings& game) noexcept {
@@ -568,7 +652,7 @@ private:
         if (open && slot >= 0 && !moves_camera) {
             // The game turns its camera with the left stick, and zooms with the right one. The
             // right one aims the light; a bulb leaves it for the camera.
-            const bool bulb = slots[slot]->type == Light::Bulb;
+            const bool bulb = slots[slot]->LampType() == Light::Bulb;
             pad.left_x = bulb ? raw.right_x : 128;
             pad.left_y = bulb ? raw.right_y : 128;
             pad.right_x = pad.right_y = 128;
@@ -601,7 +685,7 @@ private:
     int game_row = CameraKind; ///< selected on the page
     int at_row = CameraKind;   ///< and in the game, with the presses that are on their way
     int list_row = FirstSlot, light_row = Brightness, slot = -1;
-    bool moves_camera = false;
+    bool moves_camera = false, edits_path = false;
     float turn_way = 1; ///< of the light's aim, see TurnOnScreen
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent

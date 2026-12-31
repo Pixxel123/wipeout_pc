@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
+#include "video_core/renderer_vulkan/vk_photo_path.h"
 
 namespace Vulkan::Photo {
 
@@ -31,6 +32,13 @@ struct Lamp {
     enum Shape : int { Ball, Panel, Ring };
     int shape = Ball;
     std::array<float, 3> half_width{}, half_height{};
+    /// Light painting: how it stands in each step of its way.
+    struct Pose {
+        std::array<float, 3> position{}, direction{}, half_width{}, half_height{};
+        bool operator==(const Pose&) const = default;
+    };
+    bool paints = false;
+    std::array<Pose, PathSteps> way{};
     bool operator==(const Lamp&) const = default;
 };
 
@@ -54,7 +62,7 @@ inline constexpr float HalfDegree = 0.00872665f; ///< beams are given in degrees
 
 /// A lamp as the page shows it.
 struct Light {
-    enum Type : int { Stage, Bulb, Softbox, RingLight, Bar, Types };
+    enum Type : int { Stage, Bulb, Softbox, RingLight, Bar, Paint, Types };
 
     int type = Stage;
     Vec3 position{};           ///< world space
@@ -70,9 +78,12 @@ struct Light {
     int turned = 0;   ///< softbox and bar, degrees around where they point
     bool shadows = true;
     int lights = Lamp::Everything;
+    /// Of light paint, kept while the light is of another type. The lamp stands at what is chosen of it.
+    Path path;
+    bool brush_bar = false; ///< it is painted with a light bar, not with a bulb
 
     [[nodiscard]] static const char* Name(int type) noexcept {
-        constexpr std::array Names{"STAGE LIGHT", "BULB", "SOFTBOX", "RING LIGHT", "LIGHT BAR"};
+        constexpr std::array Names{"STAGE LIGHT", "BULB", "SOFTBOX", "RING LIGHT", "LIGHT BAR", "LIGHT PAINT"};
         return Names[type];
     }
     /// A new light of a type.
@@ -90,19 +101,43 @@ struct Light {
         }
         return light;
     }
+    /// The type of its lamp.
+    [[nodiscard]] int LampType() const noexcept {
+        return type != Paint ? type : brush_bar ? Bar : Bulb;
+    }
+    void MoveTo(const Vec3& place) {
+        if (type == Paint) {
+            path.MoveTo(place);
+            Stand();
+        } else {
+            position = place;
+        }
+    }
+    void PointTo(const Vec3& way) {
+        direction = way;
+        if (type == Paint && brush_bar) {
+            path.Aim(way);
+        }
+    }
+    /// To the chosen place of its path.
+    void Stand() noexcept {
+        const auto at = path.Stand();
+        position = at.position;
+        direction = at.direction;
+    }
     [[nodiscard]] bool HasBeam() const noexcept {
         return type == Stage || type == RingLight;
     }
     [[nodiscard]] bool IsPanel() const noexcept {
-        return type == Softbox || type == Bar;
+        return type == Softbox || LampType() == Bar;
     }
     /// Half as wide and high as its panel or ring is, in metres.
     [[nodiscard]] std::array<float, 2> Half() const noexcept {
-        return {float(size) / 20, type == Bar ? 0.05f : float(size) / 20};
+        return {float(size) / 20, LampType() == Bar ? 0.05f : float(size) / 20};
     }
     /// Its own right and up. `turn`: as its panel is turned.
     [[nodiscard]] std::array<Vec3, 2> Axes(bool turn) const noexcept {
-        const Vec3 f = type == Bulb ? Vec3{0, 0, 1} : direction;
+        const Vec3 f = LampType() == Bulb ? Vec3{0, 0, 1} : direction;
         const float flat = std::max(std::sqrt(f[0] * f[0] + f[2] * f[2]), 1e-4f);
         const Vec3 r{f[2] / flat, 0, -f[0] / flat};
         const Vec3 u{f[1] * r[2], f[2] * r[0] - f[0] * r[2], -f[1] * r[0]};
@@ -121,7 +156,7 @@ struct Light {
         }
         return out;
     }
-    [[nodiscard]] Lamp ToLamp() const noexcept {
+    [[nodiscard]] Lamp ToLamp() const {
         const float level = float(brightness) / 100.0f;
         const Vec3 tint = Tint();
         Lamp lamp;
@@ -135,7 +170,7 @@ struct Light {
         lamp.range = float(range);
         lamp.shadows = shadows;
         lamp.lights = lights;
-        if (type == Stage || type == Bulb) {
+        if (type == Stage || LampType() == Bulb) {
             lamp.size = float(size) / 20;
         } else {
             const auto half = Half();
@@ -155,6 +190,20 @@ struct Light {
             lamp.direction = direction;
             lamp.outer = cosine(outer);
             lamp.inner = std::max(cosine(inner), lamp.outer + 1e-3f);
+        }
+        if (type == Paint) {
+            lamp.paints = true;
+            const auto steps = path.Steps();
+            Light at;
+            at.type = LampType();
+            at.size = size;
+            at.turned = turned;
+            for (int i = 0; i < PathSteps; ++i) {
+                at.position = steps[i].position;
+                at.direction = steps[i].direction;
+                const Lamp there = at.ToLamp();
+                lamp.way[i] = {there.position, there.direction, there.half_width, there.half_height};
+            }
         }
         return lamp;
     }
@@ -209,6 +258,18 @@ struct Light {
         out[i] = lamp.half_width[i] * across + lamp.half_height[i] * up;
     }
     return out;
+}
+
+/// The lamp in a frame of the photo, all of which together have it on its whole way.
+[[nodiscard]] inline Lamp OnPath(Lamp lamp, int frame, int all) noexcept {
+    if (lamp.paints && all > 0) {
+        const auto& pose = lamp.way[std::max(frame, 0) % all * PathSteps / all];
+        lamp.position = pose.position;
+        lamp.direction = pose.direction;
+        lamp.half_width = pose.half_width;
+        lamp.half_height = pose.half_height;
+    }
+    return lamp;
 }
 
 /// The vertex shaders of the game's sun shadow passes. All take the position from attribute 0.

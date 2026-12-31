@@ -184,6 +184,13 @@ void DrawSign(const Canvas& c, float x, float y, int type) {
             line(at, 5, at, 7);
         }
         break;
+    case Light::Paint:
+        c.draw->PathLineTo(c.At(x - 5, y + 5));
+        c.draw->PathBezierCubicCurveTo(c.At(x - 4, y - 9), c.At(x + 4, y + 9), c.At(x + 5, y - 5));
+        c.draw->PathStroke(White, 0, width);
+        c.Box(x - 7, y + 3, x - 3, y + 7, White);
+        c.Box(x + 3, y - 7, x + 7, y - 3, White);
+        break;
     }
 }
 
@@ -405,6 +412,8 @@ void DrawLight(const Canvas& c) {
     row({.name = "LIGHTS",
          .value = light.lights == Lamp::Ships ? "SHIPS"
                   : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
+    row({.name = "PATH", .value = std::to_string(light.path.Count()) + (light.path.Count() == 1 ? " POINT" : " POINTS"), .arrows = false});
+    row({.name = "BRUSH", .value = light.brush_bar ? "BAR" : "ROUND"});
     for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
         std::snprintf(text, sizeof(text), "%d°", width);
         row({.name = name, .value = text, .level = float(width) / 140});
@@ -443,6 +452,18 @@ void DrawButton(const Canvas& c, float x, float y, std::uint32_t button) {
     case Square:
         c.draw->AddRect(c.At(x - 5, y - 5), c.At(x + 5, y + 5), White, 0.0f, 0, 2.0f * c.scale);
         break;
+    case Left:
+    case Right:
+    case Up:
+    case Down: {
+        const float along = button == Left || button == Right ? 1.0f : 0.0f, way = button == Right || button == Down ? 1.0f : -1.0f;
+        const auto at = [&](float ahead, float aside) {
+            return c.At(x + way * (along * ahead + (1 - along) * aside), y + way * (along * aside + (1 - along) * ahead));
+        };
+        c.draw->AddRect(c.At(x - 11, y - 11), c.At(x + 11, y + 11), White, 4.0f * c.scale, 0, 2.0f * c.scale);
+        c.draw->AddTriangleFilled(at(5, 0), at(-4, 5), at(-4, -5), White);
+        break;
+    }
     case L1: return key("L1", 17);
     case R1: return key("R1", 17);
     case L2: return key("L2", 17);
@@ -468,10 +489,32 @@ void DrawHelp(const Canvas& c) {
                                     {"RESET CAMERA", L3},         {"SWITCH TAB", L1, R1}};
     static constexpr Help used[] = {{"ADJUST LIGHT", Cross}, {"DELETE LIGHT", Square}, {"SWITCH TAB", L1, R1}};
     static constexpr Help empty[] = {{"ADD LIGHT", Cross}, {"SWITCH TAB", L1, R1}};
-    const bool aims = page.Slot() >= 0 && page.Slots()[page.Slot()]->type != Light::Bulb;
-    const Help light[] = {{"MOVE LIGHT", LeftStick},    {aims ? "AIM LIGHT" : "ROTATE CAMERA", RightStick},
+    const bool aims = page.Slot() >= 0 && page.Slots()[page.Slot()]->LampType() != Light::Bulb;
+    const char* const right_stick = aims ? "AIM LIGHT" : "ROTATE CAMERA";
+    const Help light[] = {{page.Slot() >= 0 && page.Slots()[page.Slot()]->type == Light::Paint ? "MOVE THE PATH" : "MOVE LIGHT", LeftStick},
+                          {right_stick, RightStick},
                           {"NEARER / FURTHER", L2, R2}, {"MOVE THE CAMERA", R1},
-                          {"LIGHT TO CAMERA", R3},      {"RESTORE DEFAULT", Square}};
+                          page.Row() == Page::PathPoints && page.Slot() >= 0 ? Help{"EDIT THE PATH", Cross} : Help{"LIGHT TO CAMERA", R3},
+                          {"RESTORE DEFAULT", Square}};
+    std::vector<Help> path;
+    if (page.EditsPath()) {
+        const Path& edited = page.Slots()[page.Slot()]->path;
+        const bool all = edited.chosen == Path::All, handle = edited.handle.has_value();
+        path = {{"SELECT POINT", Left, Right}};
+        if (!all) {
+            path.push_back({"SELECT HANDLE", Up, Down});
+        }
+        path.push_back({"ADD POINT", Cross});
+        path.push_back({all ? "RESET THE PATH" : handle ? "REMOVE HANDLE" : "REMOVE POINT", Square});
+        if (!all) {
+            path.push_back({!edited.HasAllHandles()                ? "ADD HANDLES"
+                            : edited.points[edited.chosen].split ? "JOIN HANDLES" : "SPLIT HANDLES", L1});
+        }
+        path.push_back({all ? "MOVE THE PATH" : handle ? "MOVE HANDLE" : "MOVE POINT", LeftStick});
+        path.push_back({right_stick, RightStick});
+        path.push_back({"NEARER / FURTHER", L2, R2});
+        path.push_back({"MOVE THE CAMERA", R1});
+    }
     static constexpr Help view[] = {{"ROTATE CAMERA", LeftStick}, {"PAN CAMERA", LeftStick, Square},
                                     {"ZOOM CAMERA", RightStick},  {"TILT CAMERA", L2, R2},
                                     {"RESET CAMERA", L3},         {"MOVE THE LIGHT", R1}};
@@ -481,7 +524,8 @@ void DrawHelp(const Canvas& c) {
                                                                      : kind == GameSettings::Track ? 2
                                                                                                    : 5);
     if (page.Slot() >= 0) {
-        rows = page.MovesCamera() ? std::span<const Help>(view) : std::span<const Help>(light);
+        rows = page.MovesCamera() ? std::span<const Help>(view)
+               : page.EditsPath() ? std::span<const Help>(path) : std::span<const Help>(light);
     } else if (page.CurrentTab() == Page::Tab::Lighting) {
         const int row = page.Row();
         rows = row == Page::SceneLight ? std::span<const Help>(empty).last(1)
@@ -499,7 +543,7 @@ void DrawHelp(const Canvas& c) {
     DrawButton(c, 1031, 672, Triangle);
     c.Text(1050, 672, White, "HIDE UI", 24);
     DrawButton(c, 1168, 672, Circle);
-    c.Text(1189, 672, White, "BACK", 24);
+    c.Text(1189, 672, White, page.EditsPath() ? "DONE" : "BACK", 24);
     if (page.CurrentTab() == Page::Tab::Rewind) {
         return;
     }
@@ -739,7 +783,7 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     const float in_scene = picture.height * 0.5f * camera->scale_y / std::sqrt(Dot(view, view));
     const float size = std::max(0.3f, 11.0f * unit / in_scene);
     // The light's own axes: right, up and forward.
-    const Vec3 f = light.type == Light::Bulb ? Vec3{0, 0, 1} : light.direction;
+    const Vec3 f = light.LampType() == Light::Bulb ? Vec3{0, 0, 1} : light.direction;
     const auto [r, u] = light.Axes(false);
     const auto point = [&, &r = r, &u = u](float x, float y, float z) {
         Vec3 out = light.position;
@@ -750,7 +794,7 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     };
     // The line is as long as the light reaches, and what is before the lamp stands on it.
     const float range = float(light.range), reach = std::min(size * 8, range);
-    if (light.type != Light::Bulb) {
+    if (light.LampType() != Light::Bulb) {
         scene.Line(light.position, point(0, 0, range), edge, 1.6f);
         scene.Dot(point(0, 0, range), edge, 3.5f);
     }
@@ -759,7 +803,7 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
         return;
     }
     const IconView icon{draw, unit, light.position, f, size};
-    if (light.type == Light::Bulb) {
+    if (light.LampType() == Light::Bulb) {
         const Vec3 top = point(0, size * 1.5f, 0), bottom = point(0, -size * 1.5f, 0);
         const float w = size * 0.75f;
         const Vec3 around[] = {point(w, 0, 0), point(0, 0, w), point(-w, 0, 0), point(0, 0, -w)};
@@ -950,6 +994,59 @@ bool Visible() {
     return page.Open();
 }
 
+/// The way of light paint, a dot for each step of the photo. `points`: with its points and the handles
+/// of the chosen one, as a pen tool shows them. What is behind something is only fainter.
+void DrawPath(ImDrawList* draw, const Light& light, float unit, bool points) {
+    if (!camera) {
+        return;
+    }
+    const Path& path = light.path;
+    const auto spot = [&](const Vec3& at) -> std::optional<Spot> {
+        const Vec3 view = camera->ToView(at);
+        return view[2] < Scene::Near ? std::nullopt : std::optional{Scene::Project(view)};
+    };
+    const auto faded = [](ImU32 color, const Spot& at) { return Faded(color, 0.35f + 0.65f * InFront(at)); };
+    for (const auto& step : path.Steps()) {
+        if (const auto at = spot(step.position)) {
+            draw->AddCircleFilled({at->x, at->y}, 2.0f * unit, faded(Color(light.Tint()), *at));
+        }
+    }
+    if (!points) {
+        return;
+    }
+    const auto knob = [&](const Spot& at, bool round, bool chosen) {
+        const float half = (chosen ? 7.0f : 6.0f) * unit;
+        const ImU32 fill = faded(chosen ? Red : Black, at), edge = faded(White, at);
+        const ImVec2 middle{at.x, at.y}, low{at.x - half, at.y - half}, high{at.x + half, at.y + half};
+        round ? draw->AddCircleFilled(middle, half, fill) : draw->AddRectFilled(low, high, fill);
+        round ? draw->AddCircle(middle, half, edge, 0, 2.0f * unit) : draw->AddRect(low, high, edge, 0.0f, 0, 2.0f * unit);
+    };
+    for (int i = 0; i < path.Count(); ++i) {
+        const auto at = spot(path.points[i].position);
+        for (const auto side : {Path::In, Path::Out}) {
+            if (i != path.chosen || !path.HasHandle(i, side)) {
+                continue;
+            }
+            if (const auto end = spot(Plus(path.points[i].position, path.Handle(i, side))); at && end) {
+                draw->AddLine({at->x, at->y}, {end->x, end->y}, White, 2.0f * unit);
+                knob(*end, true, path.handle == side);
+            }
+        }
+        if (at) {
+            knob(*at, false, path.chosen == Path::All || (path.chosen == i && !path.handle));
+        }
+    }
+}
+
+/// The heading while a path is edited: what is chosen of it.
+std::string PathHeading(const Path& path) {
+    if (path.chosen == Path::All) {
+        return "PATH: ALL POINTS";
+    }
+    return "PATH: POINT " + std::to_string(path.chosen + 1) + " OF " + std::to_string(path.Count()) +
+           (!path.handle ? "" : *path.handle == Path::In ? ", HANDLE IN" : ", HANDLE OUT");
+}
+
 void Draw(ImDrawList* draw) {
     std::scoped_lock lock{mutex};
     if (!font || !page.Open() || picture.height <= 0.0f) {
@@ -970,7 +1067,11 @@ void Draw(ImDrawList* draw) {
     }
     const bool lighting = page.CurrentTab() == Page::Tab::Lighting;
     if (const int at = page.Slot() >= 0 ? page.Slot() : page.Row(); lighting && at < MaxLamps && page.Slots()[at]) {
-        DrawIcon(draw, *page.Slots()[at], scale);
+        const Light& light = *page.Slots()[at];
+        DrawIcon(draw, light, scale);
+        if (light.type == Light::Paint) {
+            DrawPath(draw, light, scale, page.EditsPath());
+        }
     }
     DrawTabs(canvas);
     if (page.CurrentTab() == Page::Tab::Rewind) {
@@ -978,10 +1079,13 @@ void Draw(ImDrawList* draw) {
         DrawHelp(canvas);
         return;
     }
-    DrawHeading(canvas, page.Slot() >= 0 ? ("LIGHT " + std::to_string(page.Slot() + 1)).c_str()
+    DrawHeading(canvas, page.EditsPath() ? PathHeading(page.Slots()[page.Slot()]->path).c_str()
+                        : page.Slot() >= 0 ? ("LIGHT " + std::to_string(page.Slot() + 1)).c_str()
                         : lighting       ? "LIGHTING"
                                          : "PHOTO MODE");
-    if (page.Slot() >= 0) {
+    if (page.EditsPath()) {
+        // The list of its buttons takes the place of the rows.
+    } else if (page.Slot() >= 0) {
         DrawLight(canvas);
     } else if (lighting) {
         DrawList(canvas);

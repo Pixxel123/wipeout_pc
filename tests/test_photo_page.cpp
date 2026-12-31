@@ -399,6 +399,20 @@ int main() {
         p.Press(Square);
         assert(p.page.Slots()[0]->turned == 0);
 
+        p.Press(Down);
+        assert((rows(Light::Paint) == std::vector<int>{PathPoints, Brush, Type}));
+        assert(lamp().paints && lamp().shape == Lamp::Ball && p.page.Slots()[0]->path.Count() == 5);
+        p.Press(Up);
+        p.Press(Right); // with a bar: twice as long as a new one, and it can be turned
+        assert(lamp().shape == Lamp::Panel && Near(Dot(lamp().half_width, lamp().half_width), 1));
+        p.Press(Down);
+        assert(p.page.Row() == Rotate);
+        const Path kept = p.page.Slots()[0]->path;
+        p.Press(Down);
+        assert((rows(Light::Stage) == std::vector<int>{InnerBeam, OuterBeam, Type}) && !lamp().paints);
+        rows(Light::Paint);
+        assert(p.page.Slots()[0]->path.points == kept.points && lamp().shape == Lamp::Ball);
+
         for (const int type : {Light::Softbox, Light::RingLight, Light::Bar}) {
             const Light light = Light::Standard(type);
             const Lamp shape = light.ToLamp();
@@ -417,6 +431,104 @@ int main() {
             assert(std::abs(mean[0]) < 0.08f * w && std::abs(mean[1]) < 0.08f * h && most > 0.9f * w);
         }
         assert(Near(OnLamp(Lamp{}, 5)[0], 0.3f * InsideLamp(5)[0]));
+    }
+    { // Light paint: the points and handles of its path.
+        Player p;
+        p.game.ship = TestCamera().ToWorld({0, -1, 10});
+        p.ToLighting();
+        p.Press(Cross);
+        p.Press(Left);
+        const auto light = [&]() -> const Light& { return *p.page.Slots()[0]; };
+        const auto path = [&]() -> const Path& { return light().path; };
+        const auto lamp = [&] { return p.page.ToLighting().lamps[0]; };
+        const auto apart = [](const Vec3& a, const Vec3& b) { return Length(Plus(a, b, -1.0f)); };
+        assert(light().type == Light::Paint && path().chosen == Path::All);
+        // In the light's menu the stick moves the whole path.
+        const Path start = path();
+        p.Hold({.left_x = 255}, 300);
+        p.Hold({});
+        const Vec3 way = Plus(path().points[0].position, start.points[0].position, -1.0f);
+        assert(way[0] > 0.5f);
+        for (int i = 0; i < 5; ++i) {
+            assert(apart(path().points[i].position, Plus(start.points[i].position, way)) < 1e-3f);
+        }
+        while (p.page.Row() != Page::PathPoints) {
+            p.Press(Down);
+        }
+        p.Press(Cross);
+        assert(p.page.EditsPath() && path().chosen == 0 && light().position == path().points[0].position);
+        p.Press(Down);
+        assert(!path().handle); // the first point has none of that side
+        p.Press(Right);
+        p.Press(Up);
+        assert(path().chosen == 1 && path().handle == Path::Out);
+        // Handles in one line stay so; split, the other stays where it is.
+        const Vec3 point = path().points[1].position;
+        p.Hold({.left_y = 0}, 300);
+        p.Hold({});
+        Vec3 in = path().Handle(1, Path::In), out = path().Handle(1, Path::Out);
+        assert(path().points[1].position == point && Near(Dot(Unit(in), Unit(out)), -1));
+        p.Press(L1);
+        p.Hold({.left_x = 255}, 300);
+        p.Hold({});
+        assert(path().points[1].split && path().Handle(1, Path::In) == in && path().Handle(1, Path::Out) != out);
+        p.Press(Square);
+        assert(!path().handle && !path().HasHandle(1, Path::Out) && path().HasHandle(1, Path::In) && path().Count() == 5);
+        p.Press(Up);
+        assert(!path().handle);
+        p.Press(L1);
+        assert(path().HasAllHandles() && !path().points[1].split);
+        // Points: added on the curve and at its end, removed, and all at once.
+        p.Press(Cross);
+        assert(path().Count() == 6 && path().chosen == 2 && light().position == path().points[2].position);
+        p.Press(Square);
+        assert(path().Count() == 5 && path().chosen == 1);
+        p.Press(Left);
+        p.Press(Left);
+        assert(path().chosen == Path::All);
+        p.Press(L1);
+        p.Press(Cross);
+        assert(path().Count() == 6 && path().chosen == 5 && Near(apart(path().points[5].position, path().points[4].position), 1.5f));
+        // The photo has its lamp on the whole way in even steps, always towards the ship.
+        const Lamp painted = lamp();
+        const auto place = [&](int i) { return painted.way[i].position; };
+        float least = 1e9f, most = 0;
+        for (int i = 0; i < PathSteps; ++i) {
+            assert(apart(path().Steps()[i].direction, Unit(Plus(*p.game.ship, place(i), -1.0f))) < 0.05f);
+            if (i) {
+                least = std::min(least, apart(place(i), place(i - 1)));
+                most = std::max(most, apart(place(i), place(i - 1)));
+            }
+        }
+        assert(least > 0.7f * most && apart(place(0), path().points.front().position) < most);
+        assert(apart(place(41), path().points.back().position) < most);
+        assert(OnPath(painted, 42, 42).position == place(0) && OnPath(painted, 10, 21).position == place(20));
+        assert(OnPath(Light{}.ToLamp(), 7, 42) == Light{}.ToLamp());
+        // Not more points than it can have; the last one stays, and a single one is no way.
+        for (int i = 0; i < 20; ++i) {
+            p.Press(Cross);
+        }
+        assert(path().Count() == Path::MaxPoints);
+        for (int i = 0; i < 40; ++i) {
+            p.Press(Square);
+        }
+        assert(path().Count() == 1 && lamp().way[0].position == light().position && lamp().way[41].position == light().position);
+        p.Press(Cross);
+        assert(path().Count() == 2);
+        p.Press(Right);
+        p.Press(Square);
+        assert(path().Count() == 5);
+        // Circle: back to the light's rows, then to the list.
+        p.Press(Circle);
+        assert(!p.page.EditsPath() && p.page.Slot() == 0 && path().chosen == Path::All);
+        p.Press(Down);
+        p.Press(Right);
+        p.Press(Up);
+        p.Press(Cross);
+        p.Hold({.right_x = 255}, 300); // a bar is aimed where it is chosen
+        p.Hold({});
+        assert(path().points[0].aim && !path().points[1].aim);
+        assert(apart(lamp().way[0].direction, *path().points[0].aim) < 0.1f);
     }
     { // A new lamp is beside the ship, however far that is; with none in front, near the camera.
         Player p;
