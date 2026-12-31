@@ -17,8 +17,10 @@ void PhotoMode::OnFrame() {
     if (mode.Active() != was_active) {
         std::printf("Photo mode: %s\n", mode.Active() ? "open" : "closed");
     }
+    PhotoPage::SetScene(camera);
     TakePhoto();
     scene_depth = {};
+    camera.reset();
 }
 
 std::array<float, 2> PhotoMode::Shift(VideoCore::ImageId depth) const {

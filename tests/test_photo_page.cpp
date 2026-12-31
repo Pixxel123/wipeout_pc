@@ -9,6 +9,14 @@ using namespace Vulkan::Photo;
 
 namespace {
 
+Camera TestCamera() {
+    Camera c;
+    c.right = {1, 0, 0};
+    c.up = {0, 1, 0};
+    c.forward = {0, 0, 1};
+    return c;
+}
+
 /// The game behind the page: its list, its ship and the roll of its camera.
 struct Player {
     Page page;
@@ -30,7 +38,7 @@ struct Player {
             now += 8'000;
             out = pad;
             game.row = tells ? late_row : -1;
-            page.OnPad(out, now, photo, game);
+            page.OnPad(out, now, photo, TestCamera(), game);
             const std::uint32_t pressed = out.buttons & ~last;
             const bool lets_go = last & ~out.buttons & Triangle;
             last = out.buttons;

@@ -5,11 +5,15 @@
 
 #include <optional>
 
+#include "video_core/renderer_vulkan/vk_photo_camera.h"
+
 struct ImDrawList;
 struct ImFont;
 
 namespace PhotoPage {
 
+/// GPU thread, once a frame: the camera of the last one.
+void SetScene(const std::optional<Vulkan::Photo::Camera>& camera);
 /// The game's thread: the roll in degrees the page has just given the camera, once each.
 [[nodiscard]] std::optional<int> TakeRoll();
 /// GPU thread: whether the player wants a photo, once for each.

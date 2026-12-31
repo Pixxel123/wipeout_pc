@@ -13,6 +13,8 @@
 #include <optional>
 #include <utility>
 
+#include "video_core/renderer_vulkan/vk_photo_camera.h"
+
 namespace Vulkan::Photo {
 
 /// The buttons as the game reads them (src/runtime_pad.c).
@@ -79,8 +81,10 @@ public:
     }
 
     /// For each sample of the pad: takes what is the page's and leaves the game the rest.
-    /// `photo`: photo mode is open.
-    void OnPad(Pad& pad, std::uint64_t time_us, bool photo, const GameSettings& game) {
+    /// `photo`: photo mode is open. `camera`: the last frame's.
+    void OnPad(Pad& pad, std::uint64_t time_us, bool photo,
+               [[maybe_unused]] const std::optional<Camera>& camera,
+               const GameSettings& game) {
         const Pad raw = pad;
         std::uint32_t pressed = Pressed(raw.buttons, time_us);
         if (!photo) {

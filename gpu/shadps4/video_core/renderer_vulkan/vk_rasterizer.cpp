@@ -2348,6 +2348,15 @@ void Rasterizer::ShiftForPhoto() {
     draw_jitter[1] += shift[1];
 }
 
+void Rasterizer::ReadPhotoCamera(const Shader::Info& stage, u32 buffer_index, const void* data,
+                                 u64 size) {
+    if (size == Photo::CameraBufferSize && buffer_index == 0 && photo_mode->WantsCamera() &&
+        stage.sw_stage == Shader::SwStage::Vertex && db_desc.first &&
+        db_desc.first == photo_mode->Depth()) {
+        photo_mode->OnCamera(static_cast<const float*>(data) + Photo::CameraBufferOffset);
+    }
+}
+
 void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                              Shader::Backend::Bindings& binding,
                              Shader::PushData& push_data, u32& write_index) {
@@ -2366,6 +2375,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                      constant_ring->Data(ring->offset), ring->size);
             }
             if (!desc.IsSpecial()) {
+                ReadPhotoCamera(stage, buffer_index, constant_ring->Data(ring->offset), ring->size);
                 if (ring->size == 864 && gbuffer_draw &&
                     memory->IsValidGpuMapping(ring->address, 0)) {
                     camera_motion->OnConstants(reinterpret_cast<const float*>(ring->address));
@@ -2427,6 +2437,12 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
+            if (photo_mode->WantsCamera() && vsharp.base_address != 0 &&
+                memory->IsValidGpuMapping(vsharp.base_address, vsharp.GetSize())) {
+                ReadPhotoCamera(stage, buffer_index,
+                                reinterpret_cast<const void*>(vsharp.base_address),
+                                vsharp.GetSize());
+            }
             if (vsharp.GetSize() == 864 && gbuffer_draw &&
                 memory->IsValidGpuMapping(vsharp.base_address, 0)) {
                 camera_motion->OnConstants(reinterpret_cast<const float*>(vsharp.base_address));

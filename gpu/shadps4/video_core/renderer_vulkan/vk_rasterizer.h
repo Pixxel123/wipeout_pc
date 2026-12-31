@@ -250,6 +250,8 @@ private:
 
     /// wipeout: moves a draw of the scene by a part of a pixel while a photo is taken.
     void ShiftForPhoto();
+    /// wipeout: keeps the camera of the main scene when this binding holds it and photo mode wants it.
+    void ReadPhotoCamera(const Shader::Info& stage, u32 buffer_index, const void* data, u64 size);
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                      Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data, u32& write_index);

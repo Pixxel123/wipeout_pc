@@ -41,6 +41,7 @@ std::atomic<bool> takes_photo{false}, cancels_photo{false};
 std::atomic<float> photo_progress{0};
 const char* photo_note = nullptr; // both under mutex
 std::chrono::steady_clock::time_point photo_note_until;
+std::optional<Camera> camera; // the last one: a frame without a camera keeps it
 
 struct Picture {
     float x = 0, y = 0, width = 0, height = 0;
@@ -314,6 +315,13 @@ void DrawPhotoNote(const Canvas& c) {
 
 namespace PhotoPage {
 
+void SetScene(const std::optional<Camera>& now) {
+    std::scoped_lock lock{mutex};
+    if (now) {
+        camera = now;
+    }
+}
+
 std::optional<int> TakeRoll() {
     std::scoped_lock lock{mutex};
     return page.TakeRoll();
@@ -411,7 +419,7 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
     {
         std::scoped_lock lock{mutex};
         const auto game = Game();
-        page.OnPad(pad, time_us, runtime_wipeout_paused() && runtime_wipeout_photo_open(), game);
+        page.OnPad(pad, time_us, runtime_wipeout_paused() && runtime_wipeout_photo_open(), camera, game);
         hud_shown.store(game.hud, std::memory_order_relaxed);
         page_open.store(page.Open(), std::memory_order_relaxed);
     }
