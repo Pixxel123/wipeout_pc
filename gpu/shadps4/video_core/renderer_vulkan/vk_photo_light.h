@@ -99,6 +99,7 @@ private:
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};
+    std::optional<Photo::Camera> rest_camera; ///< where the shutter time starts: the lamps are placed there
     int shown_back = 0;       ///< how far back the race was
     int moved_casters = 0;    ///< frames left in which the shadow maps are not kept, after that changed
     bool preview = false;     ///< what Moving() last gave

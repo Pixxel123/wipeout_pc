@@ -54,7 +54,8 @@ void PhotoStreak::Prepare() {
 }
 
 void PhotoStreak::Render(VideoCore::Image& color, VideoCore::Image* distance, const Views& views,
-                         const Photo::Camera& camera, const Photo::Lighting& lighting, float brightest, float sharp) {
+                         const Photo::Camera& camera, const Photo::Camera& rest, const Photo::Lighting& lighting,
+                         float brightest, float sharp) {
     const u32 width = color.info.size.width, height = color.info.size.height;
     Constants constants{};
     s32 used = 0;
@@ -82,7 +83,7 @@ void PhotoStreak::Render(VideoCore::Image& color, VideoCore::Image* distance, co
         const s32 first = used;
         Photo::Vec3 middle{};
         for (const auto& tube : tubes) {
-            const auto from = camera.ToView(tube.from), to = camera.ToView(tube.to);
+            const auto from = rest.ToView(tube.from), to = rest.ToView(tube.to);
             constants.tubes[used++] = {{from[0], from[1], from[2], tube.radius}, {to[0], to[1], to[2], 0.0f}};
             middle = Photo::Plus(Photo::Plus(middle, from, 0.5f / float(tubes.size())), to, 0.5f / float(tubes.size()));
         }

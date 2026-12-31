@@ -309,6 +309,22 @@ struct Light {
     return lamp;
 }
 
+/// The lamp when the camera has gone from `rest` to `now` in the shutter time and has taken it along, as a
+/// lamp on the ship. Not its way: that is over once OnPath has its place.
+[[nodiscard]] inline Lamp TakenAlong(Lamp lamp, const Camera& rest, const Camera& now) noexcept {
+    const auto turned = [&](const Vec3& v) {
+        const Vec3 from{Dot(v, rest.right), Dot(v, rest.up), Dot(v, rest.forward)};
+        return Vec3{now.right[0] * from[0] + now.up[0] * from[1] + now.forward[0] * from[2],
+                    now.right[1] * from[0] + now.up[1] * from[1] + now.forward[1] * from[2],
+                    now.right[2] * from[0] + now.up[2] * from[1] + now.forward[2] * from[2]};
+    };
+    lamp.position = now.ToWorld(rest.ToView(lamp.position));
+    lamp.direction = turned(lamp.direction);
+    lamp.half_width = turned(lamp.half_width);
+    lamp.half_height = turned(lamp.half_height);
+    return lamp;
+}
+
 /// A line that glows.
 struct Tube {
     Vec3 from{}, to{};
