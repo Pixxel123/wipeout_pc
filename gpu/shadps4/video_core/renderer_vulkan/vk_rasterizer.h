@@ -250,8 +250,12 @@ private:
 
     /// wipeout: moves a draw of the scene by a part of a pixel while a photo is taken.
     void ShiftForPhoto();
-    /// wipeout: keeps the camera of the main scene when this binding holds it and photo mode wants it.
-    void ReadPhotoCamera(const Shader::Info& stage, u32 buffer_index, const void* data, u64 size);
+    /// wipeout: hands a draw of the game's sun shadow passes to the lamps of photo mode.
+    void RecordPhotoCaster(const GraphicsPipeline* pipeline, u32 index_offset);
+    /// wipeout: keeps the camera of the main scene and the model matrix of a shadow caster when
+    /// this binding holds one and photo mode wants it.
+    void ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
+                            u64 size);
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                      Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data, u32& write_index);
@@ -342,7 +346,8 @@ private:
     PipelineCache pipeline_cache;
     std::unique_ptr<DrawPreparation> draw_prep;
     std::unique_ptr<CameraMotion> camera_motion; // gow3: motion vectors (docs/upscaler.md)
-    std::unique_ptr<PhotoMode> photo_mode; // wipeout: the game's photo mode
+    std::unique_ptr<PhotoMode> photo_mode; // wipeout: photo mode and the lights placed in it
+    std::optional<Photo::Model> photo_model; ///< of the shadow caster being bound
     std::unique_ptr<SceneTargets> scene_targets;
     bool scene_started = false;
     bool scene_native_seen = false; ///< #211: WipEout's scene pass gave the scene size

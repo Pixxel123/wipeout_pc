@@ -59,7 +59,7 @@ inline constexpr unsigned CameraBufferOffset = 16;
 
 /// The camera of a world to clip matrix for row vectors (clip = [world 1] * m), its depth before
 /// the viewport. Nothing when `m` is not a perspective camera with a unit forward axis and square,
-/// centred axes.
+/// centred axes, or a mirrored one: the game draws what water reflects with it.
 [[nodiscard]] inline std::optional<Camera> ReadCamera(const float* m) noexcept {
     const auto column = [m](int c) { return Vec3{m[c], m[4 + c], m[8 + c]}; };
     const Vec3 x = column(0), y = column(1), z = column(2), w = column(3);
@@ -83,6 +83,11 @@ inline constexpr unsigned CameraBufferOffset = 16;
         camera.right[i] = x[i] / nx;
         camera.up[i] = y[i] / ny;
         camera.forward[i] = w[i];
+    }
+    const Vec3 &r = camera.right, &u = camera.up;
+    const Vec3 back{r[1] * u[2] - r[2] * u[1], r[2] * u[0] - r[0] * u[2], r[0] * u[1] - r[1] * u[0]};
+    if (Dot(back, camera.forward) > 0.0f) {
+        return std::nullopt;
     }
     camera.scale_x = nx;
     camera.scale_y = ny;

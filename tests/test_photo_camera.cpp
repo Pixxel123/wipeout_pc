@@ -23,6 +23,13 @@ static void TestCamera() {
     assert(camera);
     assert(Near(camera->scale_y / camera->scale_x, 16.0f / 9.0f, 0.01f));
     assert(Near(Dot(camera->right, camera->up), 0.0f, 1e-3f));
+    // The same, mirrored in water.
+    float mirrored[16];
+    std::copy(m, m + 16, mirrored);
+    for (int i : {1, 5, 9, 13}) {
+        mirrored[i] = -m[i];
+    }
+    assert(!ReadCamera(mirrored));
     // The camera's own position has no x, y or distance.
     const auto& p = camera->position;
     for (int c : {0, 1, 3}) {
