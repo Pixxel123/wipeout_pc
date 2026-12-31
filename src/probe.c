@@ -261,6 +261,25 @@ const char *runtime_wipeout_photo_ship(void) {
     }
     return NULL;
 }
+/* Where that ship is in the scene: the last row of the matrix its camera follows. 0 when not known. */
+int runtime_wipeout_photo_ship_place(float place[3]) {
+    const unsigned char *camera=photo_camera(), *ship, *body;
+    if (!camera || !runtime_wipeout_photo_open()) return 0;
+    memcpy(&ship,camera+0x3c8,sizeof(ship));
+    if (!ship || !runtime_memory_is_mapped((uintptr_t)ship+0x75c8,sizeof(body))) return 0;
+    memcpy(&body,ship+0x75c8,sizeof(body));
+    if (!body || !runtime_memory_is_mapped((uintptr_t)body,0x50)) return 0;
+    memcpy(place,body+0x40,3*sizeof(float));
+    return 1;
+}
+/* Shows the frames as they are, as the game does while its photo camera turns: cheaper than starting
+ * the picture again every frame. The bytes are those its camera code writes then. */
+void runtime_wipeout_show_live(void) {
+    if (!photo_state_known()) return;
+    ((volatile unsigned char *)image)[0x1047e25]=0;
+    ((volatile unsigned char *)image)[0x1047e21]=0;
+    ((volatile unsigned char *)image)[0x1047e22]=1;
+}
 /* The frames blended into that picture so far, and in `all` how many it takes (0x103ecec); -1 when
  * not known. With motion blur off it blends none and draws every frame as it is, with its own count
  * standing still: `all` is 1 then. */
