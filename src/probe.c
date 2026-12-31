@@ -93,7 +93,7 @@ static unsigned char *photo_camera(void) {
     memcpy(&camera,image+0xa8a6e8,sizeof(camera));
     return camera;
 }
-/* The game's camera: 3 close, 4 track and 5 internal are those of photo mode. */
+/* The game's camera: 3 close, 4 track and 5 internal are those of photo mode, 11 is the race's. */
 static int camera_kind(void) {
     const unsigned char *camera=photo_camera();
     int kind=0;
@@ -103,6 +103,19 @@ static int camera_kind(void) {
 int runtime_wipeout_photo_open(void) {
     const int kind=camera_kind();
     return kind>=3 && kind<=5;
+}
+/* 1 in a race, with or without its pause menu, 0 elsewhere, -1 when not known: only with the game's
+ * stores of its particle and trail managers (0x71baae, 0x3c5590) where expected. */
+int runtime_wipeout_racing(void) {
+    static int known=-1;
+    if (known<0) {
+        if (!photo_state_known()) return -1;
+        int32_t particles, trails;
+        memcpy(&particles,image + 0x71baae + 3,4);
+        memcpy(&trails,image + 0x3c5590 + 3,4);
+        known=0x71baae + 7 + particles==0x10fd7e8 && 0x3c5590 + 7 + trails==0x11055e8;
+    }
+    return known ? camera_kind()==11 : -1;
 }
 /* How far the photo camera is turned around its own forward axis, in degrees from how the ship lies. The
  * game keeps the angle in radians and turns it from there. */
