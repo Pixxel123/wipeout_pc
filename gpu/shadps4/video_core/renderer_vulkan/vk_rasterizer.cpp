@@ -7,6 +7,7 @@
 #include <xxhash.h>
 #include "video_core/renderer_vulkan/ui_composition.h"
 #include "gow3_settings.h"
+#include "photo_page.h"
 #include "gow3_toggles.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "video_core/renderer_vulkan/vk_lighting_test.h"
@@ -37,6 +38,24 @@
 #include "video_core/texture_cache/trace_range.h"
 
 namespace Vulkan {
+
+/// gow3: Hide HUD (F8), or the photo page is in place of the game's menu. Photo mode draws the race
+/// HUD first when its HUD DISPLAY is on. Its menu comes after that and starts with the image of its
+/// heading, 256x256 (a descriptor has one less), which the HUD does not use.
+bool Rasterizer::HudHidden(const GraphicsPipeline& pipeline) {
+    if (Gow3Settings::Get().hide_hud.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    if (!PhotoPage::HidesMenu()) {
+        return false;
+    }
+    const auto& stage = pipeline.GetStage(Shader::SwStage::Fragment);
+    for (const auto& desc : stage.images) {
+        const auto image = desc.GetSharp(stage);
+        menu_draw |= image.width == 255 && image.height == 255;
+    }
+    return menu_draw || !PhotoPage::ShowsHud();
+}
 
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
@@ -309,6 +328,7 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
         if (address != hud_buffer) {
             hud_buffer = address;
             hud_draws = 0;
+            menu_draw = false;
         }
         const auto& size = texture_cache.GetImage(cb_descs[0].first).info.size;
         const float inner = float(size.height) * 16.0f / 9.0f;
@@ -1114,7 +1134,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     motion_geometry = 0;
 
     PrepareRenderState(pipeline);
-    if (hud_draw && Gow3Settings::Get().hide_hud.load(std::memory_order_relaxed)) {
+    if (hud_draw && HudHidden(*pipeline)) {
         bind_prepared = nullptr; // gow3: Hide HUD (F8): the draw is left out, its targets let go
         ResetBindings(false);
         return;
@@ -1370,7 +1390,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     motion_draw = false;
     motion_geometry = 0;
     PrepareRenderState(pipeline);
-    if (hud_draw && Gow3Settings::Get().hide_hud.load(std::memory_order_relaxed)) {
+    if (hud_draw && HudHidden(*pipeline)) {
         ResetBindings(false); // gow3: Hide HUD (F8): the draw is left out, its targets let go
         return;
     }

@@ -12,6 +12,9 @@ void gow3gpu_mouse_pause_key(void) { ++pause_keys; }
 static int aim_style;
 int gow3gpu_mouse_aim_style(void) { return aim_style; }
 static int aim_sensitivity=100;
+void gow3gpu_photo_page_input(uint32_t *buttons, uint8_t *axes, uint8_t *triggers, uint64_t time_us) {
+    (void)buttons; (void)axes; (void)triggers; (void)time_us;
+}
 int gow3gpu_mouse_aim_sensitivity(void) { return aim_sensitivity; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
     (void)table; (void)count; (void)name;

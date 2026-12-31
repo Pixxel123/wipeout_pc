@@ -27,6 +27,9 @@ static int skips;
 void runtime_music_skip_key(void) { ++skips; }
 void runtime_cube_budget_poll(void) {}
 int gow3gpu_mouse_aim_style(void) { return 0; }
+void gow3gpu_photo_page_input(uint32_t *buttons, uint8_t *axes, uint8_t *triggers, uint64_t time_us) {
+    (void)buttons; (void)axes; (void)triggers; (void)time_us;
+}
 int gow3gpu_mouse_aim_sensitivity(void) { return 100; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
     (void)table; (void)count; (void)name;

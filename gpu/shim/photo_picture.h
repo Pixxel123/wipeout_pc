@@ -5,7 +5,7 @@
 namespace PhotoPicture {
 
 /// The game's thread, at the end of each of its frames: its settings are those of the first time
-/// whenever photo mode is opened.
+/// whenever photo mode is opened, and the camera gets the page's roll.
 void OnFrame();
 
 } // namespace PhotoPicture
