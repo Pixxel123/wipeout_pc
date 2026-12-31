@@ -317,6 +317,9 @@ void DrawLight(const Canvas& c) {
     std::snprintf(text, sizeof(text), "%.1f", float(light.softness) / 10.0f);
     row({.name = "SOFTNESS", .value = text, .level = float(light.softness) / 20});
     row({.name = "SHADOWS", .value = light.shadows ? "ON" : "OFF"});
+    row({.name = "LIGHTS",
+         .value = light.lights == Lamp::Ships ? "SHIPS"
+                  : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
 }
 
 // Beside the buttons of the pad.

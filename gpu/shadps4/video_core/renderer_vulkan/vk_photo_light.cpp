@@ -30,10 +30,10 @@ struct Constants {
     using Vec4 = std::array<float, 4>;
     struct Lamp {
         Vec4 position;                     ///< from the camera, in the world's axes; w: range
-        Vec4 color;
+        Vec4 color;                        ///< w: shine
         std::array<float, 2> shadow_param; ///< of its map; 0: casts none
+        s32 lights;
         float inner;                       ///< cosine at which the beam starts to fade
-        float unused;
         Vec4 direction;                    ///< of the beam; w: the cosine at which it ends
     };
     std::array<Lamp, Photo::MaxLamps> lamps;
@@ -67,7 +67,7 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
                        VideoCore::BufferCache& buffer_cache_, Runtime& runtime_)
     : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_},
       buffer_cache{buffer_cache_}, runtime{runtime_},
-      shadow{instance_, scheduler_, buffer_cache_, runtime_} {}
+      shadow{instance_, scheduler_, buffer_cache_, runtime_}, material{instance_, scheduler_} {}
 
 PhotoLight::~PhotoLight() = default;
 
@@ -75,9 +75,13 @@ bool PhotoLight::WantsCasters() const noexcept {
     return shown.CastsShadows() || PhotoPage::ShowsLights();
 }
 
+bool PhotoLight::WantsMaterials() const noexcept {
+    return shown.count > 0 || PhotoPage::ShowsLights();
+}
+
 void PhotoLight::CreatePipelines() {
     using enum vk::DescriptorType;
-    static constexpr std::array Types{eSampledImage, eStorageImage, eCombinedImageSampler, eUniformBuffer,
+    static constexpr std::array Types{eSampledImage, eStorageImage, eCombinedImageSampler, eSampledImage, eUniformBuffer,
                                       eCombinedImageSampler, eStorageImage};
     pass.Create(instance.GetDevice(), Types, 0, PHOTO_LIGHT_COMP, PHOTO_LIGHT_MS_COMP);
 }
@@ -102,12 +106,21 @@ void PhotoLight::Prepare(bool lamps) {
 
 void PhotoLight::Close() {
     shadow.Release();
+    material.Release();
     ReleaseOthers();
     shown = {};
 }
 
-void PhotoLight::OnFrame(bool blends) {
+void PhotoLight::OnFrame(u32 surfaces, u32 pending, bool blends) {
+    // The picture's first frames were lit without some surfaces: take it again.
+    const bool all_known = surfaces > 0 && pending == 0;
+    if (all_known && !surfaces_known && !preview) {
+        PictureStarted();
+        PhotoPicture::Restart();
+    }
+    surfaces_known = all_known;
     PhotoPicture::Hold(preview && blends);
+    material.OnFrame();
     shadow.Clear();
 }
 
@@ -160,7 +173,7 @@ PhotoLight::Others PhotoLight::OthersIn(const Photo::Camera& camera, bool moving
         }
     }
     others_shown.lamps[moved_lamp] = shown.lamps[moved_lamp];
-    const bool still = moving && shown == others_shown && camera == others_camera;
+    const bool still = moving && shown == others_shown && camera == others_camera && surfaces_known;
     others_shown = shown;
     others_camera = camera;
     still_frames = still ? still_frames + 1 : 0;
@@ -277,6 +290,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
             out.color[i] = lamp.color[i];
         }
         out.position[3] = lamp.range;
+        out.color[3] = lamp.shine;
+        out.lights = lamp.lights;
         out.inner = lamp.inner;
         out.direction = {lamp.direction[0], lamp.direction[1], lamp.direction[2], lamp.outer};
         if (lamp.shadows) {
@@ -299,6 +314,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     runtime.Transit(&color, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
                     vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
     runtime.FlushBarriers();
+    const vk::ImageView material_view = material.PrepareRead(width, height, depth_samples);
 
     auto& stream = buffer_cache.GetStreamBuffer();
     const u64 offset = stream.Copy(&constants, sizeof(constants), instance.UniformMinAlignment());
@@ -325,7 +341,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         }
         PhotoCompute::Run(cmdbuf, layout, pipeline,
                           {PhotoCompute::Sampled(depth_view), PhotoCompute::Storage(color_view),
-                           {vk::DescriptorType::eCombinedImageSampler, maps},
+                           {vk::DescriptorType::eCombinedImageSampler, maps}, PhotoCompute::Sampled(material_view),
                            {vk::DescriptorType::eUniformBuffer, {}, {uniforms, offset, sizeof(Constants)}},
                            {vk::DescriptorType::eCombinedImageSampler, apart},
                            PhotoCompute::Storage(others_all)},

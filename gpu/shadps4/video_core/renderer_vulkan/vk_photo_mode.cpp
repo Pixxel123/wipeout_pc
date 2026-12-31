@@ -24,7 +24,7 @@ void PhotoMode::OnFinishedScene() {
     light.Apply(scene, shot.Active());
 }
 
-void PhotoMode::OnFrame() {
+void PhotoMode::OnFrame(u32 surfaces, u32 pending) {
     const bool was_active = mode.Active();
     mode.OnFrame(runtime_wipeout_paused() != 0, runtime_wipeout_photo_open() != 0);
     if (mode.Active() != was_active) {
@@ -39,7 +39,7 @@ void PhotoMode::OnFrame() {
         light.Prepare(PhotoPage::ShowsLights());
     }
     TakePhoto();
-    light.OnFrame(mode.Shown() && !shot.Active());
+    light.OnFrame(surfaces, pending, mode.Shown() && !shot.Active());
     scene = {};
 }
 

@@ -56,13 +56,17 @@ public:
     [[nodiscard]] bool WantsCasters() const noexcept {
         return mode.Active() && light.WantsCasters();
     }
+    [[nodiscard]] bool WantsMaterials() const noexcept {
+        return mode.Active() && light.WantsMaterials();
+    }
     [[nodiscard]] PhotoLight& Light() noexcept {
         return light;
     }
     /// A photo is taken: the scene's draws, those with this depth, are this many of its pixels further.
     [[nodiscard]] std::array<float, 2> Shift(VideoCore::ImageId depth) const;
-    /// A finished frame is copied to the display.
-    void OnFrame();
+    /// A finished frame is copied to the display. Of its scene draws `surfaces` wrote their
+    /// surface, `pending` could not yet.
+    void OnFrame(u32 surfaces, u32 pending);
 
 private:
     void OnFinishedScene();

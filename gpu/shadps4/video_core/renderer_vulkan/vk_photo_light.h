@@ -14,6 +14,7 @@
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
 #include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
+#include "video_core/renderer_vulkan/vk_photo_material.h"
 #include "video_core/renderer_vulkan/vk_photo_shadow.h"
 #include "video_core/texture_cache/image.h"
 
@@ -50,11 +51,18 @@ public:
     void OnCaster(const PhotoShadow::Caster& caster) {
         shadow.Add(caster);
     }
+    /// The scene's draws are to write their surfaces: a lamp is lit, or is likely to be soon. Their
+    /// first frame takes a quarter of a second.
+    [[nodiscard]] bool WantsMaterials() const noexcept;
+    [[nodiscard]] PhotoMaterial& Materials() noexcept {
+        return material;
+    }
     /// Photo mode is open: makes the passes, on a thread of their own as some drivers take half a second.
     /// `lamps`: the page is on its LIGHTING tab, so what the first lamp needs besides them too.
     void Prepare(bool lamps);
-    /// After a frame. `blends`: the picture may be held at single frames, no photo is being taken.
-    void OnFrame(bool blends);
+    /// After a frame. Of its scene draws `surfaces` wrote their surface, `pending` could not yet.
+    /// `blends`: the picture may be held at single frames, no photo is being taken.
+    void OnFrame(u32 surfaces, u32 pending, bool blends);
     /// Photo mode was closed.
     void Close();
 
@@ -79,6 +87,8 @@ private:
     std::string reported;
     Photo::Lighting shown; ///< what the game's current picture is lit with
     PhotoShadow shadow;
+    PhotoMaterial material;
+    bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};
     bool preview = false;     ///< what Moving() last gave
