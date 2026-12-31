@@ -60,6 +60,9 @@ public:
     [[nodiscard]] PhotoMaterial& Materials() noexcept {
         return material;
     }
+    [[nodiscard]] float FlameLevel() const noexcept {
+        return shown.FlameLevel();
+    }
     /// The page is on its LIGHTING tab: makes what the first lamp needs.
     void Prepare();
     /// After a frame. Of its scene draws `surfaces` wrote their surface, `pending` could not yet.

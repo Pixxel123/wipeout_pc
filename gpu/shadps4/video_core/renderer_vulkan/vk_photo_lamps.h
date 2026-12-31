@@ -52,13 +52,22 @@ struct Lighting {
     std::array<Lamp, MaxLamps> lamps{};
     int count = 0;
     float scene = 1.0f; ///< level of the game's own light
+    float engine = 1.0f; ///< and of the flames of the ships, whatever that is
     bool operator==(const Lighting&) const = default;
 
     [[nodiscard]] bool CastsShadows() const noexcept {
         return std::any_of(lamps.begin(), lamps.begin() + count,
                            [](const Lamp& lamp) { return lamp.shadows; });
     }
-    /// Whether the picture differs from the game's own.
+    /// The scene is never quite black, so that what the game draws brighter can still be told from it.
+    [[nodiscard]] float SceneLevel() const noexcept {
+        return std::max(scene, 1.0f / 1024.0f);
+    }
+    /// How much brighter the game is to draw the flames, which then get the level of the scene.
+    [[nodiscard]] float FlameLevel() const noexcept {
+        return engine / SceneLevel();
+    }
+    /// Whether the lamps' pass is needed.
     [[nodiscard]] bool Changes() const noexcept {
         return count > 0 || scene != 1.0f;
     }

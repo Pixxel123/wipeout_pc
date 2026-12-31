@@ -69,6 +69,10 @@ public:
     [[nodiscard]] bool WantsMaterials() const noexcept {
         return mode.Active() && light.WantsMaterials();
     }
+    /// How much brighter than its own the game's draws of the flames are to be.
+    [[nodiscard]] float FlameLevel() const noexcept {
+        return mode.Active() ? light.FlameLevel() : 1.0f;
+    }
     [[nodiscard]] PhotoLight& Light() noexcept {
         return light;
     }
