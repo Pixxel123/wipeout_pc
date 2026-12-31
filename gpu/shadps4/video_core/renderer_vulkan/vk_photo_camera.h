@@ -13,6 +13,11 @@ namespace Vulkan::Photo {
 /// The first pass reading the finished scene colour, before the exposure and the bloom.
 inline constexpr unsigned long long SceneReader = 0x4f6cc41b;
 
+/// Draws the flame of an engine. Its constants, in buffer 0: the fourth is the strength of its colour.
+inline constexpr unsigned long long FlameShader = 0x42e3831a;
+inline constexpr unsigned FlameStrength = 3;
+using FlameConstants = std::array<float, 12>;
+
 /// The pass that blurs the picture for the depth of field, and its constants: 16 bytes in buffer 0.
 inline constexpr unsigned long long BlurPass = 0x5da8063a;
 struct Blur {

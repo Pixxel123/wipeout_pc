@@ -61,6 +61,9 @@ public:
     [[nodiscard]] PhotoMaterial& Materials() noexcept {
         return material;
     }
+    [[nodiscard]] float FlameLevel() const noexcept {
+        return shown.FlameLevel();
+    }
     /// Photo mode is open: makes the passes, on a thread of their own as some drivers take half a second.
     /// `lamps`: the page is on its LIGHTING tab, so what the first lamp needs besides them too.
     void Prepare(bool lamps);

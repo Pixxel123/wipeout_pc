@@ -303,7 +303,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         .depth_param = {camera->depth_scale, camera->depth_offset},
         .size = {s32(width), s32(height)},
         .count = shown.count,
-        .scene = shown.scene,
+        .scene = shown.SceneLevel(),
         .brightest = Brightest(),
         .map_apart = -1,
         .moved = moved_lamp,
