@@ -61,8 +61,8 @@ public:
     [[nodiscard]] PhotoMaterial& Materials() noexcept {
         return material;
     }
-    [[nodiscard]] float FlameLevel() const noexcept {
-        return shown.FlameLevel();
+    [[nodiscard]] float EngineLevel(bool after_lamps) const noexcept {
+        return shown.EngineLevel(after_lamps);
     }
     /// Photo mode is open: makes the passes, on a thread of their own as some drivers take half a second.
     /// `lamps`: the page is on its LIGHTING tab, so what the first lamp needs besides them too.
@@ -103,6 +103,7 @@ private:
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};
     std::optional<Photo::Camera> rest_camera; ///< where the shutter time starts: the lamps are placed there
+    int restart_in = 0;       ///< frames until the game's picture starts once more
     int shown_back = 0;       ///< how far back the race was
     int moved_casters = 0;    ///< frames left in which the shadow maps are not kept, after that changed
     bool preview = false;     ///< what Moving() last gave

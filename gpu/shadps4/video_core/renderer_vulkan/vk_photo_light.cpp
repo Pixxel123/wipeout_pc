@@ -255,7 +255,11 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         shown = wanted;
         if (!shown.Changes()) {
             PhotoPicture::Restart();
+            restart_in = 4; // the game is a few frames ahead: this picture can have one from before
         }
+    }
+    if (restart_in > 0 && --restart_in == 0 && !shown.Changes() && !takes_photo) {
+        PhotoPicture::Restart();
     }
     if (!shown.Changes()) {
         preview = false;

@@ -256,9 +256,10 @@ private:
     /// this binding holds one and photo mode wants it.
     void ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index, const void* data,
                             u64 size);
-    /// wipeout: the constants of an engine's flame, with the strength photo mode wants. False when
+    /// wipeout: the constants of a draw of the engines' light, with the strength photo mode wants. False when
     /// that is the game's own.
-    bool BindFlame(const Shader::Info& stage, const Shader::BufferResource& desc, const RingBinding* ring);
+    bool BindEngine(const Photo::EngineDraw& draw, const Shader::Info& stage,
+                    const Shader::BufferResource& desc, const RingBinding* ring);
     void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
                      Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data, u32& write_index);
