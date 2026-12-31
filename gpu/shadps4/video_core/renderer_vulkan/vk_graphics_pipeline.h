@@ -45,7 +45,8 @@ struct GraphicsPipelineKey {
     u8 num_samples;
     u8 depth_samples;
     std::array<u8, AmdGpu::NUM_COLOR_BUFFERS> color_samples;
-    std::array<u8, 2> unused_gap; ///< gow3: always zero; named so that a copy carries it
+    u8 photo_material; ///< wipeout: slot PhotoMaterial::Output is photo mode's, not the game's
+    u8 unused_gap;     ///< gow3: always zero; named so that a copy carries it
     u32 mrt_mask;
     u32 motion_vectors = 0;
     struct {
@@ -85,12 +86,17 @@ struct GraphicsPipelineKey {
         return std::memcmp(this, &key, sizeof(key)) == 0;
     }
 
+    /// The color attachments that are the game's.
+    [[nodiscard]] u32 GameTargets() const noexcept {
+        return photo_material ? mrt_mask & ~(1u << Shader::PhotoMaterial::Output) : mrt_mask;
+    }
+
     void Serialize(Serialization::Archive& ar) const;
     bool Deserialize(Serialization::Archive& ar);
 };
 
 // gow3: the key is hashed and compared as raw bytes, so a copy must carry every byte. The
-// key's own gaps (bytes 330-331, the unused bits of the two bit-field words, the tail at
+// key's own gaps (byte 331, the unused bits of the two bit-field words, the tail at
 // 348-351) are named members, always zero, and the size and every offset are those of the
 // saved key files. The element types Shader::PsColorBuffer and AmdGpu::BlendControl keep
 // padding of their own, which no member names. An implicit copy would leave copying that
@@ -115,7 +121,8 @@ static_assert([] {
         {320, offsetof(K, num_samples), sizeof(K::num_samples)},
         {321, offsetof(K, depth_samples), sizeof(K::depth_samples)},
         {322, offsetof(K, color_samples), sizeof(K::color_samples)},
-        {330, offsetof(K, unused_gap), sizeof(K::unused_gap)},
+        {330, offsetof(K, photo_material), sizeof(K::photo_material)},
+        {331, offsetof(K, unused_gap), sizeof(K::unused_gap)},
         {332, offsetof(K, mrt_mask), sizeof(K::mrt_mask)},
         {336, offsetof(K, motion_vectors), sizeof(K::motion_vectors)},
         {340, 340, 2 * sizeof(u32)},

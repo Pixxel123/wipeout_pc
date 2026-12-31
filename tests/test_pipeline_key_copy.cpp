@@ -203,7 +203,8 @@ void AllBitsOwned() {
         k.num_samples = 0xFF;
         k.depth_samples = 0xFF;
         k.color_samples.fill(0xFF);
-        k.unused_gap.fill(0xFF);
+        k.photo_material = 0xFF;
+        k.unused_gap = 0xFF;
         k.mrt_mask = ~0u;
         k.motion_vectors = ~0u;
         k.z_format = AmdGpu::DepthBuffer::ZFormat(ones);

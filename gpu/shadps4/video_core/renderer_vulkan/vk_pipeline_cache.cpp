@@ -231,6 +231,7 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(PipelineSelection& se
                 : 1;
         info.hw.fs.z_export_format = regs.z_export_format;
         info.hw.fs.motion_vectors = sel.motion;
+        info.hw.fs.photo_material = sel.graphics_key.photo_material != 0;
         // As sampleShadingEnable (vk_graphics_pipeline.cpp; ps_iter_samples is 0 there
         // without multisampling, where shading per sample changes nothing).
         info.hw.fs.per_sample_shading =
@@ -670,11 +671,13 @@ void PipelineCache::FinishCompilations() {
     }
 }
 
-bool PipelineCache::AsyncCompilation() const {
+bool PipelineCache::AsyncCompilation(bool photo) const {
     // gow3: the workers only while this launch is compiling for real (vk_compile_policy.h).
     return compiler &&
-           g_compile_policy.Background(CompilePolicy::Now(),
-                                       Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed));
+           (photo ||
+            g_compile_policy.Background(
+                CompilePolicy::Now(),
+                Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed)));
 }
 
 void PipelineCache::SeedWorkerCaches() {
@@ -703,12 +706,14 @@ bool PipelineCache::PrepareGraphicsPipeline(PipelineSelection& worker_sel) {
     if (worker_sel.regs->stage_enable.hs_en) {
         return false;
     }
+    worker_sel.photo_material = photo_materials.load(std::memory_order_relaxed);
     return RefreshGraphicsKey(worker_sel) && !worker_sel.worker->failed;
 }
 
 const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& prepared) {
     if (prepared.state.load(std::memory_order_acquire) != PreparedDraw::Ready ||
-        prepared.reg_checksum != liverpool->gfx_reg_checksum) {
+        prepared.reg_checksum != liverpool->gfx_reg_checksum ||
+        prepared.photo_material != sel.photo_material) { // from before the lamps came or went
         return nullptr;
     }
     // Same registers; the stage programs and their flattened user data (which also covers
@@ -741,6 +746,26 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
                                                            const PreparedDraw* prepared) {
+    if (!photo_materials.load(std::memory_order_relaxed)) {
+        return SelectGraphicsPipeline(params, prepared);
+    }
+    sel.photo_material = true;
+    const auto* pipeline = SelectGraphicsPipeline(params, prepared);
+    sel.photo_material = false;
+    if (pipeline) {
+        photo_drawn.fetch_add(pipeline->GetGraphicsKey().photo_material,
+                              std::memory_order_relaxed);
+        return pipeline;
+    }
+    if (!sel.graphics_key.photo_material) {
+        return nullptr;
+    }
+    photo_pending.fetch_add(1, std::memory_order_relaxed);
+    return SelectGraphicsPipeline(params, nullptr);
+}
+
+const GraphicsPipeline* PipelineCache::SelectGraphicsPipeline(const DrawIndirectParams& params,
+                                                              const PreparedDraw* prepared) {
     SeedWorkerCaches();
     PublishShaders();
     PublishGraphics();
@@ -755,7 +780,9 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     }
     sel.draw_indirect_params = params;
     bool refreshed = RefreshGraphicsKey(sel);
-    if (!refreshed && sel.compilation_pending && !pending_programs.empty()) {
+    // wipeout: a variant for photo mode is not waited for, the draw has its ordinary pipeline.
+    if (!refreshed && sel.compilation_pending && !pending_programs.empty() &&
+        !sel.graphics_key.photo_material) {
         // gow3 (#154): the shaders this draw waits for are among the pending ones.
         bool ready = true;
         for (const auto* program : pending_programs) {
@@ -781,7 +808,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     }
     // gow3: the policy decides only for a missing build; one a worker already has stays with it.
     const bool background =
-        AsyncCompilation() && !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect();
+        AsyncCompilation(sel.graphics_key.photo_material) && !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect();
     if (background || pending_graphics.contains(sel.graphics_key)) {
         if (background && !pending_graphics.contains(sel.graphics_key) && compiler->HasCapacity()) {
             PhaseTimer capture{g_gow3_snapshot_ns};
@@ -814,7 +841,8 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
             }
         }
         if (const auto pending = pending_graphics.find(sel.graphics_key);
-            pending != pending_graphics.end() && GraceWait(pending->second->job)) {
+            pending != pending_graphics.end() && !sel.graphics_key.photo_material &&
+            GraceWait(pending->second->job)) {
             PublishGraphics(); // #154: built within the grace wait, drawn now
             if (const auto found = graphics_pipelines.find(sel.graphics_key);
                 found != graphics_pipelines.end()) {
@@ -948,9 +976,33 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
 
     }
 
+    // wipeout: the opaque draws of the main scene (vk_scene_signature.h) write their surface too.
+    constexpr u32 photo_slot = Shader::PhotoMaterial::Output;
+    if (sel.photo_material && !skip_cb_binding &&
+        !(regs.color_buffers[photo_slot] && regs.color_target_mask.GetMask(photo_slot)) &&
+        key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid && !regs.blend_control[0].enable &&
+        regs.stage_enable.raw == AmdGpu::ShaderStageEnable::VgtStages::Vs &&
+        key.color_buffers[0].data_format == AmdGpu::DataFormat::Format10_11_11 &&
+        key.color_buffers[1].data_format == AmdGpu::DataFormat::Format16_16 &&
+        key.color_buffers[2].data_format == AmdGpu::DataFormat::Format16_16) {
+        key.photo_material = 1;
+        auto& color_buffer = key.color_buffers[photo_slot];
+        color_buffer.data_format = AmdGpu::DataFormat::Format2_10_10_10;
+        color_buffer.num_format = AmdGpu::NumberFormat::Unorm;
+        color_buffer.swizzle = AmdGpu::IdentityMapping;
+    }
+
     // Compile and bind shader stages
     if (!RefreshGraphicsStages(sel)) {
         return false;
+    }
+    if (key.photo_material) {
+        key.mrt_mask |= 1u << photo_slot;
+        key.num_color_attachments = std::bit_width(key.mrt_mask);
+        key.write_masks[photo_slot] =
+            vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+            vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+        key.color_samples[photo_slot] = key.depth_samples;
     }
     if (motion_possible) {
         const auto* vs = sel.infos[static_cast<u32>(Shader::SwStage::Vertex)];
@@ -1320,14 +1372,19 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     // gow3: asked only for a missing program or permutation (CompilePolicy reads the clock).
     const auto compile_async = [&] {
         return hw_stage != HwStage::Compute && !sel.regs->stage_enable.hs_en &&
-               !EmulatorSettings.IsShaderCollect() && AsyncCompilation();
+               !EmulatorSettings.IsShaderCollect() &&
+               AsyncCompilation(sel.graphics_key.photo_material);
     };
-    if (it_pgm != program_cache.end() && it_pgm->second->pending && !compile_async()) {
+    const auto wait_for = [&](const Program& pending) {
         {
             PhaseTimer waiting{g_gow3_compile_wait_ns};
-            it_pgm->second->pending->job.Wait();
+            pending.pending->job.Wait();
         }
         PublishShaders();
+    };
+    if (it_pgm != program_cache.end() && it_pgm->second->pending &&
+        it_pgm->second->pending->initial && !compile_async()) {
+        wait_for(*it_pgm->second);
     }
     if (it_pgm != program_cache.end() && it_pgm->second->modules.empty() &&
         !it_pgm->second->compilation_failed && !compile_async()) {
@@ -1391,6 +1448,13 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
                       program->modules[program->last_used].spec == spec
                   ? program->modules.begin() + program->last_used
                   : std::ranges::find(program->modules, spec, &Program::Module::spec);
+    if (it == program->modules.end() && program->pending && !compile_async()) {
+        // The pending permutation may be this one; another keeps no draw waiting.
+        wait_for(*program);
+        it = std::ranges::find(program->modules, spec, &Program::Module::spec);
+        perm_idx = NewPermutationIndex(*program);
+        perm_hash = HashCombine(params.hash, perm_idx);
+    }
     if (it != program->modules.end()) {
         program->last_used = std::distance(program->modules.begin(), it);
     }
@@ -1400,6 +1464,10 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
             return {};
         }
         if (compile_async()) {
+            if (sel.graphics_key.photo_material &&
+                photo_started.fetch_add(1, std::memory_order_relaxed) >= 2) {
+                return {}; // in one of the next frames
+            }
             QueueShader(*program, hw_stage, sw_stage, params, runtime_info, binding, perm_idx, false,
                         std::move(spec));
             return {};
