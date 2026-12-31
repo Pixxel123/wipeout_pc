@@ -73,7 +73,7 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
     : instance{instance_}, scheduler{scheduler_}, texture_cache{texture_cache_},
       buffer_cache{buffer_cache_}, runtime{runtime_},
       shadow{instance_, scheduler_, buffer_cache_, runtime_}, material{instance_, scheduler_},
-      streak{instance_, scheduler_, buffer_cache_, runtime_} {}
+      streak{instance_, scheduler_, buffer_cache_, runtime_}, bokeh{instance_, scheduler_, runtime_} {}
 
 PhotoLight::~PhotoLight() = default;
 
@@ -104,6 +104,7 @@ void PhotoLight::Prepare(bool lamps) {
         passes = std::async(std::launch::async, [this] {
             CreatePipelines();
             streak.Prepare();
+            bokeh.Prepare();
         });
     }
     if (lamps) {
@@ -114,6 +115,7 @@ void PhotoLight::Prepare(bool lamps) {
 void PhotoLight::Close() {
     shadow.Release();
     material.Release();
+    bokeh.Release();
     ReleaseOthers();
     shown = {};
 }
@@ -401,6 +403,10 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     });
     streak.Render(color, distance, {color_view, depth_view, material_view, distance_view, depth_samples}, *camera,
                   shown, constants.brightest, scene.blur.Sharp());
+    if (distance && scene.blur.strength > 0.0f) {
+        const float turn = moving ? 0.0f : std::fmod(float(frame) * 0.618034f, 1.0f);
+        bokeh.Render(color, *distance, color_view, distance_view, scene.blur, constants.brightest, turn);
+    }
     Report("on");
     scheduler.DeferOperation([device, depth_view, color_view, distance_view] {
         device.destroyImageView(depth_view);

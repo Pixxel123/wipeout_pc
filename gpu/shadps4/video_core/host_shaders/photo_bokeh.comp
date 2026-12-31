@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: bright lights out of focus in photo mode. The game blurs its picture after it has cut off
+// what is too bright, so that a light gets grey where a lens makes a bright disc of it. This spreads
+// what the game would cut off over such discs before that. Three steps, the first two at half size:
+// TAKE collects it, SPREAD draws the discs, and the last one puts them into the scene.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0, r11f_g11f_b10f) uniform image2D color_img;
+layout(binding = 1, rg16f) uniform readonly image2D distance_img; // x: from the camera
+layout(binding = 2, rgba16f) uniform readonly image2D from_img;   // w: the disc's radius, below 0 for a light before the focus
+layout(binding = 3, rgba16f) uniform writeonly image2D to_img;
+
+layout(binding = 4, rgba16f) uniform image2D groups_img; // the largest radius in each 8x8 pixels of from_img
+
+layout(push_constant) uniform Constants { // vk_photo_bokeh.cpp
+    vec4 blur; // the game's: how strong, the distance in focus, how far beyond and before it all is sharp
+    ivec2 size;
+    float brightest; // the game shows no more of a channel
+    float turn;
+};
+
+const float Level = 2.5;     // the radius for each step of the game's blur, in pixels of a picture 1080 high
+const float Largest = 20.0;  // the same: no disc is larger
+const float Smallest = 1.5;  // nor smaller: that is still sharp
+const float MostLight = 64.0; // of a pixel, times the brightest
+const int Places = 32;
+
+float Radius(ivec2 pixel) {
+    const float distance_ = imageLoad(distance_img, pixel).x, off = distance_ - blur.y;
+    if (distance_ < 0.001) { // nothing is known of it
+        return 0.0;
+    }
+    const float level = blur.x * max(abs(off) - (off > 0.0 ? blur.z : blur.w), 0.0) / distance_;
+    const float radius = min(Level * level, Largest);
+    return radius < Smallest ? 0.0 : radius * float(size.y) / 1080.0;
+}
+
+// What the game would cut off.
+vec3 Over(vec3 color) {
+    const float full = max(color.r, max(color.g, color.b));
+    return full > brightest ? color * (min(full, MostLight * brightest) - brightest) / full : vec3(0.0);
+}
+
+shared uint largest; // the radius around the group, as bits
+
+#ifndef TAKE
+// The largest disc that can reach a group of the half size.
+float LargestAround(ivec2 group) {
+    const ivec2 last = (size + 1) / 2 - 1;
+    const int far_ = int(ceil(Largest * 0.5 * float(size.y) / 1080.0 / 8.0));
+    float radius = 0.0;
+    for (int y = -far_; y <= far_; ++y) {
+        for (int x = -far_; x <= far_; ++x) {
+            radius = max(radius, imageLoad(groups_img, clamp(group + ivec2(x, y), ivec2(0), last / 8)).x);
+        }
+    }
+    return radius;
+}
+#endif
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), half_size = (size + 1) / 2;
+#if defined(TAKE)
+    if (gl_LocalInvocationIndex == 0) {
+        largest = 0;
+    }
+    barrier();
+    if (all(lessThan(pixel, half_size))) {
+        vec3 light = vec3(0.0);
+        float radius = 0.0;
+        bool before = false;
+        for (int i = 0; i < 4; ++i) {
+            const ivec2 at = min(pixel * 2 + ivec2(i & 1, i >> 1), size - 1);
+            const vec3 over = Over(imageLoad(color_img, at).rgb);
+            const float here = over != vec3(0.0) ? Radius(at) : 0.0;
+            if (here > 0.0) {
+                light += over * 0.25;
+                radius = max(radius, here * 0.5);
+                before = before || imageLoad(distance_img, at).x < blur.y;
+            }
+        }
+        imageStore(to_img, pixel, vec4(light, before ? -radius : radius));
+        atomicMax(largest, floatBitsToUint(radius));
+    }
+    barrier();
+    if (gl_LocalInvocationIndex == 0) {
+        imageStore(groups_img, ivec2(gl_WorkGroupID.xy), vec4(uintBitsToFloat(largest)));
+    }
+#else
+    if (gl_LocalInvocationIndex == 0) {
+#ifdef SPREAD
+        largest = floatBitsToUint(LargestAround(ivec2(gl_WorkGroupID.xy)));
+#else
+        largest = floatBitsToUint(LargestAround(ivec2(gl_WorkGroupID.xy) / 2));
+#endif
+    }
+    barrier();
+#ifdef SPREAD
+    if (any(greaterThanEqual(pixel, half_size))) {
+        return;
+    }
+    vec3 light = vec3(0.0);
+    if (largest != 0) {
+        // Places all over the largest disc, turned for each pixel and frame: the picture blends its frames.
+        const float disc = max(uintBitsToFloat(largest), 1.0) + 0.5;
+        const float first = 6.2832 * fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))) + turn);
+        // What is sharp here covers the lights behind it.
+        const float own = Radius(min(pixel * 2, size - 1)) * 0.5;
+        for (int i = 0; i < Places; ++i) {
+            const float far_ = disc * sqrt((float(i) + 0.5) / float(Places)), angle = first + 2.39996 * float(i);
+            const ivec2 at = ivec2(floor(vec2(pixel) + 0.5 + far_ * vec2(cos(angle), sin(angle))));
+            if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, half_size))) {
+                continue;
+            }
+            const vec4 there = imageLoad(from_img, at);
+            if (there.w != 0.0) {
+                const float radius = max(abs(there.w), 1.0), reach = there.w > 0.0 ? min(radius, own) : radius;
+                light += there.rgb * clamp(reach - far_ + 0.5, 0.0, 1.0) / (radius * radius);
+            }
+        }
+        light *= disc * disc / float(Places);
+    }
+    imageStore(to_img, pixel, vec4(light, 0.0));
+#else
+    if (largest == 0 || any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    const vec2 place = (vec2(pixel) + 0.5) * 0.5 - 0.5, part = fract(place);
+    const ivec2 low = ivec2(floor(place));
+    vec3 light = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        const ivec2 corner = ivec2(i & 1, i >> 1);
+        const vec2 share = mix(1.0 - part, part, vec2(corner));
+        light += imageLoad(from_img, clamp(low + corner, ivec2(0), half_size - 1)).rgb * share.x * share.y;
+    }
+    const vec3 before = imageLoad(color_img, pixel).rgb;
+    const vec3 over = Over(before);
+    const vec3 after = before + light - (over != vec3(0.0) && Radius(pixel) > 0.0 ? over : vec3(0.0));
+    if (after != before) {
+        imageStore(color_img, pixel, vec4(after, 0.0));
+    }
+#endif
+#endif
+}

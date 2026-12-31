@@ -11,6 +11,7 @@
 #include <string>
 
 #include "video_core/renderer_vulkan/vk_common.h"
+#include "video_core/renderer_vulkan/vk_photo_bokeh.h"
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
 #include "video_core/renderer_vulkan/vk_photo_compute.h"
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
@@ -92,6 +93,7 @@ private:
     PhotoShadow shadow;
     PhotoMaterial material;
     PhotoStreak streak;
+    PhotoBokeh bokeh;
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};

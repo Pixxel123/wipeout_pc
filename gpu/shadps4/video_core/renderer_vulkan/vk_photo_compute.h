@@ -19,7 +19,7 @@ struct PhotoCompute {
     vk::UniquePipeline pipeline;
     vk::UniquePipeline ms_pipeline; ///< for a multisampled depth
 
-    /// `types` of the bindings from 0 on.
+    /// `types` of the bindings from 0 on. No `ms_code`: it does not read the depth.
     void Create(vk::Device device, std::span<const vk::DescriptorType> types, u32 push_size,
                 std::span<const u32> code, std::span<const u32> ms_code) {
         std::vector<vk::DescriptorSetLayoutBinding> bindings;
@@ -50,7 +50,9 @@ struct PhotoCompute {
                     }));
         };
         pipeline = create(code);
-        ms_pipeline = create(ms_code);
+        if (!ms_code.empty()) {
+            ms_pipeline = create(ms_code);
+        }
     }
     [[nodiscard]] vk::Pipeline For(u32 samples) const {
         return samples > 1 ? *ms_pipeline : *pipeline;
