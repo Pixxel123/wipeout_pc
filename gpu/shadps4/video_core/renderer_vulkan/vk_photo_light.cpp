@@ -297,7 +297,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     }
     std::vector<PhotoShadow::Source> views; ///< of the lamps with shadows, as photo_light.comp counts them
     for (int n = 0; n < shown.count; ++n) {
-        const Photo::Lamp& lamp = shown.lamps[n];
+        // Light paint shows where its lamp stands while something moves.
+        const Photo::Lamp lamp = moving ? shown.lamps[n] : Photo::OnPath(shown.lamps[n], frame, all);
         auto position = lamp.position;
         auto& out = constants.lamps[n];
         // The frames of a picture at rest make up the lamp's shape. One that moves has a single frame.
