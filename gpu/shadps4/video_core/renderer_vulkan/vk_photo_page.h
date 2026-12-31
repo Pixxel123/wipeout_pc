@@ -37,7 +37,7 @@ struct GameSettings {
     enum Kind : int { Close, Track, Internal, Kinds };
     int camera = Close;
     bool hud = false, motion_blur = true, depth_of_field = true;
-    int exposure = 50, shutter = 70, aperture = 40, focus = 5; ///< percent
+    int exposure = 50, shutter = 70, aperture = 40, focus = 5; ///< percent, the shutter up to Page::LongestShutter
     int roll = 0; ///< degrees, from how the ship lies
     int row = -1; ///< selected in the game's own list, -1 when not known
     std::optional<Vec3> ship; ///< where the ship the camera looks at is
@@ -53,7 +53,7 @@ struct GameSettings {
         out.motion_blur = choices[2] != 0;
         out.depth_of_field = choices[3] != 0;
         out.exposure = percent((values[4] - 0.25f) / 1.5f);
-        out.shutter = percent(values[3]);
+        out.shutter = int(std::lround(values[3] * 100.0f));
         // From all the way open to closed, for each camera.
         constexpr float open_at[] = {7.5f, 2.0f, 2.25f}, closed_at[] = {0.5f, 0.1f, 0.4f};
         out.aperture = percent((values[0] - open_at[out.camera]) / (closed_at[out.camera] - open_at[out.camera]));
@@ -90,6 +90,8 @@ public:
         Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, PathPoints,
         Streak, Brush, Twist, Pivot, Segments, EndHue, InnerBeam, OuterBeam, Rotate, LightRows
     };
+    /// The game's own ends at 100 %, the way of one frame. The page goes on from there.
+    static constexpr int LongestShutter = 800;
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
         return row == Shutter                          ? game.motion_blur
@@ -144,6 +146,7 @@ public:
                 reset_at = time_us + 300'000;
                 slots = {};
                 scene = 100;
+                shutter = 100;
                 guides = false;
                 list_row = FirstSlot;
                 light_row = Brightness;
@@ -245,6 +248,10 @@ public:
     /// What is in focus is to be shown over the picture.
     [[nodiscard]] bool ShowsFocus(const GameSettings& game) const noexcept {
         return guides && open && tab == Tab::Game && !bare && !photo_due && !takes_photo && game.depth_of_field;
+    }
+    /// SHUTTER SPEED from 100 % on, where the game's own ends.
+    [[nodiscard]] int WantedShutter() const noexcept {
+        return shutter;
     }
     /// Whether a photo is to be taken, once for each press of Cross.
     [[nodiscard]] bool TakePhoto() noexcept {
@@ -414,6 +421,10 @@ private:
             guides = side > 0;
         } else if (side && game_row == Ship) {
             Pulse(side < 0 ? L1 : R1, now); // the game's SELECT SHIP
+        } else if (side && game_row == Shutter && game.row == Shutter &&
+                   (shutter > 100 || (side > 0 && game.shutter >= 100 && !repeats))) { // held, it stops at 100 %
+            shutter = std::clamp(shutter + side * 50, 100, LongestShutter);
+            hidden |= Left | Right;
         } else if (side && game_row == Roll) {
             int degrees = ShownRoll(game) + side * (repeats > 12 ? 5 : 1);
             degrees += degrees <= -180 ? 360 : degrees > 180 ? -360 : 0;
@@ -671,6 +682,7 @@ private:
             mask |= back || leave ? Options | Circle : 0;
             mask |= bare                         ? Left | Right | Circle
                     : game_row != (game.row >= 0 ? game.row : at_row) ? Left | Right // another row's
+                    : game_row == Shutter && shutter > 100            ? Left | Right
                                                                       : 0;
         } else if (open) {
             mask = slot < 0 ? All & ~(L2 | R2 | R3) : moves_camera ? All & ~(L2 | R2 | Square) : All;
@@ -727,6 +739,7 @@ private:
     float turn_way = 1; ///< of the light's aim, see TurnOnScreen
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
+    int shutter = 100;
     bool guides = false;
     int back = 0;            ///< steps into the past
     std::uint32_t leave = 0; ///< pressed there, the game gets it in the present

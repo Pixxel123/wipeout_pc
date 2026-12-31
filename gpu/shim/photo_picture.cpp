@@ -24,9 +24,11 @@ void OnFrame() {
     bool start = restart.exchange(false);
     if (!runtime_wipeout_paused() || !runtime_wipeout_photo_open()) {
         moving = held = reset = false;
+        runtime_wipeout_set_photo_shutter(100);
         return;
     }
     reset = reset || runtime_wipeout_reset_photo_settings() != 0;
+    runtime_wipeout_set_photo_shutter(PhotoPage::WantedShutter());
     if (roll) {
         runtime_wipeout_set_photo_roll(float(*roll));
         start = true;

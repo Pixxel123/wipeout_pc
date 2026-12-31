@@ -12,3 +12,4 @@ const char* runtime_wipeout_photo_ship() { return nullptr; }
 void runtime_wipeout_show_live(void) {}
 int runtime_wipeout_photo_ship_place(float*) { return 0; }
 int runtime_wipeout_racing() { return -1; }
+void runtime_wipeout_set_photo_shutter(int) {}
