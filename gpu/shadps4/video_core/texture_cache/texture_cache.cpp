@@ -682,16 +682,25 @@ void TextureCache::InvalidateMemory(VAddr addr, size_t size) {
             // Modified region overlaps image, so the image was definitely accessed by this fault.
             // Untrack the image, so that the range is unprotected and the guest can write freely.
             InvalidateAlias(image);
-            image.flags |= ImageFlagBits::CpuDirty;
             // gow3: a second fault in one flip means the guest is still writing after the
             // re-upload. WipEout HD's grid intro streams ~42 MB into a bound 45 MB texture array:
             // re-protecting it at every bind cost a fault and a whole re-upload each time (114 in
-            // two flips). Such an image stays unprotected until the next flip.
+            // two flips). Such an image stays unprotected until the next flip. If a large one is
+            // written in that flip too, the flip keeps the upload of its first bind, and the next
+            // one reads the image again (TrackImageUnlessDeferred): one upload a flip.
             const u64 flip = Vulkan::FrameCapture::Flips();
-            if (image.cpu_dirty_flip == flip &&
+            const bool deferrable =
                 False(image.flags & (ImageFlagBits::GpuModified | ImageFlagBits::Aliased)) &&
-                !Gow3Toggle::Disabled(Gow3Toggle::DeferStreamedImageTracking)) {
+                !Gow3Toggle::Disabled(Gow3Toggle::DeferStreamedImageTracking);
+            const bool streaming = deferrable && !image.track_deferred &&
+                                   image.deferred_flip + 1 == flip &&
+                                   image.info.guest_size >= 16_MB;
+            if (!streaming) {
+                image.flags |= ImageFlagBits::CpuDirty;
+            }
+            if (streaming || (deferrable && image.cpu_dirty_flip == flip)) {
                 image.track_deferred = true;
+                image.deferred_flip = flip;
             }
             image.cpu_dirty_flip = flip;
             UntrackImage(image_id);
