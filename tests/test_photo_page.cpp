@@ -400,11 +400,30 @@ int main() {
         assert(p.page.Slots()[0]->turned == 0);
 
         p.Press(Down);
-        assert((rows(Light::Paint) == std::vector<int>{PathPoints, Brush, Type}));
+        assert((rows(Light::Paint) == std::vector<int>{PathPoints, Streak, Brush, Type}));
         assert(lamp().paints && lamp().shape == Lamp::Ball && p.page.Slots()[0]->path.Count() == 5);
         p.Press(Up);
         p.Press(Right); // with a bar: twice as long as a new one, and it can be turned
         assert(lamp().shape == Lamp::Panel && Near(Dot(lamp().half_width, lamp().half_width), 1));
+        p.Press(Down);
+        assert(p.page.Row() == Twist);
+        const Lamp upright = lamp();
+        assert(upright.way[0].half_width[1] > 0.8f && upright.way[41].half_width[1] > 0.8f);
+        p.Press(Right); // half a turn on its way
+        assert(lamp().way[0] == upright.way[0] && Length(Plus(lamp().way[41].half_width, upright.way[41].half_width)) < 1e-3f);
+        assert(std::abs(lamp().way[20].half_width[1]) < 0.1f);
+        p.Press(Square);
+        assert(p.page.Slots()[0]->twist == 0);
+        p.Press(Down);
+        assert(p.page.Row() == EndHue && lamp().end_color == lamp().color && lamp().end_streak == lamp().streak);
+        p.Press(Left); // the other half in another colour
+        assert(p.page.Slots()[0]->end_hue == 355 && p.page.Slots()[0]->saturation == 100);
+        assert(lamp().color[2] == 0 && lamp().end_color[2] > 0 && lamp().end_streak[2] > 0);
+        const Vec3 half = lamp().half_width;
+        assert(ColorOf(lamp(), half) == lamp().end_color && ColorOf(lamp(), Plus({}, half, -1.0f)) == lamp().color);
+        assert(Near(ColorOf(lamp(), {})[2], lamp().end_color[2] / 2));
+        p.Press(Square);
+        assert(p.page.Slots()[0]->end_hue == 0);
         p.Press(Down);
         assert(p.page.Row() == Rotate);
         const Path kept = p.page.Slots()[0]->path;
@@ -502,6 +521,20 @@ int main() {
         }
         assert(least > 0.7f * most && apart(place(0), path().points.front().position) < most);
         assert(apart(place(41), path().points.back().position) < most);
+        // The streak goes along it; without one, or for another lamp, there is none.
+        const auto tubes = StreakOf(painted);
+        assert(tubes.size() == MaxTubes - 1 && tubes[0].from == place(0) && tubes[MaxTubes - 2].to == place(41));
+        assert(tubes[7].to == tubes[8].from && tubes[4 * StreakParts].from == place(4));
+        Light other = light();
+        other.streak = 0;
+        assert(StreakOf(other.ToLamp()).empty() && StreakOf(Light{}.ToLamp()).empty());
+        other.streak = 100;
+        other.brush_bar = true;
+        other.size = 20;
+        const auto sheet = StreakOf(other.ToLamp());
+        assert(sheet.size() == MaxTubes && sheet[0].from != sheet[1].from);
+        assert(Near(sheet[5].radius, std::max(apart(sheet[5].from, sheet[6].from), apart(sheet[5].to, sheet[6].to))));
+        assert(Near(apart(sheet[3].from, sheet[3].to), 2) && Near(apart(sheet[MaxTubes - 1].from, sheet[MaxTubes - 1].to), 2));
         assert(OnPath(painted, 42, 42).position == place(0) && OnPath(painted, 10, 21).position == place(20));
         assert(OnPath(Light{}.ToLamp(), 7, 42) == Light{}.ToLamp());
         // Not more points than it can have; the last one stays, and a single one is no way.
@@ -522,7 +555,11 @@ int main() {
         p.Press(Circle);
         assert(!p.page.EditsPath() && p.page.Slot() == 0 && path().chosen == Path::All);
         p.Press(Down);
+        p.Press(Left);
+        assert(light().streak == 55 && lamp().streak[0] > 0);
+        p.Press(Down);
         p.Press(Right);
+        p.Press(Up);
         p.Press(Up);
         p.Press(Cross);
         p.Hold({.right_x = 255}, 300); // a bar is aimed where it is chosen

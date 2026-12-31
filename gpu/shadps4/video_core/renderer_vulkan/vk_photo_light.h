@@ -15,6 +15,7 @@
 #include "video_core/renderer_vulkan/vk_photo_lamps.h"
 #include "video_core/renderer_vulkan/vk_photo_material.h"
 #include "video_core/renderer_vulkan/vk_photo_shadow.h"
+#include "video_core/renderer_vulkan/vk_photo_streak.h"
 #include "video_core/texture_cache/image.h"
 
 namespace VideoCore {
@@ -86,6 +87,7 @@ private:
     Photo::Lighting shown; ///< what the game's current picture is lit with
     PhotoShadow shadow;
     PhotoMaterial material;
+    PhotoStreak streak;
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};

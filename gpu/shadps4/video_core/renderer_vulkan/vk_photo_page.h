@@ -86,7 +86,7 @@ public:
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
         Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, PathPoints,
-        Brush, InnerBeam, OuterBeam, Rotate, LightRows
+        Streak, Brush, Twist, EndHue, InnerBeam, OuterBeam, Rotate, LightRows
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
@@ -98,8 +98,12 @@ public:
     [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
         switch (row) {
         case PathPoints:
+        case Streak:
         case Brush:
             return light.type == Light::Paint;
+        case Twist:
+        case EndHue:
+            return light.type == Light::Paint && light.brush_bar;
         case InnerBeam:
         case OuterBeam:
             return light.HasBeam();
@@ -439,13 +443,15 @@ private:
         const Vec3 ship = game.ship ? camera.ToView(*game.ship) : Vec3{};
         return ship[2] < 5.0f ? Vec3{0.0f, -1.0f, 10.0f} : ship;
     }
-    /// An arch over the ship as the camera sees it.
+    /// A gentle line above and behind the ship as the camera sees it, across the picture.
     static void NewPath(Light& light, const Camera& camera, const GameSettings& game) {
         const Vec3 ship = ShipInView(camera, game);
         light.path = {};
         light.path.target = camera.ToWorld(ship);
-        for (const auto& [x, y] : {std::pair{-4.0f, -0.3f}, {-3.0f, 2.2f}, {0.0f, 3.0f}, {3.0f, 2.2f}, {4.0f, -0.3f}}) {
-            light.path.points.push_back({.position = camera.ToWorld({ship[0] + x, ship[1] + y, ship[2]})});
+        const float behind = ship[2] + 2.0f;
+        const float half = std::min(1.1f * behind / camera.scale_x, 20.0f); // a little out of the picture
+        for (const auto& [x, y] : {std::pair{-1.0f, 2.2f}, {-0.5f, 2.7f}, {0.0f, 2.8f}, {0.5f, 2.6f}, {1.0f, 2.4f}}) {
+            light.path.points.push_back({.position = camera.ToWorld({ship[0] + x * half, ship[1] + y, behind})});
         }
     }
 
@@ -538,6 +544,7 @@ private:
                 light.inner = next.inner;
                 light.outer = next.outer;
                 light.size = next.size;
+                light.turned = next.turned;
                 light.brush_bar = false;
                 if (light.type == Light::Paint) {
                     if (light.path.points.empty()) {
@@ -554,14 +561,21 @@ private:
                 light.Stand();
             }
             break;
+        case Streak:
+            change(light.streak, standard.streak, 5, 0, 100);
+            break;
         case Brush: {
             const bool bar = light.brush_bar;
             turn(light.brush_bar, false);
             if (light.brush_bar != bar) {
                 light.size = light.brush_bar ? 20 : standard.size;
+                light.turned = light.brush_bar ? 90 : standard.turned; // upright, across its way
             }
             break;
         }
+        case Twist:
+            change(light.twist, standard.twist, 1, 0, 10);
+            break;
         case InnerBeam:
             change(light.inner, standard.inner, 5, 5, 140);
             light.outer = std::max(light.outer, light.inner);
@@ -574,7 +588,7 @@ private:
             change(light.size, light.brush_bar ? 20 : standard.size, 2, 2, Light::Largest);
             break;
         case Rotate:
-            change(light.turned, standard.turned, 5, -90, 90);
+            change(light.turned, light.brush_bar ? 90 : standard.turned, 5, -90, 90);
             break;
         case Visibility:
             turn(light.visible);
@@ -583,12 +597,15 @@ private:
             change(light.brightness, standard.brightness, 5, 0, 100);
             break;
         case Hue:
-            light.hue = restore ? standard.hue : (light.hue + side * 5 + 360) % 360;
+        case EndHue: {
+            int& hue = light_row == Hue ? light.hue : light.end_hue;
+            hue = restore ? 0 : (hue + side * 5 + 360) % 360;
             // A white lamp shows no hue.
             if (side && light.saturation == 0) {
                 light.saturation = 100;
             }
             break;
+        }
         case Saturation:
             change(light.saturation, standard.saturation, 5, 0, 100);
             break;
