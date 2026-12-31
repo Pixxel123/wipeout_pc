@@ -164,6 +164,8 @@ public:
     u64 cpu_dirty_flip = ~0ULL;
     /// gow3: left unprotected until a flip after cpu_dirty_flip (DeferStreamedImageTracking).
     bool track_deferred = false;
+    /// gow3: the last flip in which track_deferred was set.
+    u64 deferred_flip = ~0ULL - 1;
     /// gow3: levels below this one were left out of the last upload (RefreshImage).
     u32 stale_levels = 0;
     BackingImage* backing{};
