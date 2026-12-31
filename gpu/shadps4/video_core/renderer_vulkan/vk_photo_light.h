@@ -61,6 +61,11 @@ private:
     /// the shadow maps of those that stand still are kept. Counts finished_frames.
     bool Moving(const Photo::Camera& camera, int frame, int all, bool changed, bool takes_photo);
     void CreatePipelines();
+    /// While one lamp is moved, the light of the others is kept in an image.
+    enum class Others : s32 { Unused, Written, Read };
+    [[nodiscard]] Others OthersIn(const Photo::Camera& camera, bool moving);
+    void CreateOthers(u32 width, u32 height);
+    void ReleaseOthers();
     /// Prints what the light did in this frame when it differs from the frame before.
     void Report(std::string state);
 
@@ -80,6 +85,13 @@ private:
     int full_frames = 0;      ///< since the game's count was full
     int finished_frames = 0;  ///< the same, without those of a move
     PhotoCompute pass;
+    VideoCore::UniqueImage others_image;
+    vk::UniqueImageView others_view;
+    std::array<u32, 2> others_size{};
+    Photo::Lighting others_shown; ///< in the last frame, as the camera
+    Photo::Camera others_camera{};
+    int moved_lamp = 0;   ///< the one that is moved, or was last
+    int still_frames = 0; ///< since anything but that changed
 };
 
 } // namespace Vulkan
