@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// wipeout: the lamps of photo mode, and what casts their shadows. No Vulkan here, so
+// tests/test_photo_page.cpp runs without a device.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+#include "video_core/renderer_vulkan/vk_photo_camera.h"
+
+namespace Vulkan::Photo {
+
+inline constexpr int MaxLamps = 8;
+
+struct Lamp {
+    std::array<float, 3> position{}; ///< in the world
+    std::array<float, 3> color{};
+    float range = 12.0f;
+    float size = 0.3f;  ///< its radius: soft shadows
+    bool shadows = true;
+    /// A beam: where it points in the world, and the cosines at which it starts to fade and ends.
+    /// As they are here it shines everywhere.
+    std::array<float, 3> direction{0.0f, 0.0f, 1.0f};
+    float inner = -2.0f, outer = -3.0f;
+    bool operator==(const Lamp&) const = default;
+};
+
+struct Lighting {
+    std::array<Lamp, MaxLamps> lamps{};
+    int count = 0;
+    float scene = 1.0f; ///< level of the game's own light
+    bool operator==(const Lighting&) const = default;
+
+    [[nodiscard]] bool CastsShadows() const noexcept {
+        return std::any_of(lamps.begin(), lamps.begin() + count,
+                           [](const Lamp& lamp) { return lamp.shadows; });
+    }
+    /// Whether the picture differs from the game's own.
+    [[nodiscard]] bool Changes() const noexcept {
+        return count > 0 || scene != 1.0f;
+    }
+};
+
+inline constexpr float HalfDegree = 0.00872665f; ///< beams are given in degrees across
+
+/// A lamp as the page shows it.
+struct Light {
+    enum Type : int { Stage, Bulb, Types };
+
+    int type = Stage;
+    Vec3 position{};           ///< world space
+    Vec3 direction{0, 0, 1};   ///< of a stage light's beam
+    bool visible = true;
+    int brightness = 50;       ///< percent
+    int inner = 20, outer = 60; ///< the beam's width in degrees
+    int hue = 0;         ///< degrees
+    int saturation = 0;  ///< percent
+    static constexpr int Farthest = 50;
+    int range = 25;
+    int softness = 3; ///< the lamp's radius in tenths
+    bool shadows = true;
+
+    /// The colour as the screen shows it.
+    [[nodiscard]] Vec3 Tint() const noexcept {
+        Vec3 out;
+        for (int i = 0; i < 3; ++i) {
+            const float at = std::fmod(float(hue) / 60.0f + (i == 0 ? 0.0f : i == 1 ? 4.0f : 2.0f), 6.0f);
+            const float full = std::clamp(std::abs(at - 3.0f) - 1.0f, 0.0f, 1.0f);
+            out[i] = 1.0f + (full - 1.0f) * float(saturation) / 100.0f;
+        }
+        return out;
+    }
+    [[nodiscard]] Lamp ToLamp() const noexcept {
+        const float level = float(brightness) / 100.0f;
+        const Vec3 tint = Tint();
+        Lamp lamp;
+        lamp.position = position;
+        for (int i = 0; i < 3; ++i) {
+            // Added to linear light: as it is, a pale tint would be much paler than the page shows.
+            const float linear = tint[i] <= 0.04045f ? tint[i] / 12.92f
+                                                     : std::pow((tint[i] + 0.055f) / 1.055f, 2.4f);
+            lamp.color[i] = 70.0f * level * level * linear;
+        }
+        lamp.range = float(range);
+        lamp.size = float(softness) / 10.0f;
+        lamp.shadows = shadows;
+        if (type == Stage) {
+            const auto cosine = [](int width) { return std::cos(float(width) * HalfDegree); };
+            lamp.direction = direction;
+            lamp.outer = cosine(outer);
+            lamp.inner = std::max(cosine(inner), lamp.outer + 1e-3f);
+        }
+        return lamp;
+    }
+    /// Which way the beam turns, 1 or -1, for its end to go to the right on the screen: the other
+    /// way when it points at the camera.
+    [[nodiscard]] float TurnOnScreen(const Vec3& camera_right) const noexcept {
+        return direction[2] * camera_right[0] - direction[0] * camera_right[2] < 0.0f ? -1.0f : 1.0f;
+    }
+    /// Turns the beam around the world's upright axis and up, in radians.
+    void Aim(float around, float up) noexcept {
+        const float yaw = std::atan2(direction[0], direction[2]) + around;
+        const float pitch = std::clamp(std::asin(std::clamp(direction[1], -1.0f, 1.0f)) + up, -1.55f, 1.55f);
+        direction = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+    }
+};
+
+/// Where in a ball of radius 1 the lamp stands for a frame of the photo: the game blends its frames,
+/// so a lamp moved through its own size gives soft shadows. The R3 sequence, started where the
+/// 42 frames balance around the centre. The first is the centre itself, so a picture that keeps
+/// starting again is steady.
+[[nodiscard]] inline Vec3 InsideLamp(int frame) noexcept {
+    if (frame <= 0) {
+        return {};
+    }
+    const auto part = [frame](float start, float step) {
+        return std::fmod(start + float(frame) * step, 1.0f);
+    };
+    const float radius = std::cbrt(part(0.25f, 0.8191725f));
+    const float z = 1.0f - 2.0f * part(0.4f, 0.6710436f);
+    const float angle = 6.2831853f * part(0.0f, 0.5497005f);
+    const float flat = std::sqrt(1.0f - z * z);
+    return {radius * flat * std::cos(angle), radius * flat * std::sin(angle), radius * z};
+}
+
+/// The vertex shaders of the game's sun shadow passes. All take the position from attribute 0.
+inline constexpr unsigned long long WorldCaster = 0xc9bff4fc; ///< world space (it can bend them)
+inline constexpr unsigned long long PlainCaster = 0x6395b93b; ///< world space
+inline constexpr unsigned long long ModelCaster = 0x0a19d2ab; ///< a model matrix in buffer 0
+inline constexpr unsigned ModelBufferSize = 64;
+
+/// Model to world as the game stores it: the x, y and z axes and the position, four floats each.
+using Model = std::array<float, 16>;
+inline constexpr Model Unmoved{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+/// Rows taking a vertex to the world's axes, measured from `origin`.
+[[nodiscard]] inline std::array<std::array<float, 4>, 3> FromOrigin(const Vec3& origin,
+                                                                   const Model& m) noexcept {
+    std::array<std::array<float, 4>, 3> rows;
+    for (int i = 0; i < 3; ++i) {
+        rows[i] = {m[i], m[4 + i], m[8 + i], m[12 + i] - origin[i]};
+    }
+    return rows;
+}
+
+} // namespace Vulkan::Photo
