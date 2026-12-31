@@ -43,7 +43,7 @@ GameSettings Game() {
 
 std::mutex mutex;
 Page page; // all under mutex
-std::atomic<bool> page_open{false}, lights_open{false}, hud_shown{true}; // read for every draw
+std::atomic<bool> page_open{false}, lights_open{false}, focus_shown{false}, hud_shown{true}; // read for every draw
 std::atomic<bool> takes_photo{false}, cancels_photo{false};
 std::atomic<float> photo_progress{0};
 const char* photo_note = nullptr; // both under mutex
@@ -315,6 +315,7 @@ void DrawGame(const Canvas& c) {
         choice("DEPTH OF FIELD", game.depth_of_field, true),
         percent("APERTURE", game.aperture),
         percent("FOCUS", game.focus),
+        choice("FOCUS GUIDE", page.Guides(), false),
         {.name = "SHIP", .value = Team()},
         {.name = "ROLL", .value = roll, .level = float(degrees + 180) / 360, .wraps = true},
     };
@@ -949,6 +950,7 @@ void Clear() {
     page.Clear();
     page_open.store(false, std::memory_order_relaxed);
     lights_open.store(false, std::memory_order_relaxed);
+    focus_shown.store(false, std::memory_order_relaxed);
 }
 
 void SetFont(ImFont* bold) {
@@ -991,6 +993,10 @@ bool CancelsPhoto() {
 
 bool ShowsLights() {
     return lights_open.load(std::memory_order_relaxed);
+}
+
+bool ShowsFocus() {
+    return focus_shown.load(std::memory_order_relaxed);
 }
 
 bool ShowsHud() {
@@ -1129,6 +1135,7 @@ extern "C" void gow3gpu_photo_page_input(uint32_t* buttons, uint8_t *axes, uint8
         hud_shown.store(game.hud, std::memory_order_relaxed);
         PhotoRewind::Want(page.Back());
         page_open.store(page.Open(), std::memory_order_relaxed);
+        focus_shown.store(page.ShowsFocus(game), std::memory_order_relaxed);
         lights_open.store(page.Open() && page.CurrentTab() == Page::Tab::Lighting, std::memory_order_relaxed);
     }
     *buttons = pad.buttons;

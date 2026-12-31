@@ -81,7 +81,9 @@ public:
     enum class Tab : int { Game, Lighting, Rewind, Tabs };
     /// The game's rows, then the page's own.
     enum GameRow : int {
-        CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, Ship, Roll, GameRows
+        CameraKind, Hud, Exposure, MotionBlur, Shutter, DepthOfField, Aperture, Focus, FocusGuide, Ship, Roll,
+        GameRows,
+        FirstOwn = FocusGuide
     };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
@@ -90,9 +92,9 @@ public:
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
-        return row == Shutter                      ? game.motion_blur
-               : row == Aperture || row == Focus ? game.depth_of_field
-                                                 : row != Roll || game.camera != GameSettings::Internal;
+        return row == Shutter                          ? game.motion_blur
+               : row >= Aperture && row <= FocusGuide ? game.depth_of_field
+                                                      : row != Roll || game.camera != GameSettings::Internal;
     }
     /// All types have the same rows in the same place, and those of their own shape after them.
     [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
@@ -142,6 +144,7 @@ public:
                 reset_at = time_us + 300'000;
                 slots = {};
                 scene = 100;
+                guides = false;
                 list_row = FirstSlot;
                 light_row = Brightness;
                 moves_camera = false;
@@ -235,6 +238,14 @@ public:
     [[nodiscard]] std::optional<int> TakeRoll() noexcept {
         return std::exchange(roll, std::nullopt);
     }
+    /// FOCUS GUIDE is on.
+    [[nodiscard]] bool Guides() const noexcept {
+        return guides;
+    }
+    /// What is in focus is to be shown over the picture.
+    [[nodiscard]] bool ShowsFocus(const GameSettings& game) const noexcept {
+        return guides && open && tab == Tab::Game && !bare && !photo_due && !takes_photo && game.depth_of_field;
+    }
     /// Whether a photo is to be taken, once for each press of Cross.
     [[nodiscard]] bool TakePhoto() noexcept {
         return std::exchange(takes_photo, false);
@@ -308,7 +319,7 @@ private:
             parked_until = now + 300'000;
         }
         const bool parked = game_row == Focus && (tab != Tab::Game || bare || now < parked_until);
-        const int wanted = game_row >= Ship || parked || to_close ? int(CameraKind) : game_row;
+        const int wanted = game_row >= FirstOwn || parked || to_close ? int(CameraKind) : game_row;
         if (game.row >= 0 && now >= arrives_at) {
             at_row = game.row;
         }
@@ -317,7 +328,7 @@ private:
                 int row = at_row, count = 0;
                 do {
                     NextOfGame(row, way, game);
-                } while (++count < Ship && row != wanted);
+                } while (++count < FirstOwn && row != wanted);
                 return count;
             };
             const std::uint32_t way = steps(Down) <= steps(Up) ? Down : Up;
@@ -334,7 +345,7 @@ private:
     }
     static void NextOfGame(int& row, std::uint32_t way, const GameSettings& game) noexcept {
         do {
-            Step(row, way, Ship);
+            Step(row, way, FirstOwn);
         } while (!HasRow(game, row));
     }
 
@@ -399,7 +410,9 @@ private:
             } while (!HasRow(game, game_row));
         }
         const int side = Side(pressed);
-        if (side && game_row == Ship) {
+        if (side && game_row == FocusGuide) {
+            guides = side > 0;
+        } else if (side && game_row == Ship) {
             Pulse(side < 0 ? L1 : R1, now); // the game's SELECT SHIP
         } else if (side && game_row == Roll) {
             int degrees = ShownRoll(game) + side * (repeats > 12 ? 5 : 1);
@@ -714,6 +727,7 @@ private:
     float turn_way = 1; ///< of the light's aim, see TurnOnScreen
     std::array<std::optional<Light>, MaxLamps> slots{};
     int scene = 100; ///< percent
+    bool guides = false;
     int back = 0;            ///< steps into the past
     std::uint32_t leave = 0; ///< pressed there, the game gets it in the present
     bool photo_due = false;  ///< once the game has left FOCUS

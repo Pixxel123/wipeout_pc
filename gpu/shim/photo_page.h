@@ -35,6 +35,8 @@ void SetPhotoProgress(float progress);
 void ShowPhotoNote(const char* text, int milliseconds);
 /// GPU thread: the page is on its LIGHTING tab.
 [[nodiscard]] bool ShowsLights();
+/// GPU thread: what is in focus is to be shown.
+[[nodiscard]] bool ShowsFocus();
 /// GPU thread: the pause ended, the lamps go.
 void Clear();
 

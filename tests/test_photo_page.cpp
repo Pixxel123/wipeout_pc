@@ -69,7 +69,7 @@ struct Player {
             late_row = row;
             for (const int way : {pressed & Down ? 1 : 0, pressed & Up ? -1 : 0}) {
                 for (bool on = way != 0; on; on = !Page::HasRow(game, row)) {
-                    row = (row + way + Page::Ship) % Page::Ship;
+                    row = (row + way + Page::FirstOwn) % Page::FirstOwn;
                 }
             }
             ship += (pressed & R1 ? 1 : 0) - (pressed & L1 ? 1 : 0);
@@ -136,11 +136,11 @@ int main() {
                 p.Hold({}, 300);
                 const int row = p.page.Row();
                 assert(Page::HasRow(p.game, row));
-                assert(p.row == (row < Page::Ship ? row : int(Page::CameraKind)));
+                assert(p.row == (row < Page::FirstOwn ? row : int(Page::CameraKind)));
             }
             p.Hold({.buttons = Down}, 3000); // held
             p.Hold({}, 1500);
-            assert(p.page.Row() >= Page::Ship || p.row == p.page.Row());
+            assert(p.page.Row() >= Page::FirstOwn || p.row == p.page.Row());
         }
     }
     { // The game misses presses: its selection still gets there, and nothing else is changed before.
@@ -271,7 +271,40 @@ int main() {
         p.Hold({}, 800);
         assert(p.row == Page::Focus && !p.page.TakePhoto());
         p.Press(Down);
-        assert(p.page.Row() == Page::Ship && p.row == Page::CameraKind);
+        assert(p.page.Row() == Page::FocusGuide && p.row == Page::CameraKind);
+    }
+    { // FOCUS GUIDE: over the picture, but not in a photo, and off again in a new photo mode.
+        Player p;
+        p.Hold({}, 1000);
+        const auto shows = [&] { return p.page.ShowsFocus(p.game); };
+        for (int i = 0; i < 3; ++i) {
+            p.Press(Up);
+        }
+        assert(p.page.Row() == Page::FocusGuide && !shows());
+        assert(p.Press(Right) == 0 && shows() && p.page.Guides() && p.ship == 0);
+        p.Press(Up); // on all rows
+        assert(shows());
+        for (const auto [there, back] : {std::pair{Triangle, Triangle}, std::pair{R1, L1}}) {
+            p.Press(there);
+            assert(!shows());
+            p.Press(back);
+            assert(shows());
+        }
+        p.Press(Cross);
+        assert(!shows());
+        p.Hold({}, 1000);
+        assert(p.page.TakePhoto() && shows());
+        p.game.depth_of_field = false;
+        assert(!shows());
+        p.game.depth_of_field = true;
+        p.Press(Down);
+        assert(p.Press(Left) == 0 && !shows());
+        p.Press(Right);
+        p.photo = false;
+        p.Hold({}, 100);
+        p.photo = true;
+        p.Hold({}, 1000);
+        assert(!p.page.Guides());
     }
     { // The game's settings, as measured.
         const auto from = [](float aperture, float focus, int camera) {

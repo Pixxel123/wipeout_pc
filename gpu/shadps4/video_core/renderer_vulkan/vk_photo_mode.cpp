@@ -16,13 +16,21 @@ PhotoMode::PhotoMode(const Instance& instance, Scheduler& scheduler,
                      VideoCore::TextureCache& texture_cache_, VideoCore::BufferCache& buffer_cache,
                      Runtime& runtime)
     : texture_cache{texture_cache_}, light{instance, scheduler, texture_cache_, buffer_cache, runtime},
-      depth{instance, scheduler, runtime} {}
+      depth{instance, scheduler, runtime}, guide{instance, scheduler, runtime} {}
 
 void PhotoMode::OnFinishedScene() {
     if (PhotoPage::ShowsLights() && !shot.Active() && scene.depth && scene.camera) {
         depth.Read(texture_cache.GetImage(scene.depth), *scene.camera);
     }
     light.Apply(scene, shot.Active());
+    const bool guides = PhotoPage::ShowsFocus() && !shot.Active();
+    if (std::exchange(guided, guides) != guides && !shot.Active()) {
+        PhotoPicture::Restart();
+    }
+    if (guides && scene.color && scene.distance && scene.blur.strength > 0.0f) {
+        guide.Render(texture_cache.GetImage(scene.color), texture_cache.GetImage(scene.distance), scene.blur,
+                     PhotoLight::Brightest());
+    }
 }
 
 void PhotoMode::OnFrame(u32 surfaces, u32 pending) {
