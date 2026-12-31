@@ -43,7 +43,7 @@ constexpr auto QUIET_TIME = std::chrono::seconds(5);
 bool GroupUploads() {
     static const bool enabled = [] {
         const char* value = std::getenv("GOW3_STAGING_GROUP_UPLOADS");
-        return value && std::strcmp(value, "1") == 0;
+        return !value || std::strcmp(value, "0") != 0; // test build: on by default
     }();
     return enabled;
 }

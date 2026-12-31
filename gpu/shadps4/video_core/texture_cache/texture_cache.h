@@ -148,11 +148,11 @@ public:
     /// Evicts any images that overlap the unmapped range.
     void UnmapMemory(VAddr cpu_addr, size_t size);
 
-    /// Test only (GOW3_TARGET_NO_WAIT=1): a target's upload does not wait for pending copies.
+    /// GOW3_TARGET_NO_WAIT=0 turns it off: a target's upload does not wait for pending copies.
     static bool TargetUploadNoWait() {
         static const bool on = [] {
             const char* value = std::getenv("GOW3_TARGET_NO_WAIT");
-            return value && value[0] == '1';
+            return !value || value[0] != '0';
         }();
         return on;
     }
