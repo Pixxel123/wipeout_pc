@@ -1824,7 +1824,8 @@ void TextureCache::RefreshImage(Image& image, u32 first_mip, u32 view_base) {
     // depth target uploads its memory without waiting for the copies still pending in it, as a
     // CPU read would: those bytes are one copy old. WipEout's first full race frame waited
     // 20-40 ms here, twice, for 1.5 KiB exposure copies at the end of new 256x256 targets.
-    if (!stale_readbacks || !(image.usage.render_target || image.usage.depth_target)) {
+    if (!TargetUploadNoWait() || !stale_readbacks ||
+        !(image.usage.render_target || image.usage.depth_target)) {
         ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
                          ReadbackSource::ImageRefresh);
     }
