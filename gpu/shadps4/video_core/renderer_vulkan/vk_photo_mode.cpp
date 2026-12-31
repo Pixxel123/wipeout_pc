@@ -2,6 +2,7 @@
 #include "video_core/renderer_vulkan/vk_photo_mode.h"
 
 #include <cstdio>
+#include <utility>
 
 #include "photo_game.h"
 #include "photo_page.h"
@@ -40,7 +41,7 @@ void PhotoMode::OnFrame(u32 surfaces, u32 pending) {
     }
     TakePhoto();
     light.OnFrame(surfaces, pending, mode.Shown() && !shot.Active());
-    scene = {};
+    scene = {.blur = std::exchange(next_blur, {})};
 }
 
 std::array<float, 2> PhotoMode::Shift(VideoCore::ImageId depth) const {

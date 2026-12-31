@@ -86,7 +86,7 @@ public:
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
         Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, PathPoints,
-        Streak, Brush, Twist, EndHue, InnerBeam, OuterBeam, Rotate, LightRows
+        Streak, Brush, Twist, Pivot, Segments, EndHue, InnerBeam, OuterBeam, Rotate, LightRows
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
@@ -102,6 +102,8 @@ public:
         case Brush:
             return light.type == Light::Paint;
         case Twist:
+        case Pivot:
+        case Segments:
         case EndHue:
             return light.type == Light::Paint && light.brush_bar;
         case InnerBeam:
@@ -574,7 +576,13 @@ private:
             break;
         }
         case Twist:
-            change(light.twist, standard.twist, 1, 0, 10);
+            change(light.twist, standard.twist, 1, 0, 20);
+            break;
+        case Pivot:
+            turn(light.pivot_end, standard.pivot_end);
+            break;
+        case Segments:
+            change(light.segments, standard.segments, 1, 1, 20);
             break;
         case InnerBeam:
             change(light.inner, standard.inner, 5, 5, 140);

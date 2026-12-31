@@ -3,22 +3,35 @@
 // finished linear scene colour before the game's exposure and bloom, which give them their glow as
 // they do for the game's own trails. A round lamp leaves a band along its way. A bar leaves a sheet, as
 // a tube of light does in a photo of light painting: clear edges, and brighter where it moved slowly
-// or is seen from its side.
+// or is seen from its side. The ships mirror it: a long line of light on the hull.
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
+#extension GL_GOOGLE_include_directive : require
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 #ifdef DEPTH_MS
 layout(binding = 0) uniform texture2DMS depth_tex;
+layout(binding = 3) uniform texture2DMS material_tex;
 #else
 layout(binding = 0) uniform texture2D depth_tex;
+layout(binding = 3) uniform texture2D material_tex; // photo_material_pass.cpp
 #endif
 layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
+layout(binding = 4, rg16f) uniform image2D distance_img; // x: from the camera, for the depth of field
 
-const float InSheet = 0.25; // the strength of a sheet seen from its front
-const float Rim = 4.0;      // how much brighter its edges are
-const float Heat = 0.15;    // how pale the brightest parts of a strong colour get
+const float InSheet = 0.17;   // the strength of a sheet seen from its front
+const float InHull = 0.25;    // the same for one that is mirrored
+const float Stands = 12.0;    // how bright the bar is where it starts and stops
+const float BarRadius = 0.02; // as in vk_photo_lamps.h
+const float Starts = 1.5;     // how much slower it is there, less and less over the first and last parts of its way
+const float Slowest = 8.0;    // the bar in a hot spot: this many times slower than on average
+const float Steepest = 4.0;   // a sheet seen from its side: this many times as bright
+const float Rim = 4.0;        // the bright line its ends leave
+const float Heat = 0.15;      // how pale the brightest parts of a strong colour get
+const float HotSpot = 0.75;   // the same for a sheet
+const float Mirror = 2.0;     // how much of the lamp's light a hull mirrors, before the angle
+const float Blur = 0.06;      // of what it mirrors, a metre away
 
 struct Tube {
     vec4 from; // from the camera, right, up and forward; w: a band's radius, or how far a sheet's next tube is
@@ -26,18 +39,22 @@ struct Tube {
 };
 struct Streak {
     vec4 color;  // w: how far a sheet's tubes are apart in the middle
-    vec4 end_color; // of a sheet's other half
-    ivec4 tubes; // the first one, how many, 1: a sheet
+    vec4 end_color; // of a sheet's other half; w: the parts of the bar
+    vec4 lamp;      // the lamp's own light, for what is mirrored; w: its range
+    vec4 end_lamp;
+    vec4 around;    // a ball with all of it: the middle as the tubes, and the radius
+    ivec4 tubes; // the first one, how many, 1: a sheet, 1: the ships do not mirror it
 };
 layout(binding = 2, std140) uniform Constants { // vk_photo_streak.cpp
     Tube tubes[1320];
     Streak streaks[8];
+    vec4 axes[3];    // the camera's right, up and forward in the world
     vec2 view_scale;
     vec2 depth_param;
     ivec2 size;
-    ivec2 first; // pixel
     int count;
     float brightest; // the game shows no more of a channel
+    float sharp;     // a distance that the depth of field leaves sharp, 0 without it
 };
 
 float Distance(ivec2 pixel, int sample_) {
@@ -67,6 +84,13 @@ vec3 Way(vec2 pixel) {
     return vec3(clip.x * view_scale.x, -clip.y * view_scale.y, 1.0);
 }
 
+vec3 ViewPosition(ivec2 pixel) {
+    pixel = clamp(pixel, ivec2(0), size - 1);
+    return Way(vec2(pixel) + 0.5) * Distance(pixel, 0);
+}
+
+#include "photo_surface.h"
+
 // Whether a tube comes near the ways of the group, all of them around the middle one.
 bool Near(Tube tube, vec3 middle, float pixel_size) {
     const vec3 place = Closest(tube, middle);
@@ -81,6 +105,9 @@ float Before(float distance_, vec4 scene, float soft) {
     return dot(clamp((scene - distance_) / soft * 0.5 + 0.5, 0.0, 1.0), vec4(0.25));
 }
 
+// Where the light of a streak is: 1 / its distance times its strength, and its strength.
+vec2 placed;
+
 // How strong a band's tube is on the way through a pixel.
 float Band(Tube tube, vec3 way, float pixel_size, vec4 scene) {
     const vec3 place = Closest(tube, way);
@@ -94,13 +121,26 @@ float Band(Tube tube, vec3 way, float pixel_size, vec4 scene) {
     const float past = dot(off, off) / (radius * radius);
     const float edge = (radius - sqrt(dot(off, off))) / (pixel_size * distance_) + 0.5;
     // It goes into what it touches softly.
-    return max(1.0 - past, 0.0) * clamp(edge, 0.0, 1.0) * (tube.from.w / radius) *
-           Before(distance_, scene, radius);
+    const float light = max(1.0 - past, 0.0) * clamp(edge, 0.0, 1.0) * (tube.from.w / radius) *
+                        Before(distance_, scene, radius);
+    placed += light * vec2(1.0 / distance_, 1.0);
+    return light;
 }
 
-// The light of the sheet between two tubes on the way through a pixel, of each of its halves. The way meets it at up to two
-// places (Reshetov, Cool Patches, Ray Tracing Gems, 2019).
-vec2 Sheet(Tube tube, Tube next, vec3 way, float pixel_size, float apart, vec4 scene) {
+// Whether a place on a bar shines, from 0 to 1 along it: there are dark lines between its segments.
+float Shines(float place, float size_, float segments, float soft) {
+    if (segments < 2.0) {
+        return 1.0;
+    }
+    const float line = clamp(round(place * segments), 1.0, segments - 1.0);
+    const float from_line = abs(place * segments - line) * size_ / segments;
+    return clamp((from_line - 0.07 * size_ / segments) / max(soft, 0.004) + 0.5, 0.0, 1.0);
+}
+
+// The light of the sheet between two tubes on the way through a pixel, of each of its halves. The way
+// meets it at up to two places (Reshetov, Cool Patches, Ray Tracing Gems, 2019). `done`: how much of the
+// whole way the bar has behind it at both tubes. As in photos of light painting with a tube.
+vec2 Sheet(Tube tube, Tube next, vec3 way, float pixel_size, float apart, float segments, vec2 done, vec4 scene) {
     const vec3 along = tube.to.xyz - tube.from.xyz, next_along = next.to.xyz - next.from.xyz;
     const vec3 low = next.from.xyz - tube.from.xyz, high = next.to.xyz - tube.to.xyz;
     const float a = dot(cross(tube.from.xyz, way), along);
@@ -122,18 +162,136 @@ vec2 Sheet(Tube tube, Tube next, vec3 way, float pixel_size, float apart, vec4 s
         const vec3 towards = cross(beside, tube.from.xyz + low * parts[i]);
         const float place = dot(towards, way) / dot(beside, beside);
         const float distance_ = dot(towards, bar) / dot(beside, beside);
-        if (distance_ < 0.05 || place < 0.0 || place > 1.0) {
-            continue;
+        if (!(distance_ >= 0.05 && place >= 0.0 && place <= 1.0)) {
+            continue; // also where the way goes along the bar, and they are no numbers
         }
         const float size_ = length(bar);
-        const float spread = abs(dot(cross(mix(low, high, place), bar), way)) / length(way);
+        // Where the bar is slow or moves along itself there is a hot spot. From its side a sheet is
+        // brighter too, but not so much that all of it burns out.
+        const float at = mix(done.x, done.y, parts[i]), to_end = min(at, 1.0 - at);
+        const vec3 swept = cross(mix(low, high, place), bar);
+        const float slow = min(apart * size_ / max(length(swept), 1e-6) *
+                                   (1.0 + Starts * exp(-to_end / 0.04)), Slowest);
+        const float side = min(length(swept) * length(way) / max(abs(dot(swept, way)), 1e-6), Steepest);
         const float end = min(place, 1.0 - place) * size_;
-        const float lines = 0.85 + 0.3 * sin(place * 61.0) * sin(place * 37.0 + 1.0); // along its way
+        // Faint uneven lines along its way.
+        const float lines = 1.0 + 0.05 * sin(place * 13.0 + 1.0) + 0.04 * sin(place * 47.0) +
+                            0.03 * sin(place * 131.0 + 2.0) + 0.03 * sin(place * 211.0);
+        const float edge = Rim * exp(-end / max(0.02, 3.0 * pixel_size * distance_)) + exp(-end / 0.15);
         const float other = smoothstep(0.48, 0.52, place);
-        light += vec2(1.0 - other, other) * apart * size_ / max(spread, 1e-6) * (1.0 + Rim * exp(-end / 0.04)) * lines *
-                 clamp(end / (2.0 * pixel_size * distance_), 0.0, 1.0) * Before(distance_, scene, 0.05);
+        const float here = side * (pow(slow, 1.5) * lines + edge) * Before(distance_, scene, 0.05);
+        light += vec2(1.0 - other, other) * here * Shines(place, size_, segments, pixel_size * distance_) *
+                 clamp(end / (2.0 * pixel_size * distance_), 0.0, 1.0);
+        // Its dark lines and its edge are as far away as the rest of it.
+        placed += here * vec2(1.0 / distance_, 1.0);
     }
     return light;
+}
+
+struct Seen {
+    vec3 light;
+    float tinted; // how much of it is from a strong colour
+    vec2 placed;  // 1 / its distance times its strength, and its strength
+};
+
+vec3 added = vec3(0.0);
+float tinted = 0.0; // how much of it is from strong colours
+float pale = Heat;
+
+// What is seen of a streak from a place. `mirrored`: of all tubes, not only those the group can see,
+// but four as one, as it is blurred.
+Seen Look(Streak streak, vec3 color, vec3 end_color, vec3 eye, vec3 way, float pixel_size, vec4 scene, bool mirrored) {
+    const bool sheet = streak.tubes.z != 0;
+    float glow = 0.0, solid = 0.0; // solid: without its dark lines and soft edge
+    vec2 halves = vec2(0.0);
+    placed = vec2(0.0);
+    const int end = streak.tubes.x + streak.tubes.y, parts = mirrored ? 4 : 1;
+    for (int n = streak.tubes.x; n < end; n += parts) {
+        if (!mirrored) { // on to the next one that is seen
+            const uint rest = seen[n / 32] >> (n % 32);
+            n = rest != 0 ? n + findLSB(rest) : n | 31;
+            if (rest == 0 || n >= end) {
+                continue;
+            }
+        }
+        Tube tube = tubes[n];
+        tube.from.xyz -= eye;
+        tube.to.xyz = (sheet ? tube : tubes[min(n + parts, end) - 1]).to.xyz - eye;
+        if (!sheet) {
+            glow = max(glow, Band(tube, way, pixel_size, scene)); // they overlap where they meet
+            continue;
+        }
+        if (n == streak.tubes.x || n == end - 1) { // the bar stands there for a moment
+            const vec3 centre = mix(tube.from.xyz, tube.to.xyz, 0.5);
+            const Tube low = Tube(vec4(tube.from.xyz, BarRadius), vec4(centre, 0.0));
+            const Tube high = Tube(vec4(centre, BarRadius), tube.to);
+            const vec3 at = Closest(tube, way);
+            const float size_ = distance(tube.from.xyz, tube.to.xyz);
+            const float shines = Shines(distance(at, tube.from.xyz) / size_, size_, streak.end_color.w,
+                                        pixel_size * length(at));
+            halves += Stands * shines * vec2(Band(low, way, pixel_size, scene), Band(high, way, pixel_size, scene));
+        }
+        if (n + 1 < end) {
+            Tube next = tubes[min(n + parts, end - 1)];
+            next.from.xyz -= eye;
+            next.to.xyz -= eye;
+            const vec2 done = vec2(n - streak.tubes.x, min(n + parts, end - 1) - streak.tubes.x) /
+                              float(streak.tubes.y - 1);
+            halves += Sheet(tube, next, way, pixel_size, streak.color.w * float(min(n + parts, end - 1) - n), streak.end_color.w,
+                            done, scene);
+        }
+    }
+    if (sheet) {
+        const float both = halves.x + halves.y;
+        glow = 1.0 - exp(-(mirrored ? InHull : InSheet) * both);
+        solid = 1.0 - exp(-InSheet * placed.y);
+        pale = glow > 0.0 ? HotSpot : pale;
+        color = mix(color, end_color, halves.y / max(both, 1e-6));
+    } else {
+        solid = glow;
+    }
+    if (mirrored && placed.x > 0.0) { // ends at the range, as the lamps do in photo_light.comp
+        const float d = placed.y / placed.x, edge = d * d / (streak.lamp.w * streak.lamp.w);
+        const float left = max(1.0 - edge * edge * edge * edge, 0.0);
+        glow *= left * left / (1.0 + 4.0 * edge);
+    }
+    const float most = max(color.r, max(color.g, color.b)), least = min(color.r, min(color.g, color.b));
+    return Seen(color * glow, (most - least) * glow,
+                placed.y > 0.0 ? most * solid * vec2(placed.x / placed.y, 1.0) : vec2(0.0));
+}
+
+void Add(Seen seen_) {
+    added += seen_.light;
+    tinted += seen_.tinted;
+}
+
+// The streaks in a hull whose normal is known: long lines of light. 1 / the distance their picture is in
+// focus at, and how strong it is.
+vec2 Mirrored(ivec2 pixel, vec3 way, vec2 folded) {
+    const vec3 place = way * Distance(pixel, 0), eye_way = normalize(way), world = Unfold(folded);
+    vec3 normal = vec3(dot(axes[0].xyz, world), dot(axes[1].xyz, world), dot(axes[2].xyz, world));
+    normal = dot(normal, way) > 0.0 ? -normal : normal;
+    const vec3 mirrored = reflect(eye_way, normal);
+    const float strength = Mirror * min(0.04 + 0.96 * pow(1.0 + dot(normal, eye_way), 5.0), 0.3);
+    vec2 sum = vec2(0.0);
+    for (int i = 0; i < count; ++i) {
+        const Streak streak = streaks[i];
+        const vec3 middle = streak.around.xyz - place;
+        const float ahead = dot(middle, mirrored);
+        if (streak.tubes.w != 0 || ahead < -streak.around.w ||
+            distance(middle, mirrored * ahead) > streak.around.w + Blur * max(ahead, 0.0)) {
+            continue;
+        }
+        const Seen there = Look(streak, streak.lamp.rgb * strength, streak.end_lamp.rgb * strength, place, mirrored,
+                                Blur, vec4(1e9), true);
+        Add(there);
+        sum += there.placed;
+    }
+    if (sum.y <= 0.0) {
+        return sum;
+    }
+    const float behind = Behind(sum.y / sum.x, Bend(pixel, place, world));
+    return vec2(1.0 / (place.z * (1.0 + behind / length(place))), sum.y);
 }
 
 void main() {
@@ -146,7 +304,7 @@ void main() {
     }
     barrier();
     const int all = count > 0 ? streaks[count - 1].tubes.x + streaks[count - 1].tubes.y : 0;
-    const vec3 middle = Way(vec2(first) + vec2(gl_WorkGroupID.xy) * 8.0 + 4.0);
+    const vec3 middle = Way(vec2(gl_WorkGroupID.xy) * 8.0 + 4.0);
     for (int n = int(gl_LocalInvocationIndex); n < all; n += 64) {
         if (Near(tubes[n], middle, pixel_size)) {
             atomicOr(seen[n / 32], 1u << (n % 32));
@@ -154,53 +312,49 @@ void main() {
         }
     }
     barrier();
-    const ivec2 pixel = first + ivec2(gl_GlobalInvocationID.xy);
-    if (sees == 0 || any(greaterThanEqual(pixel, size))) {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    const vec4 material = texelFetch(material_tex, pixel, 0);
+    const bool mirrors = int(material.w * 3.0 + 0.5) == 3; // a ship's, and its normal is known
+    if (sees == 0 && !mirrors) {
         return;
     }
     const vec3 way = Way(vec2(pixel) + 0.5);
+    const vec2 mirrored = mirrors ? Mirrored(pixel, way, material.xy) : vec2(0.0);
+    float in_air = 0.0;
+    if (sees != 0) {
 #ifdef DEPTH_MS
-    const vec4 scene = vec4(Distance(pixel, 0), Distance(pixel, 1), Distance(pixel, 2), Distance(pixel, 3));
+        const vec4 scene = vec4(Distance(pixel, 0), Distance(pixel, 1), Distance(pixel, 2), Distance(pixel, 3));
 #else
-    const vec4 scene = vec4(Distance(pixel, 0));
+        const vec4 scene = vec4(Distance(pixel, 0));
 #endif
-    vec3 added = vec3(0.0);
-    float tinted = 0.0;
-    for (int i = 0; i < count; ++i) {
-        const Streak streak = streaks[i];
-        const bool sheet = streak.tubes.z != 0;
-        float glow = 0.0;
-        vec2 halves = vec2(0.0);
-        for (int n = streak.tubes.x; n < streak.tubes.x + streak.tubes.y; ++n) {
-            if ((seen[n / 32] & (1u << (n % 32))) == 0) {
-                continue;
-            }
-            if (!sheet) {
-                glow = max(glow, Band(tubes[n], way, pixel_size, scene)); // they overlap where they meet
-            } else if (n + 1 < streak.tubes.x + streak.tubes.y) {
-                halves += Sheet(tubes[n], tubes[n + 1], way, pixel_size, streak.color.w, scene);
-            }
+        for (int i = 0; i < count; ++i) {
+            const Seen there = Look(streaks[i], streaks[i].color.rgb, streaks[i].end_color.rgb, vec3(0.0), way,
+                                    pixel_size, scene, false);
+            Add(there);
+            in_air += there.placed.y;
         }
-        // Never brighter than a band.
-        vec3 color = streak.color.rgb;
-        if (sheet) {
-            const float both = halves.x + halves.y;
-            glow = 1.0 - exp(-InSheet * both);
-            color = mix(color, streak.end_color.rgb, halves.y / max(both, 1e-6));
-        }
-        added += color * glow;
-        tinted += (max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b))) * glow;
     }
-    if (added != vec3(0.0)) {
-        vec3 result = imageLoad(color_img, pixel).rgb + added;
+    if (added != vec3(0.0) || in_air > 0.0) {
+        const vec3 behind = imageLoad(color_img, pixel).rgb;
+        vec3 result = behind + added;
         // Keeps the hue of a strong colour, as photo_light.comp does. Only the brightest parts get paler.
         const float full = max(result.r, max(result.g, result.b));
         if (full > brightest) {
-            const float strength = max(added.r, max(added.g, added.b));
+            const float strength = max(max(added.r, max(added.g, added.b)), 1e-6);
             const vec3 kept = result * (brightest / full);
-            const float heat = Heat * smoothstep(1.2, 2.7, full / brightest);
+            const float heat = pale * smoothstep(1.2, 2.7, full / brightest);
             result = mix(result, mix(kept, vec3(brightest), heat), smoothstep(0.0, 0.25, tinted / strength));
         }
         imageStore(color_img, pixel, vec4(result, 0.0));
+        const float ground = max(behind.r, max(behind.g, behind.b));
+        if (mirrored.y > 0.0) {
+            Refocus(pixel, mirrored.x, mirrored.y / (mirrored.y + ground));
+        }
+        if (in_air > 0.0 && sharp > 0.0) { // sharp, as light painting is: made with a small aperture
+            Refocus(pixel, 1.0 / sharp, in_air / (in_air + ground));
+        }
     }
 }

@@ -26,9 +26,15 @@ public:
 
     /// Makes what the first streak needs.
     void Prepare();
-    /// After the lamps. `depth` is read as they do. `brightest`: the most the game shows.
-    void Render(VideoCore::Image& color, vk::ImageView color_view, vk::ImageView depth_view, u32 depth_samples,
-                const Photo::Camera& camera, const Photo::Lighting& lighting, float brightest);
+    struct Views {
+        vk::ImageView color, depth, material, distance;
+        u32 samples; ///< of depth and material
+    };
+    /// After the lamps. The views are as they left them. Without `distance` its view is empty, too.
+    /// `brightest`: the most the game shows. `sharp`: a distance that the depth of field leaves sharp,
+    /// 0 without it.
+    void Render(VideoCore::Image& color, VideoCore::Image* distance, const Views& views,
+                const Photo::Camera& camera, const Photo::Lighting& lighting, float brightest, float sharp);
 
 private:
     const Instance& instance;

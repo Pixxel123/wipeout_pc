@@ -27,8 +27,9 @@ public:
     [[nodiscard]] bool WantsScene() const noexcept {
         return mode.Active() && !scene.color;
     }
-    void OnScene(VideoCore::ImageId color, VideoCore::ImageId depth) noexcept {
+    void OnScene(VideoCore::ImageId color, VideoCore::ImageId distance, VideoCore::ImageId depth) noexcept {
         scene.color = color;
+        scene.distance = distance;
         scene.depth = depth;
     }
     [[nodiscard]] VideoCore::ImageId Depth() const noexcept {
@@ -50,8 +51,15 @@ public:
         if (scene.camera) {
             scene.camera->ApplyViewport(z_scale, z_offset);
         } else {
-            OnScene({}, {}); // a reflection's pass, which comes before the scene's
+            OnScene({}, {}, {}); // a reflection's pass, which comes before the scene's
         }
+    }
+    /// The depth of field's constants: used from the next frame on.
+    [[nodiscard]] bool WantsBlur() const noexcept {
+        return mode.Shown();
+    }
+    void OnBlur(const float (&values)[4]) noexcept {
+        next_blur = {values[0], values[1], values[2], values[3]};
     }
     [[nodiscard]] bool WantsCasters() const noexcept {
         return mode.Active() && light.WantsCasters();
@@ -78,6 +86,7 @@ private:
     Photo::Mode mode;
     Photo::Shot shot;
     PhotoLight::Scene scene; ///< this frame's
+    Photo::Blur next_blur;   ///< none when the game does not blur
     PhotoLight light;
     PhotoDepth depth;
 };
