@@ -306,6 +306,36 @@ int main() {
         p.Hold({}, 1000);
         assert(!p.page.Guides());
     }
+    { // SHUTTER SPEED goes on where the game's own ends, and comes back to it.
+        Player p;
+        p.Hold({});
+        for (int i = 0; i < 4; ++i) {
+            p.Press(Down);
+            p.Hold({}, 300);
+        }
+        assert(p.page.Row() == Page::Shutter && p.row == Page::Shutter);
+        assert(p.Press(Right) == Right && p.page.WantedShutter() == 100); // the game's
+        p.game.shutter = 100;
+        assert(p.Press(Left) == Left && p.page.WantedShutter() == 100);
+        assert(p.Press(Right) == 0 && p.page.WantedShutter() == 150);
+        p.game.shutter = 150;
+        assert(p.Press(Right) == 0 && p.page.WantedShutter() == 200);
+        p.Hold({.buttons = Right}, 3000);
+        assert(p.page.WantedShutter() == Page::LongestShutter);
+        p.Hold({});
+        // Held back, it stops at 100 %, and the game gets nothing of it.
+        assert(p.Hold({.buttons = Left}, 3000).buttons == 0 && p.page.WantedShutter() == 100);
+        p.game.shutter = 100;
+        p.Hold({});
+        assert(p.Press(Left) == Left);
+        p.Press(Right);
+        assert(p.page.WantedShutter() == 150);
+        p.photo = false; // new again with photo mode
+        p.Hold({}, 100);
+        p.photo = true;
+        p.Hold({}, 100);
+        assert(p.page.WantedShutter() == 100);
+    }
     { // The game's settings, as measured.
         const auto from = [](float aperture, float focus, int camera) {
             return GameSettings::From({aperture, focus, 65, 0.71f, 1.36f}, {camera, 0, 1, 1});

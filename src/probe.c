@@ -235,24 +235,78 @@ static const char *photo_row_name(const unsigned char *node) {
     memcpy(&name,node+0xb8,sizeof(name));
     return select==image+0x3e2b90 && name && runtime_memory_is_mapped((uintptr_t)name,32) ? name : NULL;
 }
+/* The row of photo mode's menu that the game keeps under this name, NULL when not known yet. */
+static unsigned char *photo_row(const char *name) {
+    const unsigned char *menu=photo_menu(), *node=menu;
+    for (int i=0; node && i<20000 && runtime_memory_is_mapped((uintptr_t)node,0x140); i++) {
+        const char *found=photo_row_name(node);
+        if (found && !strncmp(found,name,32)) return (unsigned char *)(uintptr_t)node;
+        node=next_node(node,menu);
+    }
+    return NULL;
+}
+/* The option a row of the menu has selected, NULL when not known. */
+static unsigned char *selected_photo_option(const unsigned char *row) {
+    const unsigned char *list;
+    unsigned char *option;
+    int flags;
+    if (!runtime_memory_is_mapped((uintptr_t)row,0x120)) return NULL;
+    memcpy(&list,row+0x110,sizeof(list));
+    if (!list || !runtime_memory_is_mapped((uintptr_t)list,0x28)) return NULL;
+    memcpy(&option,list+0x20,sizeof(option));
+    for (int i=0; option && i<1000 && runtime_memory_is_mapped((uintptr_t)option,0x88); i++) {
+        memcpy(&flags,option+0x60,sizeof(flags));
+        if ((flags&0x2200)==0x2200) return option;
+        memcpy(&option,option+0x18,sizeof(option));
+    }
+    return NULL;
+}
+/* Makes the game's longest SHUTTER SPEED, 100 % for the way of one frame, longer: the option selected
+ * for it gets a text of the port, which the game reads in every frame. 100 gives it its own again. The
+ * game blends 60 frames for each 100 %, too long to wait for, and counts them in a byte: the picture
+ * keeps the 60 of 100 %. Call it every frame. */
+void runtime_wipeout_set_photo_shutter(int percent) {
+    enum { Frames=60, Rest=30 };
+    static char text[16]; /* the game keeps the pointer to it */
+    static const char *own;
+    static unsigned char *option;
+    static int given_percent, rest;
+    const char *given=text, *now=NULL;
+    if (option && runtime_memory_is_mapped((uintptr_t)option,0x88)) memcpy(&now,option+0x80,sizeof(now));
+    if (now!=text) option=NULL; /* the race and its menus went */
+    if (percent<=100) {
+        if (option) memcpy(option+0x80,&own,sizeof(own));
+        option=NULL;
+        return;
+    }
+    if (percent!=given_percent) snprintf(text,sizeof(text),"%d%%",given_percent=percent);
+    if (!option) {
+        if (rest>0 && rest--) return; /* not found: it is a long way through the menu */
+        const unsigned char *row=photo_row("Shutter Speed");
+        if (!row || !(option=selected_photo_option(row))) { rest=Rest; return; }
+        memcpy(&own,option+0x80,sizeof(own));
+        memcpy(option+0x80,&given,sizeof(given));
+    }
+    float time;
+    memcpy(&time,image+0x9a8180,sizeof(time));
+    if (time>1 && image[0x103ecec]!=Frames) {
+        image[0x103ecec]=Frames;
+        runtime_wipeout_restart_photo();
+    }
+}
 /* Puts photo mode's settings and the camera's roll back to those of the first time: the game keeps
  * them, and takes the settings from its menu's rows in every frame. 0 when the menu is not known yet. */
 int runtime_wipeout_reset_photo_settings(void) {
     static const struct { const char *name, *value; } rows[]={
         {"Photo Hud Display","FE_OFF"}, {"Exposure","50"}, {"Photo Use MB","FE_ON"}, {"Shutter Speed","70"},
         {"Photo Use DOF","FE_ON"}, {"DOF Aperture","40"}, {"DOF Focus Distance","5"}};
-    const unsigned char *menu=photo_menu();
     const int count=sizeof(rows)/sizeof(rows[0]);
     int set=0;
-    if (!menu) return 0;
+    if (!photo_menu()) return 0;
     runtime_wipeout_set_photo_roll(0);
-    const unsigned char *node=menu;
-    for (int i=0; node && i<20000 && runtime_memory_is_mapped((uintptr_t)node,0x140); i++) {
-        const char *name=photo_row_name(node);
-        for (int k=0; name && k<count; k++)
-            if (!strncmp(name,rows[k].name,32))
-                set+=select_photo_option((unsigned char *)(uintptr_t)node,rows[k].value);
-        node=next_node(node,menu);
+    for (int i=0; i<count; i++) {
+        unsigned char *row=photo_row(rows[i].name);
+        set+=row && select_photo_option(row,rows[i].value);
     }
     if (set!=count) fprintf(stderr,"photo mode: %d of %d settings reset\n",set,count);
     return 1;

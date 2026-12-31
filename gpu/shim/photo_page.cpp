@@ -311,7 +311,10 @@ void DrawGame(const Canvas& c) {
         choice("HUD DISPLAY", game.hud, false),
         percent("EXPOSURE", game.exposure),
         choice("MOTION BLUR", game.motion_blur, true),
-        percent("SHUTTER SPEED", game.shutter),
+        {.name = "SHUTTER SPEED", .value = Percent(game.shutter),
+         .level = game.shutter <= 100 // the game's own in the first half
+                      ? float(game.shutter) / 200
+                      : 0.5f + 0.5f * float(game.shutter - 100) / (Page::LongestShutter - 100)},
         choice("DEPTH OF FIELD", game.depth_of_field, true),
         percent("APERTURE", game.aperture),
         percent("FOCUS", game.focus),
@@ -935,6 +938,11 @@ void SetDistances(std::span<const float> values, int width) {
 Vulkan::Photo::Lighting Lighting() {
     std::scoped_lock lock{mutex};
     return page.ToLighting();
+}
+
+int WantedShutter() {
+    std::scoped_lock lock{mutex};
+    return page.WantedShutter();
 }
 
 std::optional<int> TakeRoll() {

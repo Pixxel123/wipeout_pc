@@ -18,6 +18,7 @@ const char* runtime_wipeout_photo_ship(void);
 float runtime_wipeout_photo_roll(void);
 int runtime_wipeout_photo_ship_place(float place[3]);
 void runtime_wipeout_set_photo_roll(float degrees);
+void runtime_wipeout_set_photo_shutter(int percent);
 void runtime_wipeout_restart_photo(void);
 void runtime_wipeout_show_live(void);
 

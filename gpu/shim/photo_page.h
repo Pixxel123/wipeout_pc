@@ -24,6 +24,8 @@ void SetDistances(std::span<const float> distances, int width);
 [[nodiscard]] Vulkan::Photo::Lighting Lighting();
 /// The game's thread: the roll in degrees the page has just given the camera, once each.
 [[nodiscard]] std::optional<int> TakeRoll();
+/// Any thread: SHUTTER SPEED in percent, 100 for the game's own up to there.
+[[nodiscard]] int WantedShutter();
 /// GPU thread: whether the player wants a photo, once for each.
 [[nodiscard]] bool TakePhoto();
 /// GPU thread: one is being taken, the pad does nothing but cancel it with Circle.
