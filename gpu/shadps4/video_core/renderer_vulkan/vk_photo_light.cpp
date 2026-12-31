@@ -112,6 +112,7 @@ void PhotoLight::Close() {
     material.Release();
     bokeh.Release();
     ReleaseOthers();
+    rest_camera.reset();
     shown = {};
 }
 
@@ -260,6 +261,9 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     int all = 0;
     const int frame = runtime_wipeout_photo_frames(&all);
     const bool moves = Moving(*camera, frame, all, changed, takes_photo);
+    if (moves || full_frames > 5 || !rest_camera) {
+        rest_camera = *camera;
+    }
     // What is drawn after a picture is finished is not seen, but the game sets its exposure by it, and
     // the next picture starts with that: the lamps stay lit, as simply as in a move.
     const bool moving = moves || finished_frames > 4;
@@ -309,7 +313,9 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     std::vector<PhotoShadow::Source> views; ///< of the lamps with shadows, as photo_light.comp counts them
     for (int n = 0; n < shown.count; ++n) {
         // Light paint shows where its lamp stands while something moves.
-        const Photo::Lamp lamp = moving ? shown.lamps[n] : Photo::OnPath(shown.lamps[n], frame, all);
+        const Photo::Lamp lamp =
+            moving ? shown.lamps[n]
+                   : Photo::TakenAlong(Photo::OnPath(shown.lamps[n], frame, all), *rest_camera, *camera);
         auto position = lamp.position;
         auto& out = constants.lamps[n];
         // The frames of a picture at rest make up the lamp's shape. One that moves has a single frame.
@@ -397,8 +403,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
                            PhotoCompute::Storage(others_all)},
                           {}, width, height);
     });
-    streak.Render(color, distance, {color_view, depth_view, material_view, distance_view, depth_samples}, *camera,
-                  shown, constants.brightest, scene.blur.Sharp());
+    streak.Render(color, distance, {color_view, depth_view, material_view, distance_view, depth_samples},
+                  *camera, *rest_camera, shown, constants.brightest, scene.blur.Sharp());
     if (distance && scene.blur.strength > 0.0f) {
         const float turn = moving ? 0.0f : std::fmod(float(frame) * 0.618034f, 1.0f);
         bokeh.Render(color, *distance, color_view, distance_view, scene.blur, constants.brightest, turn);

@@ -7,13 +7,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "photo_flames.h"
 #include "photo_memory.h"
 
 namespace {
-constexpr std::size_t Size = 0x1200000, Table = 0x1100000, Rows = 16;
+constexpr std::size_t Size = 0x1220000, Table = 0x1100000, Rows = 16;
 std::vector<unsigned char> image(Size), heap(0x40000);
 std::size_t used = 16;
 float moment = 0.0f;
@@ -47,14 +48,22 @@ std::uintptr_t DrawnPart(std::uintptr_t ship, const Matrix& movement) {
     Put(row + 0x320, movement);
     return row + 0x320;
 }
+/// A turn of `angle` around the upright axis of the world, then the way.
+Matrix Turned(float angle, float x, float y, float z) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    return {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, y, z, 1};
+}
 struct Ship {
-    std::uintptr_t glow, still, flare, trail;
+    std::uintptr_t object, hull, glow, still, flare, trail;
 };
-Ship AddShip(int number, std::uintptr_t race, float speed) {
-    const std::uintptr_t ship = Take(0x100);
+Ship AddShip(int number, std::uintptr_t race, const Matrix& movement) {
+    const std::uintptr_t ship = Take(0x100), place = Take(0x40);
+    Put(place, Moved(100, 0, 0));
+    Put(ship + 0x68, place);
     Put(race + 0x17888 + std::uintptr_t(number) * 8, ship);
     Ship out{};
-    DrawnPart(ship, Moved(-speed, 0, 0));
+    out.object = ship;
+    out.hull = DrawnPart(ship, movement);
     out.still = DrawnPart(ship, Moved(0, 0, 0));
     out.glow = DrawnPart(ship, Moved(1, 5, -3));
     out.flare = Take(0x40);
@@ -71,6 +80,16 @@ void Frame(float next) {
     PhotoFlames::PutBack();
     moment = next;
     PhotoFlames::Follow();
+}
+/// Where the game draws what is at `from`, by the movement at `at`: as at 0x627c0b.
+std::array<float, 3> Drawn(std::uintptr_t at, const std::array<float, 3>& from) {
+    const auto m = PhotoMemory::Read<Matrix>(at);
+    std::array<float, 3> to;
+    for (std::size_t j = 0; j < 3; ++j) {
+        to[j] = from[j] * (1 - moment) +
+                moment * (from[0] * m[j] + from[1] * m[4 + j] + from[2] * m[8 + j] + m[12 + j]);
+    }
+    return to;
 }
 bool At(std::uintptr_t at, float x) {
     return std::abs(PhotoMemory::Read<float>(at) - x) < 1e-3f;
@@ -103,7 +122,8 @@ int main() {
     Put(Image(0x627ba6), std::int32_t(Table - 0x627baa));
     Put(Image(0x626604), std::array<unsigned char, 2>{0x48, 0x3d});
     Put(Image(0x626606), std::uint32_t(Rows));
-    const Ship one = AddShip(0, race, 2), other = AddShip(5, race, 1);
+    const Ship one = AddShip(0, race, Moved(-2, 0, 0)),
+               other = AddShip(5, race, Moved(-1, 0, 0));
 
     // Each ship's own way, from the first frame on, and everything back where it was afterwards.
     Frame(0);
@@ -119,7 +139,45 @@ int main() {
         }
     }
     // The glow in the engine stays in the ship, and what does not move is left alone.
+    Frame(3);
     assert(At(one.glow + 48, -2) && At(one.glow + 52, 0) && At(other.glow + 48, -1) && At(one.still + 48, 0));
+
+    // In a bend the ship turns around itself and the camera with it, however long the picture takes. The
+    // ship is at x 100 and goes by -1 while it turns, slowly or as in a barrel roll.
+    const std::uintptr_t camera = Take(0x3d0);
+    Put(Image(0xa8a6e8), camera);
+    for (const float angle : {0.02f, 0.13f}) {
+        const Matrix bend = Turned(angle, 99 - 100 * std::cos(angle), 0, 100 * std::sin(angle));
+        const Ship turning = AddShip(2, race, bend);
+        Put(camera + 0x3c8, turning.object);
+        Put(Image(0x121abf0), std::array{bend[12], bend[13], bend[14], 1.0f});
+        Frame(0);
+        for (const float t : {0.5f, 1.0f, 4.0f, 8.0f}) {
+            Frame(t);
+            const auto middle = Drawn(turning.hull, {100, 0, 0}), nose = Drawn(turning.hull, {105, 0, 0});
+            assert(std::abs(middle[0] - (100 - t)) < 1e-3f && std::abs(middle[2]) < 1e-3f);
+            assert(std::abs(nose[0] - middle[0] - 5 * std::cos(t * angle)) < 5e-3f);
+            assert(std::abs(nose[2] - middle[2] + 5 * std::sin(t * angle)) < 5e-3f);
+            // What the camera does to those places.
+            const auto way = PhotoMemory::Read<std::array<float, 4>>(Image(0x121abf0));
+            const auto turn = PhotoMemory::Read<std::array<float, 4>>(Image(0x121ac00));
+            const float half = std::acos(turn[3]);
+            const bool slow = turn[3] >= 0.999f;
+            const float part = slow ? t : std::sin(t * half) / std::sin(half);
+            const float rest = slow ? 1 - t : std::sin((1 - t) * half) / std::sin(half);
+            const float y = turn[1] * part, w = turn[3] * part + rest;
+            for (const auto& [x, drawn] : {std::pair{100.0f, middle}, std::pair{105.0f, nose}}) {
+                assert(std::abs(x * (1 - 2 * y * y) + way[0] * t - drawn[0]) < 1e-3f);
+                assert(std::abs(x * -2 * y * w + way[2] * t - drawn[2]) < 1e-3f);
+            }
+        }
+        Frame(0);
+        assert(PhotoMemory::Read<Matrix>(turning.hull) == bend);
+    }
+    // One that stands, as that of CAMERA TRACK.
+    Put(Image(0x121abf0), std::array{0.0f, 0.0f, 0.0f, 1.0f});
+    Frame(2);
+    assert(At(Image(0x121abf0), 0));
     // A table that is not where it should be.
     Put(Image(0x626606), std::uint32_t(Size));
     Frame(1);

@@ -34,7 +34,8 @@ public:
     /// `brightest`: the most the game shows. `sharp`: a distance that the depth of field leaves sharp,
     /// 0 without it.
     void Render(VideoCore::Image& color, VideoCore::Image* distance, const Views& views,
-                const Photo::Camera& camera, const Photo::Lighting& lighting, float brightest, float sharp);
+                const Photo::Camera& camera, const Photo::Camera& rest, const Photo::Lighting& lighting,
+                float brightest, float sharp);
 
 private:
     const Instance& instance;

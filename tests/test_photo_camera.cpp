@@ -112,8 +112,33 @@ static void TestInsideLamp() {
     assert(std::sqrt(Dot(mean, mean)) < 0.03f);
 }
 
+// A lamp keeps its place before a camera that moves and turns, as in the shutter time.
+static void TestTakenAlong() {
+    Camera rest{}, now{};
+    rest.right = {1, 0, 0}, rest.up = {0, 1, 0}, rest.forward = {0, 0, 1};
+    rest.position = {10, 2, -5};
+    now.right = {0, 0, -1}, now.up = {0, 1, 0}, now.forward = {1, 0, 0};
+    now.position = {30, 3, 8};
+    Lamp lamp{};
+    lamp.position = {11, 4, 0};
+    lamp.direction = {0, 0, 1};
+    lamp.half_width = {2, 0, 0};
+    lamp.half_height = {0, 1, 0};
+    const auto same = [](const Vec3& a, const Vec3& b) {
+        const Vec3 d = Plus(a, b, -1.0f);
+        return Dot(d, d) < 1e-8f;
+    };
+    const Lamp taken = TakenAlong(lamp, rest, now);
+    assert(same(now.ToView(taken.position), rest.ToView(lamp.position)));
+    assert(same(taken.position, {35, 5, 7}));
+    assert(same(taken.direction, {1, 0, 0}) && same(taken.half_width, {0, 0, -2}));
+    assert(same(taken.half_height, {0, 1, 0}));
+    assert(same(TakenAlong(lamp, rest, rest).position, lamp.position));
+}
+
 int main() {
     TestIsNear();
+    TestTakenAlong();
     TestInsideLamp();
     TestFromOrigin();
     TestCamera();
