@@ -34,6 +34,7 @@ int __wrap_runtime_memory_region(uintptr_t address, uintptr_t *start, uintptr_t 
 }
 #include "runtime.h"
 int runtime_wipeout_paused(void) { return 0; }
+#include "photo_game_stubs.h"
 void runtime_memory_set_gpu_hooks(void (*map)(uintptr_t, uint64_t),
                                   void (*unmap)(uintptr_t, uint64_t),
                                   void (*invalidate)(uintptr_t, uint64_t));

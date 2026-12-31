@@ -16,6 +16,7 @@
 #include "damage_hook.h"
 #include "menu_hook.h"
 #include "gpu/gow3gpu.h"
+#include "gpu/shim/photo_game.h"
 #ifdef _WIN32
 #include "redzone.h"
 #endif
@@ -60,6 +61,205 @@ int runtime_wipeout_paused(void) {
         known=image_size>0x1012712 && !memcmp(image+0x416300,store,sizeof(store));
     }
     return known && ((volatile unsigned char *)image)[0x1012712]==1;
+}
+/* WipEout: the game is the version whose photo mode the functions below know by its addresses. Two of its
+ * instructions tell: another build has them elsewhere, or with another way from the code to the data. */
+static int photo_state_known(void) {
+    static const unsigned char count[]={0xc6,0x05,0x6e,0x4b,0x9e,0x00,0x00}; /* movb $0, 0x103ec40 */
+    static const unsigned char roll[]={0xc5,0xfa,0x11,0x80,0x90,0x04,0x00,0x00}; /* vmovss %xmm0, 0x490(%rax) */
+    static int known=-1;
+    if (known<0) {
+        if (!image) return 0;
+        known=image_size>0x1047e25 && !memcmp(image+0x65a0cb,count,sizeof(count)) &&
+              !memcmp(image+0x585400,roll,sizeof(roll));
+    }
+    return known;
+}
+/* Photo mode blends many frames into its picture (42 at the usual shutter speed) and then keeps it
+ * until the camera or a setting changes. Starts the picture again with the values the game's reset
+ * stores: the frame count, the place in the shutter time, "first frame" and "building". Call it in
+ * photo mode only. */
+void runtime_wipeout_restart_photo(void) {
+    if (!photo_state_known()) return;
+    ((volatile unsigned char *)image)[0x103ec40]=0;
+    *(volatile float *)(void *)(image+0x103ec3c)=0.0f;
+    ((volatile unsigned char *)image)[0x1047e21]=1;
+    ((volatile unsigned char *)image)[0x1047e25]=1;
+}
+/* The game's camera; NULL when not known. */
+static unsigned char *photo_camera(void) {
+    if (!photo_state_known()) return NULL;
+    unsigned char *camera;
+    memcpy(&camera,image+0xa8a6e8,sizeof(camera));
+    return camera;
+}
+/* The game's camera: 3 close, 4 track and 5 internal are those of photo mode. */
+static int camera_kind(void) {
+    const unsigned char *camera=photo_camera();
+    int kind=0;
+    if (camera) memcpy(&kind,camera+0x74,sizeof(kind));
+    return kind;
+}
+int runtime_wipeout_photo_open(void) {
+    const int kind=camera_kind();
+    return kind>=3 && kind<=5;
+}
+/* How far the photo camera is turned around its own forward axis, in degrees from how the ship lies. The
+ * game keeps the angle in radians and turns it from there. */
+float runtime_wipeout_photo_roll(void) {
+    const unsigned char *camera=photo_camera();
+    return camera ? *(const volatile float *)(const void *)(camera+0x490)*180/3.14159265f : 0;
+}
+void runtime_wipeout_set_photo_roll(float degrees) {
+    unsigned char *camera=photo_camera();
+    if (camera) *(volatile float *)(void *)(camera+0x490)=degrees*3.14159265f/180;
+}
+/* The settings in the game's photo mode list: `values` aperture, focus, field of view, shutter time
+ * and exposure as the game works with them, `choices` camera, HUD display, motion blur and depth of
+ * field. 0 when not known. */
+int runtime_wipeout_photo_settings(float values[5], int choices[4]) {
+    const int kind=camera_kind();
+    if (kind<3 || kind>5) return 0;
+    memcpy(values,image+0x9a7f2c,5*sizeof(float));
+    choices[0]=kind-3;
+    memcpy(&choices[1],image+0xe9dfd0,sizeof(int));
+    choices[2]=image[0x9a8196];
+    choices[3]=image[0x1049cef];
+    return 1;
+}
+/* Photo mode's menu: the node below the root of the menus (0xaf1a88) that has the name the game's test
+ * at 0x580f44 looks for, and its code. It stays while the race is loaded. NULL outside photo mode. */
+static int is_photo_menu(const unsigned char *node) {
+    const unsigned char *code;
+    memcpy(&code,node+0x8,sizeof(code));
+    return code==image+0x5827b0 && !strncmp((const char *)node+0x8c,"InGame Photo",13);
+}
+/* The node after this one below `top`: its first child, else the next one beside or above it. */
+static const unsigned char *next_node(const unsigned char *node, const unsigned char *top) {
+    const unsigned char *next;
+    memcpy(&next,node+0x20,sizeof(next));
+    while (!next && node && node!=top) {
+        memcpy(&next,node+0x18,sizeof(next));
+        if (!next) memcpy(&node,node+0x10,sizeof(node));
+    }
+    return next;
+}
+static const unsigned char *photo_menu(void) {
+    static const unsigned char *_Atomic known;
+    const unsigned char *root, *node=known;
+    if (!runtime_wipeout_photo_open()) return known=NULL; /* another race can have another one */
+    if (node && is_photo_menu(node)) return node;
+    memcpy(&root,image+0xaf1a88,sizeof(root));
+    node=root;
+    for (int i=0; node && i<20000; i++) {
+        if (!runtime_memory_is_mapped((uintptr_t)node,0x140)) break; /* the game changes its menus */
+        if (node!=root && is_photo_menu(node)) return known=node;
+        node=next_node(node,root);
+    }
+    return known=NULL;
+}
+/* The row selected in it, 0 camera to 7 focus, -1 when not known. The menu counts all of its items,
+ * and these are those of the rows. */
+int runtime_wipeout_photo_row(void) {
+    static const int items[]={3,13,23,131,140,248,257,365};
+    const unsigned char *menu=photo_menu();
+    if (!menu) return -1;
+    const int item=*(const volatile int *)(const void *)(menu+0x138);
+    for (int i=0; i<8; i++)
+        if (items[i]==item) return i;
+    return -1;
+}
+/* Whether an option's text is this value: the same text, or the same number. */
+static int is_value(const char *text, const char *value) {
+    char *text_end, *value_end;
+    const float a=strtof(text,&text_end), b=strtof(value,&value_end);
+    return value_end!=value ? text_end!=text && a==b : !strncmp(text,value,16);
+}
+/* Selects the option with this value in a row of the menu, as the game's 0x3e2b90 does: the option's
+ * mark, and its number and value in the row. */
+static int select_photo_option(unsigned char *row, const char *value) {
+    unsigned char *list, *option, *found=NULL, *old=NULL;
+    const char *found_value=NULL;
+    int number=0, found_number=0, flags;
+    if (!runtime_memory_is_mapped((uintptr_t)row,0x120)) return 0;
+    memcpy(&list,row+0x110,sizeof(list));
+    if (!list || !runtime_memory_is_mapped((uintptr_t)list,0x28)) return 0;
+    memcpy(&option,list+0x20,sizeof(option));
+    for (int i=0; option && i<1000; i++) {
+        const char *text;
+        if (!runtime_memory_is_mapped((uintptr_t)option,0x88)) return 0;
+        memcpy(&flags,option+0x60,sizeof(flags));
+        memcpy(&text,option+0x80,sizeof(text));
+        if (flags&0x2000) {
+            if (!text || !runtime_memory_is_mapped((uintptr_t)text,16)) return 0;
+            if (flags&0x200) old=option;
+            if (!found && is_value(text,value)) found=option, found_number=number, found_value=text;
+            number++;
+        }
+        memcpy(&option,option+0x18,sizeof(option));
+    }
+    if (!found) return 0;
+    if (old) {
+        memcpy(&flags,old+0x60,sizeof(flags));
+        flags&=~0x200;
+        memcpy(old+0x60,&flags,sizeof(flags));
+    }
+    memcpy(&flags,found+0x60,sizeof(flags));
+    flags|=0x200;
+    memcpy(found+0x60,&flags,sizeof(flags));
+    memcpy(row+0x118,&found_number,sizeof(found_number));
+    memcpy(row+0xe0,&found_value,sizeof(found_value));
+    return 1;
+}
+/* The name of a node that is a list or a slider, those the game selects options in with 0x3e2b90, else
+ * NULL. */
+static const char *photo_row_name(const unsigned char *node) {
+    const unsigned char *table, *select;
+    const char *name;
+    memcpy(&table,node,sizeof(table));
+    if ((uintptr_t)table-(uintptr_t)image>image_size-0x88) return NULL; /* the tables are in the image */
+    memcpy(&select,table+0x80,sizeof(select));
+    memcpy(&name,node+0xb8,sizeof(name));
+    return select==image+0x3e2b90 && name && runtime_memory_is_mapped((uintptr_t)name,32) ? name : NULL;
+}
+/* Puts photo mode's settings and the camera's roll back to those of the first time: the game keeps
+ * them, and takes the settings from its menu's rows in every frame. 0 when the menu is not known yet. */
+int runtime_wipeout_reset_photo_settings(void) {
+    static const struct { const char *name, *value; } rows[]={
+        {"Photo Hud Display","FE_OFF"}, {"Exposure","50"}, {"Photo Use MB","FE_ON"}, {"Shutter Speed","70"},
+        {"Photo Use DOF","FE_ON"}, {"DOF Aperture","40"}, {"DOF Focus Distance","5"}};
+    const unsigned char *menu=photo_menu();
+    const int count=sizeof(rows)/sizeof(rows[0]);
+    int set=0;
+    if (!menu) return 0;
+    runtime_wipeout_set_photo_roll(0);
+    const unsigned char *node=menu;
+    for (int i=0; node && i<20000 && runtime_memory_is_mapped((uintptr_t)node,0x140); i++) {
+        const char *name=photo_row_name(node);
+        for (int k=0; name && k<count; k++)
+            if (!strncmp(name,rows[k].name,32))
+                set+=select_photo_option((unsigned char *)(uintptr_t)node,rows[k].value);
+        node=next_node(node,menu);
+    }
+    if (set!=count) fprintf(stderr,"photo mode: %d of %d settings reset\n",set,count);
+    return 1;
+}
+/* The team of the ship photo mode looks at, as the game names it in its files ("AG_Systems",
+ * "Feisar2048_S"), NULL when not known. */
+const char *runtime_wipeout_photo_ship(void) {
+    const unsigned char *camera=photo_camera(), *race, *ship, *ships[8];
+    const char *team;
+    if (!camera || !runtime_wipeout_photo_open()) return NULL;
+    memcpy(&race,image+0xa78e98,sizeof(race));
+    memcpy(&ship,camera+0x3c8,sizeof(ship));
+    if (!race || !ship) return NULL;
+    memcpy(ships,race+0x17888,sizeof(ships));
+    for (int i=0; i<8; i++) {
+        if (ships[i]!=ship) continue;
+        memcpy(&team,ship+0x75e0,sizeof(team));
+        return runtime_memory_is_mapped((uintptr_t)team,32) && memchr(team,0,32) ? team : NULL;
+    }
+    return NULL;
 }
 static size_t page_size;
 typedef struct { uint64_t base, size, init, tls_address, tls_memsz, tls_filesz, tls_module; } LinkedModule;
