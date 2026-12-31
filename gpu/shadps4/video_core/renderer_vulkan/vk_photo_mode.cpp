@@ -16,13 +16,15 @@ PhotoMode::PhotoMode(const Instance& instance, Scheduler& scheduler,
                      VideoCore::TextureCache& texture_cache_, VideoCore::BufferCache& buffer_cache,
                      Runtime& runtime)
     : texture_cache{texture_cache_}, light{instance, scheduler, texture_cache_, buffer_cache, runtime},
-      depth{instance, scheduler, runtime}, guide{instance, scheduler, runtime} {}
+      depth{instance, scheduler, runtime}, guide{instance, scheduler, runtime},
+      keep{instance, scheduler, runtime} {}
 
 void PhotoMode::OnFinishedScene() {
     if (PhotoPage::ShowsLights() && !shot.Active() && scene.depth && scene.camera) {
         depth.Read(texture_cache.GetImage(scene.depth), *scene.camera);
     }
     light.Apply(scene, shot.Active());
+    KeepShip();
     const bool guides = PhotoPage::ShowsFocus() && !shot.Active();
     if (std::exchange(guided, guides) != guides && !shot.Active()) {
         PhotoPicture::Restart();
@@ -30,6 +32,20 @@ void PhotoMode::OnFinishedScene() {
     if (guides && scene.color && scene.distance && scene.blur.strength > 0.0f) {
         guide.Render(texture_cache.GetImage(scene.color), texture_cache.GetImage(scene.distance), scene.blur,
                      PhotoLight::Brightest());
+    }
+}
+
+void PhotoMode::KeepShip() {
+    int all = 0;
+    const int count = runtime_wipeout_photo_frames(&all);
+    // Up to 100 % the picture is as the game makes it.
+    const bool blends = PhotoPage::WantedShutter() > 100 && runtime_wipeout_photo_moment() > 0.0f;
+    const auto step = keeping.OnScene(blends, count, all);
+    Photo::Vec3 ship;
+    if (step != Photo::Keeping::Step::None && scene.color && scene.distance && scene.depth && scene.camera &&
+        runtime_wipeout_photo_ship_place(ship.data())) {
+        keep.Render(texture_cache.GetImage(scene.color), texture_cache.GetImage(scene.distance),
+                    texture_cache.GetImage(scene.depth), *scene.camera, ship, step == Photo::Keeping::Step::Start);
     }
 }
 
@@ -41,6 +57,7 @@ void PhotoMode::OnFrame(u32 surfaces, u32 pending) {
         PhotoPage::Clear();
         if (was_active) {
             light.Close();
+            keep.Release();
         }
     }
     PhotoPage::SetScene(scene.camera);

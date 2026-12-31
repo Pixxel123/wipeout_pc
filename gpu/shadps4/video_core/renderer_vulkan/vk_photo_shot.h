@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace Vulkan::Photo {
@@ -105,6 +106,25 @@ private:
     enum class State { Idle, Begin, Blending, Taking };
     State state = State::Idle;
     int part = 0, settled = 0, frames = 0;
+};
+
+/// Which frames of the game's picture the ship is kept solid in (vk_photo_keep.h). The game's thread, whose
+/// numbers these are, is a few frames ahead of the scene.
+class Keeping {
+public:
+    enum class Step { None, Start, Keep };
+
+    /// For each scene. `blends`: the game takes more frames, `count` of `all` so far.
+    Step OnScene(bool blends, int count, int all) noexcept {
+        left = blends ? Ahead : count >= all && left > 0 ? left - 1 : 0;
+        const bool first = !std::exchange(keeps, left > 0) || count <= Ahead;
+        return !keeps ? Step::None : first ? Step::Start : Step::Keep;
+    }
+
+private:
+    static constexpr int Ahead = 4;
+    int left = 0; ///< scenes, once the game has all
+    bool keeps = false;
 };
 
 /// A photo is being taken: the presenter's picture is to have the size of the game's.
