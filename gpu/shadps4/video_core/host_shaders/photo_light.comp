@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // wipeout: up to eight lamps, round or with a beam, placed in photo mode, added to the finished linear scene colour
-// before the game's exposure and bloom, and the level of the game's own light. The normal comes from the
-// depth of the neighbouring pixels, and the surface colour is guessed from the lit one.
+// before the game's exposure and bloom, and the level of the game's own light. The scene's shaders
+// write their normal and shine for it (photo_material_pass.cpp); where they could not, the normal
+// comes from the depth of the neighbouring pixels and the surface is matt. The surface colour is
+// guessed from the lit one.
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
 
@@ -10,26 +12,30 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #ifdef DEPTH_MS
 // Photo mode draws its scene with four samples a pixel; the first stands for the pixel.
 layout(binding = 0) uniform texture2DMS depth_tex;
+layout(binding = 3) uniform texture2DMS material_tex;
 #else
 layout(binding = 0) uniform texture2D depth_tex;
+layout(binding = 3) uniform texture2D material_tex;
 #endif
 layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
 
 layout(binding = 2) uniform samplerCubeArrayShadow shadow_maps; // around the lamps, world axes
-layout(binding = 4) uniform samplerCubeArrayShadow map_apart; // of the only lamp that moves
-layout(binding = 5, rgba16f) uniform image2D others_img; // the light of all lamps but `moved`
+layout(binding = 5) uniform samplerCubeArrayShadow map_apart; // of the only lamp that moves
+layout(binding = 6, rgba16f) uniform image2D others_img; // the light of all lamps but `moved`
 
+const float Paint = 0.5;     // the least shine of a ship, most of them matt in the game
 const float HalfWhite = 0.3; // the scene brightness at which a surface counts as half white
 
 struct Lamp {
     vec4 position;     // from the camera, in the world's axes; w: range
-    vec4 color;
+    vec4 color;        // w: how much of Shine() a surface has that shines in the game
     vec2 shadow_param; // its map's depth = x + y / distance along the face's axis; 0: no shadows
+    int lights;        // 0: everything, 1: the ships, 2: all but them
     float inner;       // the cosine at which the beam starts to fade
     vec4 direction;    // of the beam; w: the cosine at which it ends
 };
 
-layout(binding = 3, std140) uniform Constants { // vk_photo_light.cpp
+layout(binding = 4, std140) uniform Constants { // vk_photo_light.cpp
     Lamp lamps[8];
     vec4 axes[3];     // the camera's right, up and forward in the world
     vec2 view_scale;  // camera x and y at distance 1 for clip 1
@@ -72,6 +78,30 @@ float Reached(int lamp, int map, vec3 centre, vec3 normal) {
     const float axis = max(along.x, max(along.y, along.z));
     const float depth = param.x + param.y / axis;
     return map == apart ? texture(map_apart, vec4(ray, 0.0), depth) : texture(shadow_maps, vec4(ray, float(map)), depth);
+}
+
+// The shine of a painted or polished surface (GGX, clear coat: 4% straight on, all of it at a
+// glancing angle), against a white matt one.
+float Shine(vec3 normal, vec3 to_light, vec3 to_eye) {
+    const float alpha2 = 0.0081; // roughness 0.3
+    const vec3 middle = normalize(to_light + to_eye);
+    const float nl = max(dot(normal, to_light), 0.0);
+    const float nv = max(dot(normal, to_eye), 1e-3);
+    const float nm = max(dot(normal, middle), 0.0);
+    const float d = nm * nm * (alpha2 - 1.0) + 1.0;
+    const float masking = nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2) +
+                          nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2);
+    const float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(to_eye, middle), 0.0), 5.0);
+    return alpha2 / (d * d) * 0.5 / max(masking, 1e-4) * fresnel;
+}
+
+// The normal from its place on the square.
+vec3 Unfold(vec2 square) {
+    const vec2 p = square * 2.0 - 1.0;
+    vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
+    const float below = max(-n.z, 0.0);
+    n.xy += mix(vec2(below), vec2(-below), greaterThanEqual(n.xy, vec2(0.0)));
+    return normalize(n);
 }
 
 vec3 ToWorld(vec3 v) {
@@ -124,8 +154,20 @@ void main() {
     }
     centre = place;
     normal = ToWorld(normal);
+    const vec4 material = texelFetch(material_tex, pixel, 0); // photo_material_pass.cpp
+    const int kind = int(material.w * 3.0 + 0.5);
+    const float shines = material.z;
+    const bool ship = kind >= 2;
+    vec3 smooth_normal = normal;
+    if ((kind & 1) != 0) {
+        smooth_normal = Unfold(material.xy);
+        if (dot(smooth_normal, normal) < 0.0) {
+            smooth_normal = -smooth_normal; // the back of a surface
+        }
+    }
     const vec3 lit = imageLoad(color_img, pixel).rgb;
     const vec3 surface = lit / (max(lit.r, max(lit.g, lit.b)) + HalfWhite);
+    const vec3 to_eye = normalize(-centre);
     int maps = 0; // only the lamps with shadows have one
     for (int i = 0; i < count; ++i) {
         const Lamp lamp = lamps[i];
@@ -137,8 +179,8 @@ void main() {
         const vec3 to_light = lamp.position.xyz - centre;
         const float dist2 = dot(to_light, to_light);
         const float range2 = lamp.position.w * lamp.position.w;
-        const float facing = dot(normal, to_light) * inversesqrt(max(dist2, 1e-6));
-        if (facing <= 0.0) {
+        const float facing = dot(smooth_normal, to_light) * inversesqrt(max(dist2, 1e-6));
+        if (facing <= 0.0 || (lamp.lights != 0 && (lamp.lights == 1) != ship)) {
             continue;
         }
         const float beam = Beam(lamp, to_light);
@@ -153,7 +195,9 @@ void main() {
         // Fades over the whole range, not as a real lamp: a weak light reaches as far as a strong one.
         const float end = 1.0 - edge * edge * edge * edge;
         const float fade = end * end / (1.0 + 4.0 * edge);
-        const vec3 light = surface * lamp.color.rgb * (reached * facing * fade);
+        const float polish = max(lamp.color.w * shines, ship ? Paint : 0.0);
+        const float gloss = polish * Shine(smooth_normal, normalize(to_light), to_eye);
+        const vec3 light = (surface + gloss) * lamp.color.rgb * (reached * facing * fade);
         const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
         const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
         const vec4 adds = vec4(light, max(light.r, max(light.g, light.b)) * (1.0 - least / max(most, 1e-6)));

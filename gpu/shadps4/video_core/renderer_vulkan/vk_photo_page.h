@@ -79,7 +79,7 @@ public:
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
         Type, Visibility, Brightness, InnerBeam, OuterBeam, Hue, Saturation, Range, Softness, Shadows,
-        LightRows
+        Lights, LightRows
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
@@ -433,6 +433,9 @@ private:
             break;
         case Shadows:
             turn(light.shadows);
+            break;
+        case Lights:
+            light.lights = restore ? standard.lights : (light.lights + side + 3) % 3;
             break;
         }
         if (camera && !moves_camera) {

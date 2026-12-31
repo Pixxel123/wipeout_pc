@@ -14,10 +14,14 @@ namespace Vulkan::Photo {
 inline constexpr int MaxLamps = 8;
 
 struct Lamp {
+    enum Lights : int { Everything = 0, Ships = 1, Track = 2 };
+
     std::array<float, 3> position{}; ///< in the world
     std::array<float, 3> color{};
     float range = 12.0f;
     float size = 0.3f;  ///< its radius: soft shadows
+    float shine = 0.5f; ///< of the surfaces that shine in the game, 1: polished paint
+    int lights = Everything;
     bool shadows = true;
     /// A beam: where it points in the world, and the cosines at which it starts to fade and ends.
     /// As they are here it shines everywhere.
@@ -60,6 +64,7 @@ struct Light {
     int range = 25;
     int softness = 3; ///< the lamp's radius in tenths
     bool shadows = true;
+    int lights = Lamp::Everything;
 
     /// The colour as the screen shows it.
     [[nodiscard]] Vec3 Tint() const noexcept {
@@ -85,6 +90,7 @@ struct Light {
         lamp.range = float(range);
         lamp.size = float(softness) / 10.0f;
         lamp.shadows = shadows;
+        lamp.lights = lights;
         if (type == Stage) {
             const auto cosine = [](int width) { return std::cos(float(width) * HalfDegree); };
             lamp.direction = direction;
