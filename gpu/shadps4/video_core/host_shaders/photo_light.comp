@@ -24,6 +24,7 @@ layout(binding = 5) uniform samplerCubeArrayShadow map_apart; // of the only lam
 layout(binding = 6, rgba16f) uniform image2D others_img; // the light of all lamps but `moved`
 
 const float Alpha = 0.09;    // of the shine: roughness 0.3
+const float Blur = 0.06;     // of a lamp mirrored by a hull, a metre away, as in photo_streak.comp
 const float Paint = 0.5;     // the least shine of a ship, most of them matt in the game
 const float HalfWhite = 0.3; // the scene brightness at which a surface counts as half white
 
@@ -34,8 +35,9 @@ struct Lamp {
     int lights;        // 0: everything, 1: the ships, 2: all but them
     float inner;       // the cosine at which the beam starts to fade
     vec4 direction;    // of the beam; w: the cosine at which it ends
-    vec4 half_width;   // of a panel or ring to be seen whole in this frame; w: 0: none, 1: a panel, 2: a ring
+    vec4 half_width;   // of a panel or ring; w: 0: none, 1: a panel, 2: a ring
     vec4 half_height;
+    vec4 middle;       // of all of it, where `position` is the place on it that lights this frame; w: a ball's radius
 };
 
 layout(binding = 4, std140) uniform Constants { // vk_photo_light.cpp
@@ -98,20 +100,59 @@ float Shine(vec3 normal, vec3 to_light, vec3 to_eye) {
     return alpha2 / (d * d) * 0.5 / max(masking, 1e-4) * fresnel;
 }
 
-// The shine of a whole panel or ring: that of the place on it nearest to the mirrored view, spread out
-// as the lamp is.
+// The shine of a whole lamp: that of the place on it nearest to the mirrored view, spread out as the lamp
+// is (Karis, Real Shading in Unreal Engine 4, 2013).
 float ShapeShine(Lamp lamp, vec3 normal, vec3 to_light, vec3 to_eye) {
     const vec3 across = lamp.half_width.xyz, up = lamp.half_height.xyz;
     const vec3 mirrored = reflect(-to_eye, normal), front = cross(across, up);
+    if (lamp.half_width.w == 0.0) {
+        const vec3 off = mirrored * dot(to_light, mirrored) - to_light;
+        const float ball = Alpha / (Alpha + lamp.middle.w / (2.0 * length(to_light)));
+        const vec3 nearest = to_light + off * min(lamp.middle.w / max(length(off), 1e-4), 1.0);
+        return Shine(normal, normalize(nearest), to_eye) * ball * ball;
+    }
     const float meets = dot(to_light, front) / dot(mirrored, front);
-    const vec3 seen = mirrored * (meets > 0.0 ? min(meets, 1e3) : 1e3) - to_light;
     const vec2 half_size = vec2(length(across), length(up));
+    // No place on the lamp is further away. Where the view passes it, going on for longer would have the
+    // nearest place jump from one end of the lamp to the other: a line across the track.
+    const float end = length(to_light) + length(half_size);
+    const vec3 seen = mirrored * (meets > 0.0 ? min(meets, end) : end) - to_light;
     vec2 place = vec2(dot(seen, across), dot(seen, up)) / (half_size * half_size);
     const bool ring = lamp.half_width.w > 1.5;
     place = ring ? place / max(length(place), 1e-4) : clamp(place, -1.0, 1.0);
     const vec2 spread = Alpha / (Alpha + half_size * (ring ? 3.14 : 1.0) / (2.0 * length(to_light)));
     return Shine(normal, normalize(to_light + across * place.x + up * place.y), to_eye) *
            spread.x * (ring ? 1.0 : spread.y);
+}
+
+// A lamp in a hull whose normal is known: its picture, with its own shape. The smaller it looks, the
+// brighter it is for the same light.
+float Mirrored(Lamp lamp, vec3 normal, vec3 to_light, vec3 to_eye) {
+    const vec3 across = lamp.half_width.xyz, up = lamp.half_height.xyz, way = reflect(-to_eye, normal);
+    const bool ball = lamp.half_width.w == 0.0, ring = lamp.half_width.w > 1.5;
+    const vec3 front = ball ? to_light : cross(across, up);
+    const float meets = dot(to_light, front) / dot(way, front);
+    if (!(meets > 0.0 && meets < 1e3)) {
+        return 0.0;
+    }
+    const vec3 off = way * meets - to_light;
+    const float blur = Blur * meets;
+    float shown, area;
+    if (ball || ring) {
+        const float radius = ball ? lamp.middle.w : length(across);
+        const float half_ = ball ? radius : 0.12 * radius; // a ring's tube
+        shown = clamp((half_ - abs(length(off) - (ball ? 0.0 : radius))) / blur + 0.5, 0.0, 1.0);
+        area = 3.14 * (ball ? max(radius * radius, blur * blur) : 2.0 * radius * max(2.0 * half_, blur));
+    } else {
+        const vec2 half_size = vec2(length(across), length(up));
+        const vec2 place = abs(vec2(dot(off, across), dot(off, up))) / half_size;
+        const vec2 parts = clamp((half_size - place) / blur + 0.5, 0.0, 1.0);
+        const vec2 sides = max(2.0 * half_size, vec2(blur));
+        shown = parts.x * parts.y;
+        area = sides.x * sides.y;
+    }
+    const float fresnel = min(0.04 + 0.96 * pow(1.0 - max(dot(to_eye, normal), 0.0), 5.0), 0.3);
+    return fresnel * shown * 3.14 * dot(to_light, to_light) / max(area, 1e-4);
 }
 
 // The normal from its place on the square.
@@ -215,10 +256,12 @@ void main() {
         const float end = 1.0 - edge * edge * edge * edge;
         const float fade = end * end / (1.0 + 4.0 * edge);
         const float polish = max(lamp.color.w * shines, ship ? Paint : 0.0);
-        const float gloss = polish * (lamp.half_width.w > 0.0
-                                          ? ShapeShine(lamp, smooth_normal, to_light, to_eye)
-                                          : Shine(smooth_normal, normalize(to_light), to_eye));
-        const vec3 light = (surface + gloss) * lamp.color.rgb * (reached * facing * fade);
+        // The lamp is seen whole in every frame: the game cuts off what is too bright before it
+        // blends them, so a place of it at a time would leave a faint shine.
+        const vec3 to_middle = lamp.middle.xyz - centre;
+        const float gloss = polish * (kind == 3 ? Mirrored(lamp, smooth_normal, to_middle, to_eye)
+                                                : ShapeShine(lamp, smooth_normal, to_middle, to_eye) * facing);
+        const vec3 light = (surface * facing + gloss) * lamp.color.rgb * (reached * fade);
         const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
         const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
         const vec4 adds = vec4(light, max(light.r, max(light.g, light.b)) * (1.0 - least / max(most, 1e-6)));

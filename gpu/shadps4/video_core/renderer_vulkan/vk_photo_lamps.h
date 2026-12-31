@@ -54,22 +54,63 @@ inline constexpr float HalfDegree = 0.00872665f; ///< beams are given in degrees
 
 /// A lamp as the page shows it.
 struct Light {
-    enum Type : int { Stage, Bulb, Types };
+    enum Type : int { Stage, Bulb, Softbox, RingLight, Bar, Types };
 
     int type = Stage;
     Vec3 position{};           ///< world space
-    Vec3 direction{0, 0, 1};   ///< of a stage light's beam
+    Vec3 direction{0, 0, 1};   ///< a bulb has none
     bool visible = true;
     int brightness = 35;       ///< percent
     int inner = 20, outer = 60; ///< the beam's width in degrees
     int hue = 0;         ///< degrees
     int saturation = 0;  ///< percent
-    static constexpr int Farthest = 50;
+    static constexpr int Farthest = 50, Largest = 60;
     int range = 25;
-    int softness = 3; ///< the lamp's radius in tenths
+    int size = 6;     ///< across it in tenths of a metre, or a bar's length
+    int turned = 0;   ///< softbox and bar, degrees around where they point
     bool shadows = true;
     int lights = Lamp::Everything;
 
+    [[nodiscard]] static const char* Name(int type) noexcept {
+        constexpr std::array Names{"STAGE LIGHT", "BULB", "SOFTBOX", "RING LIGHT", "LIGHT BAR"};
+        return Names[type];
+    }
+    /// A new light of a type.
+    [[nodiscard]] static Light Standard(int type) noexcept {
+        Light light;
+        light.type = type;
+        if (type == Softbox) {
+            light.size = 20;
+        } else if (type == RingLight) {
+            light.size = 20;
+            light.inner = 10;
+            light.outer = 41;
+        } else if (type == Bar) {
+            light.size = 30;
+        }
+        return light;
+    }
+    [[nodiscard]] bool HasBeam() const noexcept {
+        return type == Stage || type == RingLight;
+    }
+    [[nodiscard]] bool IsPanel() const noexcept {
+        return type == Softbox || type == Bar;
+    }
+    /// Half as wide and high as its panel or ring is, in metres.
+    [[nodiscard]] std::array<float, 2> Half() const noexcept {
+        return {float(size) / 20, type == Bar ? 0.05f : float(size) / 20};
+    }
+    /// Its own right and up. `turn`: as its panel is turned.
+    [[nodiscard]] std::array<Vec3, 2> Axes(bool turn) const noexcept {
+        const Vec3 f = type == Bulb ? Vec3{0, 0, 1} : direction;
+        const float flat = std::max(std::sqrt(f[0] * f[0] + f[2] * f[2]), 1e-4f);
+        const Vec3 r{f[2] / flat, 0, -f[0] / flat};
+        const Vec3 u{f[1] * r[2], f[2] * r[0] - f[0] * r[2], -f[1] * r[0]};
+        const float angle = turn ? float(turned) * 2 * HalfDegree : 0.0f;
+        const float c = std::cos(angle), s = std::sin(angle);
+        return {Vec3{r[0] * c + u[0] * s, r[1] * c + u[1] * s, r[2] * c + u[2] * s},
+                Vec3{u[0] * c - r[0] * s, u[1] * c - r[1] * s, u[2] * c - r[2] * s}};
+    }
     /// The colour as the screen shows it.
     [[nodiscard]] Vec3 Tint() const noexcept {
         Vec3 out;
@@ -92,10 +133,24 @@ struct Light {
             lamp.color[i] = 70.0f * level * level * linear;
         }
         lamp.range = float(range);
-        lamp.size = float(softness) / 10.0f;
         lamp.shadows = shadows;
         lamp.lights = lights;
-        if (type == Stage) {
+        if (type == Stage || type == Bulb) {
+            lamp.size = float(size) / 20;
+        } else {
+            const auto half = Half();
+            const auto axes = Axes(IsPanel());
+            lamp.shape = IsPanel() ? Lamp::Panel : Lamp::Ring;
+            for (int i = 0; i < 3; ++i) {
+                lamp.half_width[i] = axes[0][i] * half[0];
+                lamp.half_height[i] = axes[1][i] * half[1];
+            }
+        }
+        if (IsPanel()) { // to its front, less and less to the sides
+            lamp.direction = direction;
+            lamp.inner = 1.0f;
+            lamp.outer = 0.0f;
+        } else if (HasBeam()) {
             const auto cosine = [](int width) { return std::cos(float(width) * HalfDegree); };
             lamp.direction = direction;
             lamp.outer = cosine(outer);

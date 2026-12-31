@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -136,10 +137,55 @@ struct Row {
     float level = -1.0f; ///< 0 to 1: a bar
     bool arrows = true;
     std::optional<Vec3> tint;
+    int sign = -1; ///< of a type of light
     bool less = true, more = true; ///< there is a value on that side
     bool wraps = false;            ///< from the end back to the start
     bool enabled = true;
 };
+
+/// A sign for each type of light, 18 across, around the middle `x`, `y`.
+void DrawSign(const Canvas& c, float x, float y, int type) {
+    const float width = 1.8f * c.scale;
+    const auto line = [&](float x0, float y0, float x1, float y1) {
+        c.draw->AddLine(c.At(x + x0, y + y0), c.At(x + x1, y + y1), White, width);
+    };
+    const auto arc = [&](float middle_y, float radius, float from, float to) {
+        c.draw->PathArcTo(c.At(x, y + middle_y), radius * c.scale, from, to);
+        c.draw->PathStroke(White, 0, width);
+    };
+    switch (type) {
+    case Light::Stage:
+        c.draw->AddRect(c.At(x - 3, y - 3), c.At(x + 3, y + 3), White, 0.0f, 0, width);
+        line(-3, -7, 3, -7);
+        line(-3, 7, 3, 7);
+        line(-7, -3, -7, 3);
+        line(7, -3, 7, 3);
+        break;
+    case Light::Bulb:
+        arc(-2, 5, 2.2f, 7.22f);
+        line(-3, 3, 3, 3);
+        line(-2, 7, 2, 7);
+        break;
+    case Light::Softbox: {
+        const ImVec2 box[] = {c.At(x - 1, y - 7), c.At(x - 1, y + 7), c.At(x - 6, y + 2), c.At(x - 6, y - 2)};
+        c.draw->AddPolyline(box, 4, White, ImDrawFlags_Closed, width);
+        line(2.5f, -4, 6, -4);
+        line(2.5f, 0, 7, 0);
+        line(2.5f, 4, 6, 4);
+        break;
+    }
+    case Light::RingLight:
+        arc(0, 7, 2.1f, 7.33f);
+        break;
+    case Light::Bar:
+        c.draw->AddRect(c.At(x - 7, y - 2), c.At(x + 7, y + 2), White, 0.0f, 0, width);
+        for (const float at : {-4.0f, 0.0f, 4.0f}) {
+            line(at, -7, at, -5);
+            line(at, 5, at, 7);
+        }
+        break;
+    }
+}
 
 /// As the game draws its rows: a bar for the name, one for the value, the selected ones red.
 void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
@@ -167,6 +213,9 @@ void DrawRow(const Canvas& c, int line, const Row& row, bool selected) {
     c.Text(Values + 8, y, text, row.value.c_str(), 18);
     if (row.tint) {
         c.Box(right - 34, y - 4, right - 6, y + 9, Color(*row.tint));
+    }
+    if (row.sign >= 0) {
+        DrawSign(c, right - (row.tint ? 47.0f : 20.0f), y + 1, row.sign);
     }
 }
 
@@ -305,11 +354,10 @@ void DrawList(const Canvas& c) {
         const auto& light = page.Slots()[i];
         if (light) {
             row({.name = "LIGHT " + std::to_string(i + 1),
-                 .value = !light->visible               ? "OFF"
-                          : light->type == Light::Stage ? "STAGE LIGHT"
-                                                        : "BULB",
+                 .value = light->visible ? Light::Name(light->type) : "OFF",
                  .arrows = false,
-                 .tint = light->Tint()});
+                 .tint = light->Tint(),
+                 .sign = light->type});
         } else {
             row({.name = "EMPTY SLOT", .arrows = false});
         }
@@ -323,9 +371,13 @@ void DrawLight(const Canvas& c) {
     // Eight rows fit in the place of the game's list. It scrolls when the selection leaves them.
     static int first = 0;
     const auto place = [&](int row) {
-        return row - (light.type == Light::Bulb && row > Page::OuterBeam ? 2 : 0);
+        int at = 0;
+        for (int i = 0; i < row; ++i) {
+            at += Page::HasRow(light, i);
+        }
+        return at;
     };
-    const int count = place(Page::LightRows - 1) + 1, selected = place(page.Row());
+    const int count = place(Page::LightRows), selected = place(page.Row());
     first = std::clamp(std::clamp(first, selected - (ListLines - 1), selected), 0, std::max(count - ListLines, 0));
     if (first > 0) {
         c.More(203, FirstRow - 24, -1);
@@ -340,23 +392,25 @@ void DrawLight(const Canvas& c) {
             DrawRow(c, at, r, page.Row() == current);
         }
     };
-    row({.name = "TYPE", .value = light.type == Light::Stage ? "STAGE LIGHT" : "BULB"});
+    row({.name = "TYPE", .value = Light::Name(light.type), .sign = light.type});
     row({.name = "VISIBILITY", .value = light.visible ? "ON" : "OFF"});
     row({.name = "BRIGHTNESS", .value = Percent(light.brightness), .level = float(light.brightness) / 100});
-    for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
-        std::snprintf(text, sizeof(text), "%d°", width);
-        row({.name = name, .value = text, .level = float(width) / 140});
-    }
+    std::snprintf(text, sizeof(text), "%.1f M", float(light.size) / 10);
+    row({.name = "SIZE", .value = text, .level = float(light.size) / Light::Largest});
     std::snprintf(text, sizeof(text), "%d°", light.hue);
     row({.name = "HUE", .value = text, .level = float(light.hue) / 360, .tint = light.Tint(), .wraps = true});
     row({.name = "SATURATION", .value = Percent(light.saturation), .level = float(light.saturation) / 100});
     row({.name = "RANGE", .value = std::to_string(light.range) + " M", .level = float(light.range) / Light::Farthest});
-    std::snprintf(text, sizeof(text), "%.1f", float(light.softness) / 10.0f);
-    row({.name = "SOFTNESS", .value = text, .level = float(light.softness) / 20});
     row({.name = "SHADOWS", .value = light.shadows ? "ON" : "OFF"});
     row({.name = "LIGHTS",
          .value = light.lights == Lamp::Ships ? "SHIPS"
                   : light.lights == Lamp::Track ? "TRACK" : "EVERYTHING"});
+    for (const auto& [name, width] : {std::pair{"INNER BEAM", light.inner}, {"OUTER BEAM", light.outer}}) {
+        std::snprintf(text, sizeof(text), "%d°", width);
+        row({.name = name, .value = text, .level = float(width) / 140});
+    }
+    std::snprintf(text, sizeof(text), "%d°", light.turned);
+    row({.name = "ROTATE", .value = text, .level = float(light.turned + 90) / 180});
 }
 
 // Beside the buttons of the pad.
@@ -414,8 +468,8 @@ void DrawHelp(const Canvas& c) {
                                     {"RESET CAMERA", L3},         {"SWITCH TAB", L1, R1}};
     static constexpr Help used[] = {{"ADJUST LIGHT", Cross}, {"DELETE LIGHT", Square}, {"SWITCH TAB", L1, R1}};
     static constexpr Help empty[] = {{"ADD LIGHT", Cross}, {"SWITCH TAB", L1, R1}};
-    const bool stage = page.Slot() >= 0 && page.Slots()[page.Slot()]->type == Light::Stage;
-    const Help light[] = {{"MOVE LIGHT", LeftStick},    {stage ? "AIM LIGHT" : "ROTATE CAMERA", RightStick},
+    const bool aims = page.Slot() >= 0 && page.Slots()[page.Slot()]->type != Light::Bulb;
+    const Help light[] = {{"MOVE LIGHT", LeftStick},    {aims ? "AIM LIGHT" : "ROTATE CAMERA", RightStick},
                           {"NEARER / FURTHER", L2, R2}, {"MOVE THE CAMERA", R1},
                           {"LIGHT TO CAMERA", R3},      {"RESTORE DEFAULT", Square}};
     static constexpr Help view[] = {{"ROTATE CAMERA", LeftStick}, {"PAN CAMERA", LeftStick, Square},
@@ -561,6 +615,12 @@ struct Scene {
         }
         DrawLine(draw, Project(a), Project(b), color, width, unit);
     }
+    void Dot(const Vec3& at, ImU32 color, float radius) const {
+        if (const Vec3 view = camera->ToView(at); view[2] >= Near) {
+            const Spot spot = Project(view);
+            draw->AddCircleFilled({spot.x, spot.y}, radius * unit, Faded(color, InFront(spot)));
+        }
+    }
 };
 
 /// A light's icon as it looks when the camera faces it: the scene's own view stretches things towards
@@ -606,7 +666,7 @@ public:
         DrawLine(draw, Project(from), Project(to), color, width, unit);
     }
     /// Three or four corners in a row around it.
-    void Face(std::span<const Vec3> corners, ImU32 fill, ImU32 edge) const {
+    void Fill(std::span<const Vec3> corners, ImU32 fill) const {
         constexpr int Parts = 32; // each corner of a part fades by itself
         draw->PrimReserve(Parts * Parts * 6, (Parts + 1) * (Parts + 1));
         const auto first = draw->_VtxCurrentIdx;
@@ -631,9 +691,15 @@ public:
                 }
             }
         }
+    }
+    void Outline(std::span<const Vec3> corners, ImU32 edge) const {
         for (std::size_t i = 0; i < corners.size(); ++i) {
-            Line(corners[i], corners[(i + 1) % corners.size()], edge, 1.2f);
+            Line(corners[i], corners[(i + 1) % corners.size()], edge, 1.6f);
         }
+    }
+    void Face(std::span<const Vec3> corners, ImU32 fill, ImU32 edge) const {
+        Fill(corners, fill);
+        Outline(corners, edge);
     }
 
 private:
@@ -648,8 +714,8 @@ private:
     float scale, smaller, depth, cosine, sine;
 };
 
-/// Shows where a light stands, and a stage light's beam: its housing with four flaps, the inner and
-/// the outer width as rings, and a line to where it points.
+/// Shows where a light stands and points: a lamp with four loose flaps and a line. Its light widens
+/// from one outline to the next, with the inner beam, or the panel's own shape, in dots.
 void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     if (!camera) {
         return;
@@ -673,23 +739,20 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     const float in_scene = picture.height * 0.5f * camera->scale_y / std::sqrt(Dot(view, view));
     const float size = std::max(0.3f, 11.0f * unit / in_scene);
     // The light's own axes: right, up and forward.
-    const Vec3 f = light.type == Light::Stage ? light.direction : Vec3{0, 0, 1};
-    const float flat = std::max(std::sqrt(f[0] * f[0] + f[2] * f[2]), 1e-4f);
-    const Vec3 r{f[2] / flat, 0, -f[0] / flat};
-    const Vec3 u{f[1] * r[2], f[2] * r[0] - f[0] * r[2], -f[1] * r[0]};
-    const auto point = [&](float x, float y, float z) {
+    const Vec3 f = light.type == Light::Bulb ? Vec3{0, 0, 1} : light.direction;
+    const auto [r, u] = light.Axes(false);
+    const auto point = [&, &r = r, &u = u](float x, float y, float z) {
         Vec3 out = light.position;
         for (int i = 0; i < 3; ++i) {
             out[i] += r[i] * x + u[i] * y + f[i] * z;
         }
         return out;
     };
-    // The line is as long as the light reaches, and the rings stand on it.
-    const float range = float(light.range), reach = std::min(size * 8, range), cross = size * 0.6f;
-    if (light.type == Light::Stage) {
-        scene.Line(light.position, point(0, 0, range), edge, 1.2f);
-        scene.Line(point(-cross, 0, range), point(cross, 0, range), edge, 1.6f);
-        scene.Line(point(0, -cross, range), point(0, cross, range), edge, 1.6f);
+    // The line is as long as the light reaches, and what is before the lamp stands on it.
+    const float range = float(light.range), reach = std::min(size * 8, range);
+    if (light.type != Light::Bulb) {
+        scene.Line(light.position, point(0, 0, range), edge, 1.6f);
+        scene.Dot(point(0, 0, range), edge, 3.5f);
     }
     // Around the camera the rest would only be in the way.
     if (view[2] <= 0.05f || Dot(view, view) < 9.0f * size * size) {
@@ -697,36 +760,60 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
     }
     const IconView icon{draw, unit, light.position, f, size};
     if (light.type == Light::Bulb) {
-        const Vec3 top = point(0, size * 1.3f, 0), bottom = point(0, -size * 1.3f, 0);
-        const Vec3 around[] = {point(size, 0, 0), point(0, 0, size), point(-size, 0, 0), point(0, 0, -size)};
+        const Vec3 top = point(0, size * 1.5f, 0), bottom = point(0, -size * 1.5f, 0);
+        const float w = size * 0.75f;
+        const Vec3 around[] = {point(w, 0, 0), point(0, 0, w), point(-w, 0, 0), point(0, 0, -w)};
         for (int i = 0; i < 4; ++i) {
             icon.Face(std::array{top, around[i], around[(i + 1) % 4]}, fill, edge);
             icon.Face(std::array{bottom, around[i], around[(i + 1) % 4]}, fill, edge);
         }
         return;
     }
-    constexpr int Parts = 48;
-    for (const int width : {light.inner, light.outer}) {
-        const float radius = reach * std::tan(float(width) * HalfDegree);
-        Vec3 last = point(radius, 0, reach);
-        for (int i = 1; i <= Parts; ++i) {
-            const float angle = 6.2831853f * float(i) / Parts;
-            const Vec3 next = point(radius * std::cos(angle), radius * std::sin(angle), reach);
-            // The inner beam in dots.
-            if (width == light.inner && light.inner != light.outer && i % 2) {
-                last = next;
-                continue;
+    const auto axes = light.Axes(true);
+    const auto outline = [&](float x, float y, float z, bool dots) {
+        std::vector<Vec3> corners(light.IsPanel() ? 4 : dots ? 24 : 48);
+        const auto along = [&](std::size_t i, float part) {
+            const Vec3 &from = corners[i], &to = corners[(i + 1) % corners.size()];
+            return Vec3{from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part, from[2] + (to[2] - from[2]) * part};
+        };
+        const auto length = [&](std::size_t i) {
+            const Vec3 &from = corners[i], to = along(i, 1);
+            return std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+        };
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const float angle = 6.2831853f * (float(i) + 0.5f) / float(corners.size());
+            // A panel's four corners are the ones of a circle around it.
+            const float across = std::cos(angle) * x * (light.IsPanel() ? 1.4142136f : 1.0f);
+            const float upward = std::sin(angle) * y * (light.IsPanel() ? 1.4142136f : 1.0f);
+            corners[i] = point(0, 0, z);
+            for (int k = 0; k < 3; ++k) {
+                corners[i][k] += axes[0][k] * across + axes[1][k] * upward;
             }
-            icon.Line(last, next, edge, 1.6f);
-            if (width == light.outer && i % (Parts / 4) == 0) {
-                icon.Line(light.position, next, Color(light.Tint(), alpha / 2), 1.0f);
-            }
-            last = next;
         }
+        if (!dots) {
+            icon.Outline(corners, edge);
+            return;
+        }
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const int count = light.IsPanel() ? std::max(int(length(i) / (size * 0.5f)), 1) : 1;
+            for (int dot = 0; dot < count; ++dot) {
+                const float part = float(dot) / float(count);
+                icon.Line(along(i, part), along(i, part + size * 0.08f / length(i)), edge, 3.0f);
+            }
+        }
+    };
+    // As much larger as the icon is.
+    const float x = light.Half()[0] * size / 0.3f, y = light.Half()[1] * size / 0.3f;
+    const float inner = std::tan(float(light.inner) * HalfDegree), outer = std::tan(float(light.outer) * HalfDegree);
+    for (const float z : {reach * 0.35f, reach}) {
+        light.IsPanel() ? outline(x + z * 0.12f, y + z * 0.12f, z, false) : outline(z * outer, z * outer, z, false);
+    }
+    if (light.IsPanel() || light.inner != light.outer) {
+        light.IsPanel() ? outline(x, y, reach, true) : outline(reach * inner, reach * inner, reach, true);
     }
     // The housing, the beam leaves it at the light's position. Only the sides that are seen are drawn,
     // each in its own shade, and the flaps before it when they are behind it.
-    const float back = -size * 2.2f, flap = size * 1.1f, open = size * 1.7f;
+    const float back = -size * 2.2f;
     // Its corners in a row around it.
     const float corner_x[] = {-size, size, size, -size, -size}, corner_y[] = {-size, -size, size, size, -size};
     const Vec3 middle = point(0, 0, back * 0.5f);
@@ -741,17 +828,21 @@ void DrawIcon(ImDrawList* draw, const Light& light, float unit) {
             for (float& part : tint) {
                 part *= shade;
             }
-            icon.Face(corners, Color(tint, light.visible ? 235 : 100), edge);
+            icon.Face(corners, Color(tint, light.visible ? 160 : 70), edge);
         }
     };
     const auto flaps = [&] {
         for (int i = 0; i < 4; ++i) {
-            const float x0 = corner_x[i], y0 = corner_y[i], x1 = corner_x[i + 1], y1 = corner_y[i + 1];
-            const bool level = y0 == y1; // a flap opens to its own side only
-            const auto outside = [&](float x, float y) {
-                return level ? point(x, y / size * open, flap) : point(x / size * open, y, flap);
+            // `along` its side of the lamp, `out` from the lamp's middle.
+            const auto at = [&](float along, float out, float z) {
+                return i % 2 ? point((i == 1 ? out : -out) * size, along * size, z * size)
+                             : point(along * size, (i == 2 ? out : -out) * size, z * size);
             };
-            icon.Face(std::array{point(x0, y0, 0), point(x1, y1, 0), outside(x1, y1), outside(x0, y0)}, fill, edge);
+            const std::array flap{at(-1, 2.4f, 1.4f), at(1, 2.4f, 1.4f), at(1, 1.6f, 0.5f),
+                                  at(0.65f, 1.25f, 0.15f), at(-0.65f, 1.25f, 0.15f), at(-1, 1.6f, 0.5f)};
+            icon.Fill(std::array{flap[0], flap[1], flap[2], flap[5]}, fill);
+            icon.Fill(std::array{flap[5], flap[2], flap[3], flap[4]}, fill);
+            icon.Outline(flap, edge);
         }
     };
     const bool front = icon.Sees(light.position, f);

@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <vector>
 
 #include "video_core/renderer_vulkan/vk_photo_page.h"
 
@@ -327,15 +328,22 @@ int main() {
         p.Press(Square);
         assert(p.page.Slots()[0]->brightness == 35);
         p.Press(Down);
-        assert(p.page.Row() == Page::InnerBeam);
-        p.Press(Down);
+        p.Hold({.buttons = Left}, 3000); // a small lamp has sharp shadows
+        p.Hold({});
+        assert(p.page.Row() == Page::Size && Near(p.page.ToLighting().lamps[0].size, 0.1f));
+        for (int i = 0; i < 7; ++i) {
+            p.Press(Down);
+        }
+        assert(p.page.Row() == Page::OuterBeam);
         p.Hold({.buttons = Left}, 3000); // the outer beam takes the inner along
         p.Hold({});
         assert(p.page.Slots()[0]->outer == 5 && p.page.Slots()[0]->inner == 5);
-        p.Press(Down);
+        for (int i = 0; i < 6; ++i) {
+            p.Press(Up);
+        }
         p.Press(Left); // hue 355, and the white lamp gets a colour
         assert(p.page.Slots()[0]->hue == 355 && p.page.Slots()[0]->saturation == 100);
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 4; ++i) {
             p.Press(Up);
         }
         assert(p.page.Row() == Page::Type);
@@ -343,9 +351,7 @@ int main() {
         assert(p.page.Slots()[0]->type == Light::Bulb && p.page.ToLighting().lamps[0].outer < -2.5f);
         p.Press(Down);
         p.Press(Down);
-        p.Press(Down);
-        assert(p.page.Row() == Page::Hue);
-        p.Press(Up);
+        assert(p.page.Row() == Page::Brightness);
         p.Press(Up);
         assert(p.page.Row() == Page::Visibility);
         p.Press(Cross);
@@ -355,6 +361,62 @@ int main() {
         assert(p.Press(Circle) == 0 && p.page.Open() && p.page.Slot() == -1);
         p.Press(Square);
         assert(!p.page.Slots()[0] && !p.page.ToLighting().Changes());
+    }
+    { // The other types: rows of their own, and a shape that the frames of the photo fill.
+        Player p;
+        p.ToLighting();
+        p.Press(Cross);
+        using enum Page::LightRow;
+        const auto rows = [&](int type) {
+            while (p.page.Slots()[0]->type != type) {
+                p.Press(Right);
+            }
+            std::vector<int> out;
+            do {
+                p.Press(Down);
+                out.push_back(p.page.Row());
+            } while (out.back() != Page::Type);
+            // The same rows first.
+            assert(std::equal(out.begin(), out.begin() + 8, std::array{Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights}.begin()));
+            out.erase(out.begin(), out.begin() + 8);
+            return out;
+        };
+        const auto lamp = [&] { return p.page.ToLighting().lamps[0]; };
+        assert((rows(Light::Softbox) == std::vector<int>{Rotate, Type}));
+        assert(lamp().shape == Lamp::Panel && lamp().inner == 1 && lamp().outer == 0);
+        assert(Near(Dot(lamp().half_width, lamp().half_width), 1) && Near(Dot(lamp().half_height, lamp().half_height), 1));
+        assert(Near(Dot(lamp().half_width, lamp().direction), 0) && Near(Dot(lamp().half_height, lamp().direction), 0));
+        assert(Near(lamp().half_width[1], 0) && lamp().half_height[1] > 0); // level
+        assert((rows(Light::RingLight) == std::vector<int>{InnerBeam, OuterBeam, Type}));
+        assert(lamp().shape == Lamp::Ring && Near(lamp().inner, std::cos(0.0872665f)));
+        assert((rows(Light::Bar) == std::vector<int>{Rotate, Type}));
+        assert(Near(Dot(lamp().half_width, lamp().half_width), 2.25f));
+        p.Press(Up);
+        assert(p.page.Row() == Rotate);
+        p.Hold({.buttons = Right}, 5000);
+        p.Hold({});
+        assert(p.page.Slots()[0]->turned == 90 && lamp().half_width[1] > 1); // upright
+        p.Press(Square);
+        assert(p.page.Slots()[0]->turned == 0);
+
+        for (const int type : {Light::Softbox, Light::RingLight, Light::Bar}) {
+            const Light light = Light::Standard(type);
+            const Lamp shape = light.ToLamp();
+            const float w = light.Half()[0], h = light.Half()[1];
+            Vec3 mean{};
+            float most = 0;
+            for (int frame = 0; frame < 42; ++frame) {
+                const Vec3 at = OnLamp(shape, frame);
+                assert(std::abs(at[0]) <= w + 1e-4f && std::abs(at[1]) <= h + 1e-4f && at[2] == 0);
+                assert(type != Light::RingLight || std::abs(std::hypot(at[0], at[1]) - w) < 1e-4f);
+                most = std::max(most, std::abs(at[0]));
+                for (int i = 0; i < 3; ++i) {
+                    mean[i] += at[i] / 42;
+                }
+            }
+            assert(std::abs(mean[0]) < 0.08f * w && std::abs(mean[1]) < 0.08f * h && most > 0.9f * w);
+        }
+        assert(Near(OnLamp(Lamp{}, 5)[0], 0.3f * InsideLamp(5)[0]));
     }
     { // A new lamp is beside the ship, however far that is; with none in front, near the camera.
         Player p;
