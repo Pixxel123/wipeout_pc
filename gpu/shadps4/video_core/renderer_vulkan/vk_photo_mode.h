@@ -8,6 +8,7 @@
 
 #include "video_core/renderer_vulkan/vk_photo_camera.h"
 #include "video_core/renderer_vulkan/vk_photo_depth.h"
+#include "video_core/renderer_vulkan/vk_photo_guide.h"
 #include "video_core/renderer_vulkan/vk_photo_light.h"
 #include "video_core/renderer_vulkan/vk_photo_shot.h"
 
@@ -89,6 +90,8 @@ private:
     Photo::Blur next_blur;   ///< none when the game does not blur
     PhotoLight light;
     PhotoDepth depth;
+    PhotoGuide guide;
+    bool guided = false; ///< the game's current picture has it
 };
 
 } // namespace Vulkan

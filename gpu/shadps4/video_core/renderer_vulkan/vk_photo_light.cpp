@@ -54,14 +54,6 @@ struct Constants {
 };
 static_assert(sizeof(Constants) == 112 * Photo::MaxLamps + 96);
 
-/// About where the game's tone curve ends, in the scene's light. EXPOSURE is 1 in the middle.
-float Brightest() {
-    float values[5];
-    int choices[4];
-    const float exposure = runtime_wipeout_photo_settings(values, choices) ? values[4] : 1.0f;
-    return 1.6f / std::max(exposure, 0.1f);
-}
-
 /// Their light, and what of it a hull mirrors.
 constexpr vk::ImageSubresourceRange OthersLayers{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 2};
 
@@ -76,6 +68,13 @@ PhotoLight::PhotoLight(const Instance& instance_, Scheduler& scheduler_,
       streak{instance_, scheduler_, buffer_cache_, runtime_}, bokeh{instance_, scheduler_, runtime_} {}
 
 PhotoLight::~PhotoLight() = default;
+
+float PhotoLight::Brightest() {
+    float values[5];
+    int choices[4];
+    const float exposure = runtime_wipeout_photo_settings(values, choices) ? values[4] : 1.0f;
+    return 1.6f / std::max(exposure, 0.1f);
+}
 
 bool PhotoLight::WantsCasters() const noexcept {
     return shown.CastsShadows() || PhotoPage::ShowsLights();

@@ -69,6 +69,8 @@ public:
     void OnFrame(u32 surfaces, u32 pending, bool blends);
     /// Photo mode was closed.
     void Close();
+    /// About where the game's tone curve ends, in the scene's light. EXPOSURE is 1 in the middle.
+    [[nodiscard]] static float Brightest();
 
 private:
     /// Whether a lamp or the camera moves, or did a moment ago. The lamps are points then, and
