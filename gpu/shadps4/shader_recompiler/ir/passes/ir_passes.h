@@ -25,6 +25,8 @@ void LowerPhisToRegsPass(IR::Program& program);
 void DeadCodeEliminationPass(IR::Program& program);
 /// gow3: exact integers from interpolated float varyings on GPUs without manual interpolation.
 void InterpolatedIntegerPass(IR::Program& program);
+/// wipeout: the normal, the shine and the kind of a surface for photo mode's lamps.
+void PhotoMaterialPass(IR::Program& program, const RuntimeInfo& runtime_info);
 void ConstantPropagationPass(IR::BlockList& program);
 void FlattenExtendedUserdataPass(IR::Program& program);
 void ReadLaneEliminationPass(IR::Program& program);

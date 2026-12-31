@@ -93,6 +93,12 @@ struct MotionVectors {
     static constexpr u32 FlagLoad = 2;
 };
 
+/// wipeout: the surface under each pixel for the lamps of photo mode (photo_material_pass.cpp),
+/// written to an extra color attachment. The game's scene uses the first three.
+struct PhotoMaterial {
+    static constexpr u32 Output = 3; ///< color attachment index
+};
+
 struct HwLocalRuntimeInfo {
     u32 ls_stride;
 
@@ -229,6 +235,8 @@ struct HwFragmentRuntimeInfo {
     bool clip_distance_emulation{false};
     /// gow3: writes the object motion vector to MotionVectors::Output.
     bool motion_vectors{false};
+    /// wipeout: writes the surface to PhotoMaterial::Output.
+    bool photo_material{false};
     /// gow3: the pipeline shades once per sample (DB_EQAA ps_iter_samples with sample inputs,
     /// sampleShadingEnable). Without it sample-position barycentrics and sample-qualified
     /// inputs are read per pixel, as on the PS4: through SampleId or the Sample decoration
@@ -245,6 +253,7 @@ struct HwFragmentRuntimeInfo {
                dual_source_blending == other.dual_source_blending &&
                clip_distance_emulation == other.clip_distance_emulation &&
                motion_vectors == other.motion_vectors &&
+               photo_material == other.photo_material &&
                per_sample_shading == other.per_sample_shading &&
                std::ranges::equal(inputs.begin(), inputs.begin() + num_inputs, other.inputs.begin(),
                                   other.inputs.begin() + num_inputs);
