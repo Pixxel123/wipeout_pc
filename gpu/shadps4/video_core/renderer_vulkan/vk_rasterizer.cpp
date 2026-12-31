@@ -396,7 +396,7 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
     if (photo_mode->WantsScene() &&
         WipeoutScenePass(texture_cache, key.GameTargets(), cb_descs[0].first, cb_descs[2].first,
                          db_desc.first)) {
-        photo_mode->OnScene(cb_descs[0].first, db_desc.first);
+        photo_mode->OnScene(cb_descs[0].first, cb_descs[1].first, db_desc.first);
     }
     if (upscaler->Enabled() && cb_descs[0].first) {
         upscaler->OnColorTarget(cb_descs[0].first);
@@ -2415,6 +2415,11 @@ void Rasterizer::ReadPhotoConstants(const Shader::Info& stage, u32 buffer_index,
     } else if (size == Photo::ModelBufferSize && buffer_index == 0 &&
                stage.pgm_hash == Photo::ModelCaster && photo_mode->WantsCasters()) {
         std::memcpy(photo_model.emplace().data(), data, sizeof(Photo::Model));
+    } else if (stage.pgm_hash == Photo::BlurPass && buffer_index == 0 && size >= sizeof(float[4]) &&
+               photo_mode->WantsBlur()) {
+        float values[4];
+        std::memcpy(values, data, sizeof(values));
+        photo_mode->OnBlur(values);
     }
 }
 
@@ -2499,7 +2504,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
-            if ((photo_mode->WantsCamera() || photo_mode->WantsCasters()) &&
+            if ((photo_mode->WantsCamera() || photo_mode->WantsCasters() || photo_mode->WantsBlur()) &&
                 vsharp.base_address != 0 &&
                 memory->IsValidGpuMapping(vsharp.base_address, vsharp.GetSize())) {
                 ReadPhotoConstants(stage, buffer_index,

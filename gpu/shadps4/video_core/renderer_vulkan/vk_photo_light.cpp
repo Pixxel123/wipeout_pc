@@ -2,6 +2,7 @@
 #include "video_core/renderer_vulkan/vk_photo_light.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -37,7 +38,7 @@ struct Constants {
         float inner;                       ///< cosine at which the beam starts to fade
         Vec4 direction;                    ///< of the beam; w: the cosine at which it ends
         Vec4 half_width;                   ///< of a panel or ring; w: 1 a panel, 2 a ring
-        Vec4 half_height;
+        Vec4 half_height;                  ///< w: 1 light paint
         Vec4 middle;                       ///< of all of it, as position; w: a ball's radius
     };
     std::array<Lamp, Photo::MaxLamps> lamps;
@@ -61,8 +62,8 @@ float Brightest() {
     return 1.6f / std::max(exposure, 0.1f);
 }
 
-/// The light of all lamps but one.
-constexpr vk::ImageSubresourceRange OthersLayers{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+/// Their light, and what of it a hull mirrors.
+constexpr vk::ImageSubresourceRange OthersLayers{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 2};
 
 } // namespace
 
@@ -87,7 +88,7 @@ bool PhotoLight::WantsMaterials() const noexcept {
 void PhotoLight::CreatePipelines() {
     using enum vk::DescriptorType;
     static constexpr std::array Types{eSampledImage, eStorageImage, eCombinedImageSampler, eSampledImage, eUniformBuffer,
-                                      eCombinedImageSampler, eStorageImage};
+                                      eStorageImage, eCombinedImageSampler, eStorageImage};
     pass.Create(instance.GetDevice(), Types, 0, PHOTO_LIGHT_COMP, PHOTO_LIGHT_MS_COMP);
 }
 
@@ -215,7 +216,7 @@ void PhotoLight::CreateOthers(u32 width, u32 height) {
     });
     others_view = Check(device.createImageViewUnique({
         .image = vk::Image(others_image),
-        .viewType = vk::ImageViewType::e2D,
+        .viewType = vk::ImageViewType::e2DArray,
         .format = Format,
         .subresourceRange = OthersLayers,
     }));
@@ -274,6 +275,13 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
                            depth.info.size.height));
         return;
     }
+    // Without it a streak has the blur of what is behind it.
+    auto* distance = scene.distance ? &texture_cache.GetImage(scene.distance) : nullptr;
+    if (distance && (distance->info.pixel_format != vk::Format::eR16G16Sfloat ||
+                     distance->info.size.width != width || distance->info.size.height != height ||
+                     !(distance->usage_flags & vk::ImageUsageFlagBits::eStorage))) {
+        distance = nullptr;
+    }
     if (!pass.pipeline) { // a lamp in the frame the tab opened
         CreatePipelines();
     }
@@ -307,6 +315,7 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         const auto inside = moving ? Photo::Vec3{} : Photo::OnLamp(lamp, frame);
         const auto color = Photo::ColorOf(lamp, inside);
         out.half_width[3] = float(lamp.shape);
+        out.half_height[3] = lamp.paints ? 1.0f : 0.0f;
         for (int i = 0; i < 3; ++i) {
             out.half_width[i] = lamp.half_width[i];
             out.half_height[i] = lamp.half_height[i];
@@ -334,16 +343,25 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
     constants.map_apart = shadow.Apart();
     // The scene's samples become one a pixel here, as they do when the game's next pass reads it.
     runtime.SetBackingSamples(&color, 1);
+    if (distance) {
+        runtime.SetBackingSamples(distance, 1);
+    }
     const u32 depth_samples = depth.backing->num_samples;
     const auto device = instance.GetDevice();
     const vk::ImageView depth_view = PhotoCompute::View(device, depth, vk::ImageAspectFlagBits::eDepth);
     const vk::ImageView color_view = PhotoCompute::View(device, color, vk::ImageAspectFlagBits::eColor);
+    const vk::ImageView distance_view =
+        distance ? PhotoCompute::View(device, *distance, vk::ImageAspectFlagBits::eColor) : vk::ImageView{};
 
     scheduler.EndRendering();
     runtime.Transit(&depth, vk::ImageLayout::eShaderReadOnlyOptimal,
                     vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead);
-    runtime.Transit(&color, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
-                    vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
+    for (auto* image : {&color, distance}) {
+        if (image) {
+            runtime.Transit(image, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
+                            vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
+        }
+    }
     runtime.FlushBarriers();
     const vk::ImageView material_view = material.PrepareRead(width, height, depth_samples);
 
@@ -374,15 +392,17 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
                           {PhotoCompute::Sampled(depth_view), PhotoCompute::Storage(color_view),
                            {vk::DescriptorType::eCombinedImageSampler, maps}, PhotoCompute::Sampled(material_view),
                            {vk::DescriptorType::eUniformBuffer, {}, {uniforms, offset, sizeof(Constants)}},
-                           {vk::DescriptorType::eCombinedImageSampler, apart},
+                           PhotoCompute::Storage(distance_view), {vk::DescriptorType::eCombinedImageSampler, apart},
                            PhotoCompute::Storage(others_all)},
                           {}, width, height);
     });
-    streak.Render(color, color_view, depth_view, depth_samples, *camera, shown, constants.brightest);
+    streak.Render(color, distance, {color_view, depth_view, material_view, distance_view, depth_samples}, *camera,
+                  shown, constants.brightest, scene.blur.Sharp());
     Report("on");
-    scheduler.DeferOperation([device, depth_view, color_view] {
+    scheduler.DeferOperation([device, depth_view, color_view, distance_view] {
         device.destroyImageView(depth_view);
         device.destroyImageView(color_view);
+        device.destroyImageView(distance_view);
     });
 }
 

@@ -40,6 +40,8 @@ struct Lamp {
     };
     bool paints = false;
     std::array<Pose, PathSteps> way{};
+    float pivot = 0.0f; ///< where a bar is held on its way: 0 its middle, 1 the end half_width points away from
+    int segments = 1; ///< the parts of a bar of light paint, with dark lines between them
     std::array<float, 3> streak{}; ///< the light it leaves in the air on it
     /// A bar of light paint: the same for the half of it that half_width points along.
     std::array<float, 3> end_color{}, end_streak{};
@@ -84,9 +86,11 @@ struct Light {
     int lights = Lamp::Everything;
     /// Of light paint, kept while the light is of another type. The lamp stands at what is chosen of it.
     Path path;
-    int streak = 60; ///< percent
+    int streak = 35; ///< percent
     bool brush_bar = false; ///< it is painted with a light bar, not with a bulb
-    int twist = 0;          ///< the bar on its way, in half turns
+    int twist = 0;          ///< the bar on its way, in quarter turns
+    bool pivot_end = false; ///< the bar turns around its end, not around its middle
+    int segments = 1;       ///< the parts of the bar, with dark lines between them
     int end_hue = 0;        ///< of the bar's other half, degrees on from its hue
 
     [[nodiscard]] static const char* Name(int type) noexcept {
@@ -206,16 +210,27 @@ struct Light {
         }
         if (type == Paint) {
             lamp.paints = true;
+            lamp.segments = brush_bar ? segments : 1;
+            lamp.pivot = brush_bar && pivot_end ? 1.0f : 0.0f;
             const auto steps = path.Steps();
             Light at;
             at.type = LampType();
             at.size = size;
+            Vec3 along = Axes(false)[0]; // the way of the path, level
             for (int i = 0; i < PathSteps; ++i) {
                 at.position = steps[i].position;
                 at.direction = steps[i].direction;
-                at.turned = turned + twist * 180 * i / (PathSteps - 1);
+                const float degrees = float(turned) + float(twist * 90 * i) / (PathSteps - 1);
+                at.turned = int(degrees);
                 const Lamp there = at.ToLamp();
                 lamp.way[i] = {there.position, there.direction, there.half_width, there.half_height};
+                if (brush_bar) { // Its light goes to the ship, but the bar itself does not tilt towards it.
+                    Vec3 step = Plus(steps[std::min(i + 1, PathSteps - 1)].position, steps[std::max(i - 1, 0)].position, -1.0f);
+                    step[1] = 0;
+                    along = Length(step) > 1e-3f ? Unit(step) : along;
+                    const float angle = degrees * 2 * HalfDegree, half = Half()[0];
+                    lamp.way[i].half_width = Plus(Plus({}, along, std::cos(angle) * half), {0, 1, 0}, std::sin(angle) * half);
+                }
             }
         }
         return lamp;
@@ -286,7 +301,7 @@ struct Light {
 [[nodiscard]] inline Lamp OnPath(Lamp lamp, int frame, int all) noexcept {
     if (lamp.paints && all > 0) {
         const auto& pose = lamp.way[std::max(frame, 0) % all * PathSteps / all];
-        lamp.position = pose.position;
+        lamp.position = Plus(pose.position, pose.half_width, lamp.pivot);
         lamp.direction = pose.direction;
         lamp.half_width = pose.half_width;
         lamp.half_height = pose.half_height;
@@ -300,12 +315,14 @@ struct Tube {
     float radius = 0;
 };
 inline constexpr int StreakParts = 4; ///< of a streak from one step to the next
+inline constexpr float BarRadius = 0.02f; ///< as in photo_streak.comp
 inline constexpr int MaxTubes = (PathSteps - 1) * StreakParts + 1;
 /// What a lamp leaves in the air. A round one: the tubes of a band along its way. A bar: itself again
-/// and again, with a sheet from each to the next. Its radius is then how far it is to the next.
+/// and again, with a sheet from each to the next. Its radius is then how far it is to the next, but no
+/// less than that of the line where the bar starts and stops.
 [[nodiscard]] inline std::vector<Tube> StreakOf(const Lamp& lamp) {
     std::vector<Tube> tubes;
-    if (!lamp.paints || lamp.streak == Vec3{}) {
+    if (!lamp.paints) {
         return tubes;
     }
     const auto step = [&](int i) -> const Lamp::Pose& { return lamp.way[std::clamp(i, 0, PathSteps - 1)]; };
@@ -329,10 +346,10 @@ inline constexpr int MaxTubes = (PathSteps - 1) * StreakParts + 1;
     for (int i = 0; i < MaxTubes; ++i) {
         const int n = i / StreakParts;
         const Vec3 along = Unit(Mix(step(n).half_width, step(n + 1).half_width, float(i % StreakParts) / StreakParts));
-        tubes.push_back({Plus(place(i), along, -half), Plus(place(i), along, half)});
+        tubes.push_back({Plus(place(i), along, half * (lamp.pivot - 1.0f)), Plus(place(i), along, half * (lamp.pivot + 1.0f)), BarRadius});
         if (i > 0) {
             Tube& last = tubes[i - 1];
-            last.radius = std::max(Length(Plus(tubes[i].from, last.from, -1.0f)), Length(Plus(tubes[i].to, last.to, -1.0f)));
+            last.radius = std::max({BarRadius, Length(Plus(tubes[i].from, last.from, -1.0f)), Length(Plus(tubes[i].to, last.to, -1.0f))});
         }
     }
     return tubes;

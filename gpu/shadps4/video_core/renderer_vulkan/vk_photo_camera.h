@@ -3,6 +3,7 @@
 // tests/test_photo_camera.cpp runs without a device.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <optional>
@@ -11,6 +12,19 @@ namespace Vulkan::Photo {
 
 /// The first pass reading the finished scene colour, before the exposure and the bloom.
 inline constexpr unsigned long long SceneReader = 0x4f6cc41b;
+
+/// The pass that blurs the picture for the depth of field, and its constants: 16 bytes in buffer 0.
+inline constexpr unsigned long long BlurPass = 0x5da8063a;
+struct Blur {
+    float strength{}, focus{}; ///< 0: none
+    float beyond{}, before{};  ///< how far from the focus all is still sharp
+
+    /// A distance that looks sharp but is a little before the focus, or the game's red line for it would
+    /// be drawn all over what has it. 0: nothing is blurred.
+    [[nodiscard]] float Sharp() const noexcept {
+        return strength > 0 ? std::max(focus - before - 0.05f * focus / strength, 0.5f * focus) : 0.0f;
+    }
+};
 
 using Vec3 = std::array<float, 3>;
 

@@ -38,7 +38,9 @@ public:
     /// Photo mode's scene in this frame, as far as it is known.
     struct Scene {
         VideoCore::ImageId color{}, depth{};
+        VideoCore::ImageId distance{}; ///< from the camera, for the depth of field
         std::optional<Photo::Camera> camera;
+        Photo::Blur blur; ///< the depth of field of the last frame
     };
     /// Before the pass that reads the finished scene. `takes_photo`: a photo is being taken.
     void Apply(const Scene& scene, bool takes_photo);

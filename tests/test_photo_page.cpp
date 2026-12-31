@@ -408,12 +408,41 @@ int main() {
         p.Press(Down);
         assert(p.page.Row() == Twist);
         const Lamp upright = lamp();
-        assert(upright.way[0].half_width[1] > 0.8f && upright.way[41].half_width[1] > 0.8f);
+        for (const auto& pose : upright.way) {
+            assert(Near(pose.half_width[1], 1)); // also where it looks down at the ship
+        }
+        p.Press(Right);
         p.Press(Right); // half a turn on its way
         assert(lamp().way[0] == upright.way[0] && Length(Plus(lamp().way[41].half_width, upright.way[41].half_width)) < 1e-3f);
         assert(std::abs(lamp().way[20].half_width[1]) < 0.1f);
         p.Press(Square);
         assert(p.page.Slots()[0]->twist == 0);
+        p.Press(Down);
+        assert(p.page.Row() == Pivot && lamp().pivot == 0);
+        const auto middle = StreakOf(lamp());
+        p.Press(Right); // held at its end: that is on the path, and all of the bar beyond it
+        const auto ends = StreakOf(lamp());
+        for (std::size_t i = 0; i < ends.size(); ++i) {
+            const Vec3 held = Mix(middle[i].from, middle[i].to, 0.5f);
+            assert(Length(Plus(ends[i].from, held, -1.0f)) < 1e-3f && Near(Length(Plus(ends[i].to, held, -1.0f)), 2));
+        }
+        const Lamp first = OnPath(lamp(), 0, 42);
+        assert(Length(Plus(first.position, Mix(ends[0].from, ends[0].to, 0.5f), -1.0f)) < 1e-3f);
+        p.Press(Square);
+        assert(!p.page.Slots()[0]->pivot_end);
+        Light still = *p.page.Slots()[0]; // turned in one place: its ends move all the same
+        still.path.points.resize(1);
+        still.twist = 4;
+        const auto turned = StreakOf(still.ToLamp());
+        assert(Near(Length(Plus(turned[0].from, turned[0].to, -1.0f)), 2) && turned[0].radius > 0.03f);
+        assert(Length(Plus(Mix(turned[0].from, turned[0].to, 0.5f), Mix(turned[80].from, turned[80].to, 0.5f), -1.0f)) < 1e-3f);
+        p.Press(Down);
+        assert(p.page.Row() == Segments && lamp().segments == 1);
+        p.Press(Right);
+        p.Press(Right);
+        assert(lamp().segments == 3);
+        p.Press(Square);
+        assert(lamp().segments == 1);
         p.Press(Down);
         assert(p.page.Row() == EndHue && lamp().end_color == lamp().color && lamp().end_streak == lamp().streak);
         p.Press(Left); // the other half in another colour
@@ -521,13 +550,13 @@ int main() {
         }
         assert(least > 0.7f * most && apart(place(0), path().points.front().position) < most);
         assert(apart(place(41), path().points.back().position) < most);
-        // The streak goes along it; without one, or for another lamp, there is none.
+        // The streak goes along it. The ships mirror one that is not seen; another lamp has none.
         const auto tubes = StreakOf(painted);
         assert(tubes.size() == MaxTubes - 1 && tubes[0].from == place(0) && tubes[MaxTubes - 2].to == place(41));
         assert(tubes[7].to == tubes[8].from && tubes[4 * StreakParts].from == place(4));
         Light other = light();
         other.streak = 0;
-        assert(StreakOf(other.ToLamp()).empty() && StreakOf(Light{}.ToLamp()).empty());
+        assert(other.ToLamp().streak == Vec3{} && StreakOf(other.ToLamp()).size() == tubes.size() && StreakOf(Light{}.ToLamp()).empty());
         other.streak = 100;
         other.brush_bar = true;
         other.size = 20;
@@ -556,7 +585,7 @@ int main() {
         assert(!p.page.EditsPath() && p.page.Slot() == 0 && path().chosen == Path::All);
         p.Press(Down);
         p.Press(Left);
-        assert(light().streak == 55 && lamp().streak[0] > 0);
+        assert(light().streak == 30 && lamp().streak[0] > 0);
         p.Press(Down);
         p.Press(Right);
         p.Press(Up);

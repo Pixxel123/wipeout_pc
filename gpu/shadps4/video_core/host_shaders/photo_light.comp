@@ -6,6 +6,7 @@
 // guessed from the lit one.
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
+#extension GL_GOOGLE_include_directive : require
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -18,14 +19,17 @@ layout(binding = 0) uniform texture2D depth_tex;
 layout(binding = 3) uniform texture2D material_tex;
 #endif
 layout(binding = 1, r11f_g11f_b10f) uniform image2D color_img;
+layout(binding = 5, rg16f) uniform image2D distance_img; // x: from the camera, for the depth of field
 
 layout(binding = 2) uniform samplerCubeArrayShadow shadow_maps; // around the lamps, world axes
-layout(binding = 5) uniform samplerCubeArrayShadow map_apart; // of the only lamp that moves
-layout(binding = 6, rgba16f) uniform image2D others_img; // the light of all lamps but `moved`
+layout(binding = 6) uniform samplerCubeArrayShadow map_apart; // of the only lamp that moves
+layout(binding = 7, rgba16f) uniform image2DArray others_img; // the light of all lamps but `moved`: two layers
 
 const float Alpha = 0.09;    // of the shine: roughness 0.3
 const float Blur = 0.06;     // of a lamp mirrored by a hull, a metre away, as in photo_streak.comp
+const float MattAlpha = 0.3; // the same for a matt track: wide and weak, clear from low down only
 const float Paint = 0.5;     // the least shine of a ship, most of them matt in the game
+const float Ground = 0.3;    // and of the track
 const float HalfWhite = 0.3; // the scene brightness at which a surface counts as half white
 
 struct Lamp {
@@ -36,7 +40,7 @@ struct Lamp {
     float inner;       // the cosine at which the beam starts to fade
     vec4 direction;    // of the beam; w: the cosine at which it ends
     vec4 half_width;   // of a panel or ring; w: 0: none, 1: a panel, 2: a ring
-    vec4 half_height;
+    vec4 half_height;  // w: 1: light paint
     vec4 middle;       // of all of it, where `position` is the place on it that lights this frame; w: a ball's radius
 };
 
@@ -62,12 +66,7 @@ vec3 ViewPosition(ivec2 pixel) {
     return vec3(clip.x * view_scale.x, -clip.y * view_scale.y, 1.0) * distance_;
 }
 
-// Along each axis the neighbour closer in depth: the other may lie on another surface.
-vec3 Slope(ivec2 pixel, vec3 centre, ivec2 step_) {
-    const vec3 next = ViewPosition(pixel + step_) - centre;
-    const vec3 last = centre - ViewPosition(pixel - step_);
-    return abs(next.z) < abs(last.z) ? next : last;
-}
+#include "photo_surface.h"
 
 // 1 where nothing stands between the lamp and the surface.
 float Reached(int lamp, int map, vec3 centre, vec3 normal) {
@@ -87,8 +86,8 @@ float Reached(int lamp, int map, vec3 centre, vec3 normal) {
 
 // The shine of a painted or polished surface (GGX, clear coat: 4% straight on, all of it at a
 // glancing angle), against a white matt one.
-float Shine(vec3 normal, vec3 to_light, vec3 to_eye) {
-    const float alpha2 = Alpha * Alpha;
+float Shine(vec3 normal, vec3 to_light, vec3 to_eye, float alpha) {
+    const float alpha2 = alpha * alpha;
     const vec3 middle = normalize(to_light + to_eye);
     const float nl = max(dot(normal, to_light), 0.0);
     const float nv = max(dot(normal, to_eye), 1e-3);
@@ -102,14 +101,14 @@ float Shine(vec3 normal, vec3 to_light, vec3 to_eye) {
 
 // The shine of a whole lamp: that of the place on it nearest to the mirrored view, spread out as the lamp
 // is (Karis, Real Shading in Unreal Engine 4, 2013).
-float ShapeShine(Lamp lamp, vec3 normal, vec3 to_light, vec3 to_eye) {
+float ShapeShine(Lamp lamp, vec3 normal, vec3 to_light, vec3 to_eye, float alpha) {
     const vec3 across = lamp.half_width.xyz, up = lamp.half_height.xyz;
     const vec3 mirrored = reflect(-to_eye, normal), front = cross(across, up);
     if (lamp.half_width.w == 0.0) {
         const vec3 off = mirrored * dot(to_light, mirrored) - to_light;
-        const float ball = Alpha / (Alpha + lamp.middle.w / (2.0 * length(to_light)));
+        const float ball = alpha / (alpha + lamp.middle.w / (2.0 * length(to_light)));
         const vec3 nearest = to_light + off * min(lamp.middle.w / max(length(off), 1e-4), 1.0);
-        return Shine(normal, normalize(nearest), to_eye) * ball * ball;
+        return Shine(normal, normalize(nearest), to_eye, alpha) * ball * ball;
     }
     const float meets = dot(to_light, front) / dot(mirrored, front);
     const vec2 half_size = vec2(length(across), length(up));
@@ -120,8 +119,8 @@ float ShapeShine(Lamp lamp, vec3 normal, vec3 to_light, vec3 to_eye) {
     vec2 place = vec2(dot(seen, across), dot(seen, up)) / (half_size * half_size);
     const bool ring = lamp.half_width.w > 1.5;
     place = ring ? place / max(length(place), 1e-4) : clamp(place, -1.0, 1.0);
-    const vec2 spread = Alpha / (Alpha + half_size * (ring ? 3.14 : 1.0) / (2.0 * length(to_light)));
-    return Shine(normal, normalize(to_light + across * place.x + up * place.y), to_eye) *
+    const vec2 spread = alpha / (alpha + half_size * (ring ? 3.14 : 1.0) / (2.0 * length(to_light)));
+    return Shine(normal, normalize(to_light + across * place.x + up * place.y), to_eye, alpha) *
            spread.x * (ring ? 1.0 : spread.y);
 }
 
@@ -144,24 +143,15 @@ float Mirrored(Lamp lamp, vec3 normal, vec3 to_light, vec3 to_eye) {
         shown = clamp((half_ - abs(length(off) - (ball ? 0.0 : radius))) / blur + 0.5, 0.0, 1.0);
         area = 3.14 * (ball ? max(radius * radius, blur * blur) : 2.0 * radius * max(2.0 * half_, blur));
     } else {
-        const vec2 half_size = vec2(length(across), length(up));
-        const vec2 place = abs(vec2(dot(off, across), dot(off, up))) / half_size;
-        const vec2 parts = clamp((half_size - place) / blur + 0.5, 0.0, 1.0);
+        const vec2 half_size = max(vec2(length(across), length(up)), 1e-4);
+        const vec2 beside = abs(vec2(dot(off, across), dot(off, up))) / half_size; // of its middle, in metres
+        const vec2 parts = clamp((half_size - beside) / blur + 0.5, 0.0, 1.0);
         const vec2 sides = max(2.0 * half_size, vec2(blur));
         shown = parts.x * parts.y;
         area = sides.x * sides.y;
     }
     const float fresnel = min(0.04 + 0.96 * pow(1.0 - max(dot(to_eye, normal), 0.0), 5.0), 0.3);
     return fresnel * shown * 3.14 * dot(to_light, to_light) / max(area, 1e-4);
-}
-
-// The normal from its place on the square.
-vec3 Unfold(vec2 square) {
-    const vec2 p = square * 2.0 - 1.0;
-    vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
-    const float below = max(-n.z, 0.0);
-    n.xy += mix(vec2(below), vec2(-below), greaterThanEqual(n.xy, vec2(0.0)));
-    return normalize(n);
 }
 
 vec3 ToWorld(vec3 v) {
@@ -186,32 +176,27 @@ void main() {
     vec3 centre = ViewPosition(pixel);
     // Most pixels are out of every lamp's beam: they stay as they are, and need no surface.
     const vec3 place = ToWorld(centre);
-    // w: how much of it is from coloured lamps, times their saturation
-    vec4 added = others == 2 ? imageLoad(others_img, pixel) : vec4(0.0);
+    vec4 added = vec4(0.0); // w: how much of it is from coloured lamps, times their saturation
+    vec2 mirrored = vec2(0.0); // lamps seen in the surface: 1 / how far behind it times their light, and that
+    if (others == 2) {
+        added = imageLoad(others_img, ivec3(pixel, 0));
+        mirrored = imageLoad(others_img, ivec3(pixel, 1)).xy;
+    }
     bool near = scene != 1.0 || added != vec4(0.0);
     for (int i = 0; i < count && !near; ++i) {
         near = (others != 2 || i == moved) && Beam(lamps[i], lamps[i].position.xyz - place) > 0.0;
     }
     vec4 added_others = vec4(0.0);
+    vec2 mirrored_others = vec2(0.0);
     if (!near) {
         if (others == 1) {
-            imageStore(others_img, pixel, added_others);
+            imageStore(others_img, ivec3(pixel, 0), added_others);
+            imageStore(others_img, ivec3(pixel, 1), vec4(0.0));
         }
         return;
     }
-    // At the frame's edge both neighbours can be the pixel itself.
-    const bvec2 low = lessThan(pixel, ivec2(1)), high = greaterThanEqual(pixel, size - 1);
-    const vec3 dx = low.x ? ViewPosition(pixel + ivec2(1, 0)) - centre
-                  : high.x ? centre - ViewPosition(pixel - ivec2(1, 0))
-                           : Slope(pixel, centre, ivec2(1, 0));
-    const vec3 dy = low.y ? ViewPosition(pixel + ivec2(0, 1)) - centre
-                  : high.y ? centre - ViewPosition(pixel - ivec2(0, 1))
-                           : Slope(pixel, centre, ivec2(0, 1));
-    vec3 normal = cross(dx, dy);
-    normal *= inversesqrt(max(dot(normal, normal), 1e-20));
-    if (dot(normal, centre) > 0.0) {
-        normal = -normal; // towards the camera
-    }
+    const vec3 view_centre = centre;
+    vec3 normal = DepthNormal(pixel, centre);
     centre = place;
     normal = ToWorld(normal);
     const vec4 material = texelFetch(material_tex, pixel, 0); // photo_material_pass.cpp
@@ -228,6 +213,9 @@ void main() {
     const vec3 lit = imageLoad(color_img, pixel).rgb;
     const vec3 surface = lit / (max(lit.r, max(lit.g, lit.b)) + HalfWhite);
     const vec3 to_eye = normalize(-centre);
+    // Of a hull only: what the track shows is too soft to have a focus of its own.
+    const float bend = kind == 3 ? Bend(pixel, view_centre, smooth_normal) : 0.0;
+    const float alpha = ship ? Alpha : mix(MattAlpha, Alpha, shines);
     int maps = 0; // only the lamps with shadows have one
     for (int i = 0; i < count; ++i) {
         const Lamp lamp = lamps[i];
@@ -254,25 +242,38 @@ void main() {
         const float edge = dist2 / range2;
         // Fades over the whole range, not as a real lamp: a weak light reaches as far as a strong one.
         const float end = 1.0 - edge * edge * edge * edge;
-        const float fade = end * end / (1.0 + 4.0 * edge);
-        const float polish = max(lamp.color.w * shines, ship ? Paint : 0.0);
+        float fade = end * end / (1.0 + 4.0 * edge);
+        const bool paints = lamp.half_height.w != 0.0;
+        if (paints) {
+            fade *= 2.0 / (1.0 + dist2 / 16.0); // painting is done close by: twice as much light there
+        }
+        // photo_streak.comp has the whole streak mirrored by a hull. On the track the frames make it up.
+        const float polish = paints && kind == 3 ? 0.0 : max(lamp.color.w * shines, ship ? Paint : Ground);
         // The lamp is seen whole in every frame: the game cuts off what is too bright before it
         // blends them, so a place of it at a time would leave a faint shine.
         const vec3 to_middle = lamp.middle.xyz - centre;
         const float gloss = polish * (kind == 3 ? Mirrored(lamp, smooth_normal, to_middle, to_eye)
-                                                : ShapeShine(lamp, smooth_normal, to_middle, to_eye) * facing);
+                                                : ShapeShine(lamp, smooth_normal, to_middle, to_eye, alpha) * facing);
         const vec3 light = (surface * facing + gloss) * lamp.color.rgb * (reached * fade);
         const float most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
         const float least = min(lamp.color.r, min(lamp.color.g, lamp.color.b));
         const vec4 adds = vec4(light, max(light.r, max(light.g, light.b)) * (1.0 - least / max(most, 1e-6)));
         added += adds;
+        vec2 mirrors = vec2(0.0);
+        if (kind == 3 && gloss > 0.0) {
+            const float strength = gloss * most * reached * fade;
+            mirrors = strength * vec2(1.0 / Behind(length(to_middle), bend), 1.0);
+            mirrored += mirrors;
+        }
         if (i != moved) {
             added_others += adds;
+            mirrored_others += mirrors;
         }
     }
     if (others == 1) {
         const float Most = 65504.0; // of a half float
-        imageStore(others_img, pixel, min(added_others, Most));
+        imageStore(others_img, ivec3(pixel, 0), min(added_others, Most));
+        imageStore(others_img, ivec3(pixel, 1), vec4(min(mirrored_others, Most), 0.0, 0.0));
     }
     vec3 result = lit * scene + added.rgb;
     // The game cuts each channel off by itself, which turns a strong coloured light white. This keeps
@@ -284,5 +285,9 @@ void main() {
     }
     if (result != lit) {
         imageStore(color_img, pixel, vec4(result, 0.0));
+    }
+    if (mirrored.y > 0.0) {
+        const float behind = mirrored.y / mirrored.x;
+        Refocus(pixel, 1.0 / (view_centre.z * (1.0 + behind / length(view_centre))), mirrored.y / full);
     }
 }
