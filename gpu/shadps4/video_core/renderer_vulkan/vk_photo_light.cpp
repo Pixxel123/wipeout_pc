@@ -36,8 +36,9 @@ struct Constants {
         s32 lights;
         float inner;                       ///< cosine at which the beam starts to fade
         Vec4 direction;                    ///< of the beam; w: the cosine at which it ends
-        Vec4 half_width;                   ///< of a panel or ring seen whole; w: 1 a panel, 2 a ring
+        Vec4 half_width;                   ///< of a panel or ring; w: 1 a panel, 2 a ring
         Vec4 half_height;
+        Vec4 middle;                       ///< of all of it, as position; w: a ball's radius
     };
     std::array<Lamp, Photo::MaxLamps> lamps;
     std::array<Vec4, 3> axes; ///< the camera's right, up and forward in the world
@@ -50,7 +51,7 @@ struct Constants {
     s32 map_apart; ///< the lamp with shadows that has it, or -1
     s32 moved, others;
 };
-static_assert(sizeof(Constants) == 96 * Photo::MaxLamps + 96);
+static_assert(sizeof(Constants) == 112 * Photo::MaxLamps + 96);
 
 /// About where the game's tone curve ends, in the scene's light. EXPOSURE is 1 in the middle.
 float Brightest() {
@@ -301,17 +302,17 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
         auto& out = constants.lamps[n];
         // The frames of a picture at rest make up the lamp's shape. One that moves has a single frame.
         const auto inside = moving ? Photo::Vec3{} : Photo::OnLamp(lamp, frame);
-        if (moving && lamp.shape != Photo::Lamp::Ball) {
-            const auto &w = lamp.half_width, &h = lamp.half_height;
-            out.half_width = {w[0], w[1], w[2], float(lamp.shape)};
-            out.half_height = {h[0], h[1], h[2], 0.0f};
-        }
+        out.half_width[3] = float(lamp.shape);
         for (int i = 0; i < 3; ++i) {
+            out.half_width[i] = lamp.half_width[i];
+            out.half_height[i] = lamp.half_height[i];
+            out.middle[i] = position[i] - camera->position[i];
             position[i] += inside[i];
             out.position[i] = position[i] - camera->position[i];
             out.color[i] = lamp.color[i];
         }
         out.position[3] = lamp.range;
+        out.middle[3] = lamp.size;
         out.color[3] = lamp.shine;
         out.lights = lamp.lights;
         out.inner = lamp.inner;

@@ -85,8 +85,8 @@ public:
     };
     enum ListRow : int { FirstSlot = 0, SceneLight = FirstSlot + MaxLamps, ListRows };
     enum LightRow : int {
-        Type, Visibility, Brightness, InnerBeam, OuterBeam, Hue, Saturation, Range, Softness, Shadows,
-        Lights, LightRows
+        Type, Visibility, Brightness, Size, Hue, Saturation, Range, Shadows, Lights, InnerBeam,
+        OuterBeam, Rotate, LightRows
     };
     /// The game leaves out the rows of what is switched off.
     [[nodiscard]] static bool HasRow(const GameSettings& game, int row) noexcept {
@@ -94,9 +94,17 @@ public:
                : row == Aperture || row == Focus ? game.depth_of_field
                                                  : row != Roll || game.camera != GameSettings::Internal;
     }
-    /// A bulb has no beam.
+    /// All types have the same rows in the same place, and those of their own shape after them.
     [[nodiscard]] static bool HasRow(const Light& light, int row) noexcept {
-        return light.type == Light::Stage || (row != InnerBeam && row != OuterBeam);
+        switch (row) {
+        case InnerBeam:
+        case OuterBeam:
+            return light.HasBeam();
+        case Rotate:
+            return light.IsPanel();
+        default:
+            return true;
+        }
     }
 
     /// For each sample of the pad: takes what is the page's and leaves the game the rest.
@@ -441,7 +449,7 @@ private:
         } while (!HasRow(light, light_row));
         const bool restore = (pressed & Square) && !moves_camera; // the camera pans with it
         const int side = Side(pressed);
-        const Light standard;
+        const Light standard = Light::Standard(light.type);
         const auto change = [&](int& value, int usual, int step, int low, int high) {
             value = restore ? usual : std::clamp(value + side * step, low, high);
         };
@@ -450,7 +458,13 @@ private:
         };
         switch (light_row) {
         case Type:
-            light.type = restore ? standard.type : (light.type + side + Light::Types) % Light::Types;
+            if (restore || side) {
+                const Light next = Light::Standard(restore ? Light::Stage : (light.type + side + Light::Types) % Light::Types);
+                light.type = next.type;
+                light.inner = next.inner;
+                light.outer = next.outer;
+                light.size = next.size;
+            }
             break;
         case InnerBeam:
             change(light.inner, standard.inner, 5, 5, 140);
@@ -459,6 +473,12 @@ private:
         case OuterBeam:
             change(light.outer, standard.outer, 5, 5, 140);
             light.inner = std::min(light.inner, light.outer);
+            break;
+        case Size:
+            change(light.size, standard.size, 2, 2, Light::Largest);
+            break;
+        case Rotate:
+            change(light.turned, standard.turned, 5, -90, 90);
             break;
         case Visibility:
             turn(light.visible);
@@ -479,9 +499,6 @@ private:
         case Range:
             change(light.range, standard.range, 1, 1, Light::Farthest);
             break;
-        case Softness:
-            change(light.softness, standard.softness, 1, 0, 20);
-            break;
         case Shadows:
             turn(light.shadows);
             break;
@@ -492,7 +509,7 @@ private:
         if (camera && !moves_camera) {
             const Vec3 ship = game.ship ? camera->ToView(*game.ship) : Vec3{};
             Move(light, raw, seconds, *camera, game.ship ? std::sqrt(Dot(ship, ship)) + PastShip : Farthest);
-            if (light.type == Light::Stage) {
+            if (light.type != Light::Bulb) {
                 const float side_way = Axis(raw.right_x);
                 // Kept while the stick is held, so that the beam can go all the way around.
                 if (side_way == 0.0f) {
@@ -550,7 +567,7 @@ private:
         trigger(pad.r2, R2, hide_r2);
         if (open && slot >= 0 && !moves_camera) {
             // The game turns its camera with the left stick, and zooms with the right one. The
-            // right one aims a stage light; a bulb leaves it for the camera.
+            // right one aims the light; a bulb leaves it for the camera.
             const bool bulb = slots[slot]->type == Light::Bulb;
             pad.left_x = bulb ? raw.right_x : 128;
             pad.left_y = bulb ? raw.right_y : 128;
