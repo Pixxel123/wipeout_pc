@@ -21,6 +21,7 @@ void runtime_memory_set_gpu_hooks(void (*map)(uintptr_t, uint64_t),
 __attribute__((visibility("default"))) void runtime_restart(void) { std::abort(); }
 // This renderer fixture maps guest data, but never loads a guest executable.
 __attribute__((visibility("default"))) unsigned char* runtime_image_base(void) { return nullptr; }
+__attribute__((visibility("default"))) uint64_t runtime_image_size(void) { return 0; }
 }
 
 // Keep Vulkan-Hpp's dispatcher layout consistent with the library before enabling asserts.

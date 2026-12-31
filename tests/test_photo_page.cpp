@@ -34,7 +34,8 @@ struct Player {
     std::uint32_t last = 0;
     std::uint64_t now = 1'000'000;
     bool photo = true;
-    int late_row = 0;
+    Past past;
+    int late_back = 0, late_row = 0;
     int changed = -1; ///< the row that left or right was for
 
     Pad Hold(Pad pad, int milliseconds = 16) {
@@ -43,7 +44,9 @@ struct Player {
             now += 8'000;
             out = pad;
             game.row = tells ? late_row : -1;
-            page.OnPad(out, now, photo, TestCamera(), game);
+            page.OnPad(out, now, photo, TestCamera(), game, past);
+            past.shown = late_back;
+            late_back = page.Back();
             const std::uint32_t pressed = out.buttons & ~last;
             const bool lets_go = last & ~out.buttons & Triangle;
             last = out.buttons;
@@ -456,5 +459,54 @@ int main() {
     assert((light.Tint() == Vec3{0, 1, 0}));
     light.hue = 240;
     assert((light.Tint() == Vec3{0, 0, 1}));
+    {
+        // Into the past, and the present is back before the game hears of leaving.
+        Player p;
+        p.past.steps = 60;
+        p.Hold({});
+        p.Press(L1);
+        assert(p.page.CurrentTab() == Page::Tab::Rewind && p.page.Back() == 0);
+        p.Press(Right);
+        assert(p.page.Back() == 0);
+        assert(p.Press(Left) == 0 && p.Press(Left) == 0 && p.page.Back() == 6);
+        p.Press(Right);
+        assert(p.page.Back() == 3);
+        assert(p.Press(Down) == 0 && p.page.Back() == 33);
+        assert(p.Press(Up) == 0 && p.page.Back() == 3);
+        (void)p.page.TakePhoto();
+        assert(p.Press(Cross) == 0 && p.page.TakePhoto());
+        p.Press(Square);
+        assert(p.page.Back() == 0);
+        p.Hold({.buttons = Left}, 1352); // held, it plays for a second
+        assert(std::abs(p.page.Back() - 33) <= 1);
+        p.Hold({});
+        const int before = p.page.Back();
+        p.Hold({.buttons = Right}, 852);
+        assert(std::abs(before - p.page.Back() - 18) <= 1);
+        p.Hold({.buttons = Left}, 5000);
+        assert(p.page.Back() == 60);
+        const Pad sticks{.left_x = 200, .right_y = 90, .l2 = 80};
+        assert(p.Hold(sticks) == sticks); // for the camera
+        for (const auto button : {Circle, Options}) {
+            p.Hold({});
+            p.Press(Left);
+            assert(p.page.Back() > 0 && p.past.shown > 0);
+            const int back = p.page.Back();
+            assert(p.Press(Options) == 0 && p.Press(L1) == 0 && p.page.CurrentTab() == Page::Tab::Lighting);
+            assert(p.Press(R1) == 0 && p.Press(Circle) == 0);
+            assert(p.page.CurrentTab() == Page::Tab::Game && p.page.Back() == back); // it stays
+            bool got = false;
+            for (int t = 0; t < 40; ++t) {
+                const auto buttons = p.Hold({.buttons = t < 10 ? button : 0u}, 8).buttons;
+                assert(!(buttons & (Circle | Options)) || p.past.shown == 0);
+                got |= (buttons & button) != 0;
+            }
+            assert(got && p.page.Back() == 0);
+            p.now += 2'000'000;
+            p.Hold({});
+            p.Press(L1);
+            assert(p.page.CurrentTab() == Page::Tab::Rewind);
+        }
+    }
     std::puts("photo page: ok");
 }

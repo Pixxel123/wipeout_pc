@@ -89,7 +89,10 @@ private:
     bool surfaces_known = false; ///< all of the last frame's draws wrote theirs
     int last_frame = 0;       ///< of the picture
     Photo::Camera last_camera{};
+    int shown_back = 0;       ///< how far back the race was
+    int moved_casters = 0;    ///< frames left in which the shadow maps are not kept, after that changed
     bool preview = false;     ///< what Moving() last gave
+    bool winds = false;       ///< because another moment of the race was looked for
     std::chrono::steady_clock::time_point last_move{}, settled{}, preview_since{};
     std::chrono::milliseconds rest{}; ///< after the last move, until the picture starts again
     int full_frames = 0;      ///< since the game's count was full
