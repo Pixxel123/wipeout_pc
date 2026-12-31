@@ -203,48 +203,47 @@ void BlitHelper::CopyBetweenMsImages(u32 width, u32 height, u32 num_samples,
     state.color_attachments[0].is_clear = true;
     scheduler.BeginRendering(state);
 
-    const auto cmdbuf = scheduler.CommandBuffer();
-    const vk::DescriptorImageInfo image_info = {
-        .sampler = VK_NULL_HANDLE,
-        .imageView = src_view,
-        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-    };
-    const vk::WriteDescriptorSet texture_write = {
-        .dstSet = VK_NULL_HANDLE,
-        .dstBinding = 0U,
-        .dstArrayElement = 0U,
-        .descriptorCount = 1U,
-        .descriptorType = vk::DescriptorType::eSampledImage,
-        .pImageInfo = &image_info,
-    };
-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, *single_texture_pl_layout, 0U,
-                                texture_write);
-
     const MsPipelineKey key{num_samples, pixel_format, src_msaa};
     auto it = std::ranges::find(ms_image_copy_pl, key, &MsPipeline::first);
     if (it == ms_image_copy_pl.end()) {
         CreateMsCopyPipeline(key);
         it = --ms_image_copy_pl.end();
     }
-    cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, *it->second);
-
-    const vk::Viewport viewport = {
-        .x = 0,
-        .y = 0,
-        .width = float(state.width),
-        .height = float(state.height),
-        .minDepth = 0.f,
-        .maxDepth = 1.f,
-    };
-    cmdbuf.setViewportWithCount(viewport);
-
-    const vk::Rect2D scissor = {
-        .offset = {0, 0},
-        .extent = {state.width, state.height},
-    };
-    cmdbuf.setScissorWithCount(scissor);
-
-    cmdbuf.draw(3, 1, 0, 0);
+    // wipeout: recorded in order with the draws. Photo mode copies its scene in every frame, and
+    // CommandBuffer() would wait for the recording thread each time.
+    scheduler.Record([src_view, width, height, layout = *single_texture_pl_layout,
+                      pipeline = *it->second](vk::CommandBuffer cmdbuf) {
+        const vk::DescriptorImageInfo image_info = {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = src_view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        const vk::WriteDescriptorSet texture_write = {
+            .dstSet = VK_NULL_HANDLE,
+            .dstBinding = 0U,
+            .dstArrayElement = 0U,
+            .descriptorCount = 1U,
+            .descriptorType = vk::DescriptorType::eSampledImage,
+            .pImageInfo = &image_info,
+        };
+        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, layout, 0U, texture_write);
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+        const vk::Viewport viewport = {
+            .x = 0,
+            .y = 0,
+            .width = float(width),
+            .height = float(height),
+            .minDepth = 0.f,
+            .maxDepth = 1.f,
+        };
+        cmdbuf.setViewportWithCount(viewport);
+        const vk::Rect2D scissor = {
+            .offset = {0, 0},
+            .extent = {width, height},
+        };
+        cmdbuf.setScissorWithCount(scissor);
+        cmdbuf.draw(3, 1, 0, 0);
+    });
 
     scheduler.EndRendering();
     scheduler.GetDynamicState().Invalidate();
