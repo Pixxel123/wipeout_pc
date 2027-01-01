@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <fstream>
 #include <map>
+#include <sstream>
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
@@ -388,6 +389,12 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
     }
     // The driver key identifies the pipeline independently of emulator draw-state keys.
     const auto file = directory / (name + ".bin");
+    if (DiskReader::current && !DiskReader::current->Ready(name, [file] {
+            std::ifstream stream{file, std::ios::binary};
+            std::stringstream{} << stream.rdbuf();
+        })) {
+        return {vk::Result::eNotReady, vk::UniquePipeline{}};
+    }
     std::vector<VkPipelineBinaryKHR> handles;
     const auto destroy = [&] {
         for (auto handle : handles) {
@@ -1268,6 +1275,21 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
                                   std::chrono::steady_clock::now() - started)
                                   .count());
     return inserted != 0;
+}
+
+bool PipelineCache::DiskProgramReady(u64 hash, DiskReader& reads) {
+    const auto found = disk_permutations.find(hash);
+    return found == disk_permutations.end() ||
+           reads.Ready(fmt::format("{:#018x}", hash), [hash, saved = found->second] {
+               auto& db = Storage::DataBase::Instance();
+               std::vector<u8> data;
+               for (const u32 idx : saved) {
+                   db.Load(Storage::BlobType::ShaderMeta,
+                           fmt::format("{:#018x}", HashCombine(hash, u64{idx})), data);
+                   db.Load(Storage::BlobType::ShaderBinary, fmt::format("{:#018x}_{}", hash, idx),
+                           data);
+               }
+           });
 }
 
 size_t PipelineCache::NewPermutationIndex(const Program& program) const {
