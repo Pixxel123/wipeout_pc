@@ -441,6 +441,9 @@ GraphicsPipeline::GraphicsPipeline(
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
+    if (pipeline_result == vk::Result::eNotReady) {
+        return; // DiskReader: Handle() is null, the draw is skipped
+    }
     // gow3: a cached pipeline the driver refuses at the start (a damaged cache after a crash, or a
     // driver error) stays out of the warm-up (Handle() is null) instead of stopping the game (#72).
     if (pipeline_result != vk::Result::eSuccess && preloading) {
@@ -464,6 +467,10 @@ GraphicsPipeline::GraphicsPipeline(
         auto [square_result, square] =
             CreateCachedGraphicsPipeline(device, pipeline_cache, square_info, key,
                                          instance.GetPipelineBinaryGlobalKey(), binary_directory);
+        if (square_result == vk::Result::eNotReady) {
+            pipeline.reset();
+            return;
+        }
         // gow3: a refused squaring pass leaves the whole cached pipeline out (#72, #149).
         if (square_result != vk::Result::eSuccess && preloading) {
             LOG_WARNING(Render_Vulkan,

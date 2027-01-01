@@ -19,6 +19,7 @@
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
 #include "video_core/renderer_vulkan/vk_async_compiler.h"
+#include "video_core/renderer_vulkan/vk_disk_reader.h"
 
 template <>
 struct std::hash<vk::ShaderModule> {
@@ -260,6 +261,11 @@ private:
     bool disk_shaders = false;
     bool disk_store_untrusted = false; ///< the bit went off live: the marker was reset
     std::unordered_map<u64, std::vector<u32>> disk_permutations; ///< pgm hash -> saved indices
+    DiskReader disk_reader;
+    /// For a draw that may be skipped while the drive wakes up, else null.
+    DiskReader* SkippableReads(const PipelineSelection& sel);
+    /// Whether LoadDiskProgram would not wait for the drive.
+    bool DiskProgramReady(u64 hash, DiskReader& reads);
     std::unordered_set<std::string> disk_pipeline_keys;          ///< "g_0x..."/"c_0x..." saved
     /// Loaded modules no draw has used yet (handles only, for the "used" count).
     std::unordered_set<vk::ShaderModule> disk_modules_unused;

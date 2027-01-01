@@ -677,6 +677,13 @@ bool PipelineCache::AsyncCompilation() const {
                                        Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed));
 }
 
+DiskReader* PipelineCache::SkippableReads(const PipelineSelection& sel) {
+    return Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed) &&
+                   !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect()
+               ? &disk_reader
+               : nullptr;
+}
+
 void PipelineCache::SeedWorkerCaches() {
     if (!compiler || worker_caches_seeded) {
         return;
@@ -831,9 +838,16 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         CompileTimer timer;
 
         GraphicsPipeline::SerializationSupport sdata{};
+        DiskReader::current = SkippableReads(sel);
         it.value() = std::make_unique<GraphicsPipeline>(
             instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache, sel.infos,
             sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, false);
+        DiskReader::current = nullptr;
+        if (!it->second->Handle()) { // the drive has not answered yet
+            graphics_pipelines.erase(it);
+            ++g_gow3_pending_draws;
+            return nullptr;
+        }
 
         if (NewPipelineKey(fmt::format("g_{:#018x}", pipeline_hash))) {
             RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
@@ -1314,6 +1328,11 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     }
 
     auto it_pgm = program_cache.find(params.hash); // this thread is the only writer
+    if (auto* reads = hw_stage != HwStage::Compute ? SkippableReads(sel) : nullptr;
+        reads && it_pgm == program_cache.end() && DiskShadersActive() &&
+        !DiskProgramReady(params.hash, *reads)) {
+        return {};
+    }
     if (it_pgm == program_cache.end() && DiskShadersActive() && LoadDiskProgram(params.hash)) {
         it_pgm = program_cache.find(params.hash);
     }
