@@ -1162,22 +1162,17 @@ void PipelineCache::RebuildDiskShaders(const char* why, u32 unfinished_passes,
     // Sessions without the marker numbered permutations by first use and overwrote the files by
     // name: a meta and its SPIR-V are separate writes, so an exit between them can pair one
     // shader's meta with another's SPIR-V. Another translator may also have produced different
-    // SPIR-V. Only the numbered permutation files are dropped (once): pipeline keys and the
-    // profile stay. A kept key whose slot now holds another permutation makes the warm-up build
-    // that key with the new permutation's module; a draw of the new permutation with the same
-    // state computes that key and gets this pipeline, built with the key's saved vertex input,
-    // which is harmless with vertex input dynamic state (vk_graphics_pipeline.cpp). A key
-    // whose slot is gone is skipped.
+    // SPIR-V. The permutation files and the pipeline keys, which name them by index, are dropped
+    // once; the profile and the pipeline binaries stay.
     size_t dropped = 0;
-    for (const auto type : {Storage::BlobType::ShaderMeta, Storage::BlobType::ShaderBinary}) {
+    for (const auto type : {Storage::BlobType::ShaderMeta, Storage::BlobType::ShaderBinary,
+                            Storage::BlobType::PipelineKey}) {
         for (const auto& name : db.ListBlobs(type)) {
             db.Remove(type, name);
             ++dropped;
         }
     }
-    std::printf("Pipeline startup: %zu saved shader files dropped for on-demand reads (%s), "
-                "pipeline keys kept\n",
-                dropped, why);
+    std::printf("Pipeline startup: %zu saved shader files dropped (%s)\n", dropped, why);
     // gow3 (GOW3_PRECOMPILE_BOOT): the rebuild of the list the caller prepared
     // (PreparePrecompileList), then its pipeline pass.
     const bool rebuilt = RunPrecompileList(progress);
