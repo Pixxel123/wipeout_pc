@@ -1296,7 +1296,6 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
 ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     auto& image = slot_images[image_id];
     if (image.CanGrowMipLevels(info)) {
-        ResolveReadbacks(info.guest_address, info.guest_size, true, ReadbackSource::ImageRefresh);
         RefreshImage(image);
         const u32 first_mip = image.info.resources.levels;
         const VAddr old_end = image.guest_end;
@@ -1333,6 +1332,7 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     auto& src_image = slot_images[image_id];
     auto& new_image = slot_images[new_image_id];
 
+    new_image.usage = src_image.usage; // gow3: for RefreshImage
     RefreshImage(new_image);
     if (src_image.stale_levels != 0) {
         RefreshImage(src_image); // gow3: all its levels are copied
@@ -1789,8 +1789,12 @@ void TextureCache::RefreshImage(Image& image, u32 first_mip, u32 view_base) {
     if (False(image.flags & ImageFlagBits::Dirty) || image.info.guest_samples > 1) {
         return;
     }
-    ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
-                     ReadbackSource::ImageRefresh);
+    // gow3: with stale readbacks a target's upload sees the copy the GPU published last, as a
+    // CPU read does, and does not wait for the ones still pending.
+    if (!stale_readbacks || !(image.usage.render_target || image.usage.depth_target)) {
+        ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
+                         ReadbackSource::ImageRefresh);
+    }
     Gow3Stats::Timer timer{Gow3Stats::t_refresh};
 
     RENDERER_TRACE;

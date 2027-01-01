@@ -356,7 +356,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
 }
 
 std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_addr, u32 size) {
-    texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferForImage);
+    // RefreshImage, the only caller, has waited for the pending copies it needs.
     if (IsRegionGpuModified(device_addr, size)) {
         return ObtainBuffer(device_addr, size, false);
     }

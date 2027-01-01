@@ -15,7 +15,6 @@ namespace VideoCore {
 enum class ReadbackSource : std::uint8_t {
     Unknown,
     BufferObtain,
-    BufferForImage,
     BufferUpload,
     CpuWrite,
     CpuRead,
@@ -28,10 +27,10 @@ enum class ReadbackSource : std::uint8_t {
 };
 
 constexpr const char* ReadbackSourceName(ReadbackSource source) {
-    constexpr const char* names[] = {"unknown",      "buffer-obtain",  "buffer-for-image",
-                                     "buffer-upload", "cpu-write",     "cpu-read",
-                                     "image-download", "gpu-partial-write", "image-refresh",
-                                     "cache-cleanup", "image-free"};
+    constexpr const char* names[] = {"unknown",      "buffer-obtain",  "buffer-upload",
+                                     "cpu-write",     "cpu-read",      "image-download",
+                                     "gpu-partial-write", "image-refresh", "cache-cleanup",
+                                     "image-free"};
     return names[static_cast<std::size_t>(source)];
 }
 
