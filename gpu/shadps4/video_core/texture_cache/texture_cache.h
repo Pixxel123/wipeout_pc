@@ -491,8 +491,11 @@ private:
                         image.info.size.width, image.info.size.height);
             return;
         }
-        ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
-                         ReadbackSource::ImageFree);
+        // With stale readbacks a pending copy is published without its image.
+        if (!stale_readbacks) {
+            ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
+                             ReadbackSource::ImageFree);
+        }
         UntrackImage(image_id);
         UnregisterImage(image_id);
         DeleteImage(image_id);
