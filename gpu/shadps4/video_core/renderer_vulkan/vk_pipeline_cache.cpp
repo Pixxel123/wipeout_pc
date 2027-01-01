@@ -678,7 +678,11 @@ bool PipelineCache::AsyncCompilation() const {
 }
 
 DiskReader* PipelineCache::SkippableReads(const PipelineSelection& sel) {
-    return Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed) &&
+    static const bool test_on = [] {
+        const char* value = std::getenv("GOW3_DISK_READER");
+        return !value || *value != '0';
+    }();
+    return test_on && Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed) &&
                    !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect()
                ? &disk_reader
                : nullptr;

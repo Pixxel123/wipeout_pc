@@ -2,6 +2,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -30,8 +31,20 @@ public:
         });
         // One wait per sleep: until the drive answers, other reads do not wait again.
         if (reading && !job.WaitFor(asleep ? std::chrono::milliseconds{0} : MaxWait)) {
+            if (!asleep) {
+                since = std::chrono::steady_clock::now();
+                skipped = 0;
+            }
             asleep = true;
+            ++skipped;
             return false;
+        }
+        if (asleep) {
+            std::printf("DiskReader: the drive answered after %.1f ms more, %u draws skipped\n",
+                        std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - since)
+                            .count(),
+                        skipped);
         }
         asleep = false;
         jobs.erase(name);
@@ -44,6 +57,8 @@ public:
 private:
     std::unordered_map<std::string, AsyncJob<bool>> jobs;
     bool asleep = false;
+    std::chrono::steady_clock::time_point since{}; // test
+    unsigned skipped = 0;                          // test
     AsyncCompiler reader{1, 256,
                          [](unsigned) { Common::SetCurrentThreadName("gow3:DiskReader"); }};
 };
