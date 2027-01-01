@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -25,28 +26,28 @@ public:
     /// it has not answered yet; skip the draw, the next one asks again.
     bool Ready(const std::string& name, std::function<void()> read) {
         auto& job = jobs[name];
-        const bool reading = job.Pending() || job.Start(reader, [read = std::move(read)] {
+        const bool reading = job.Pending() || job.Start(reader, [this, read = std::move(read)] {
             read();
+            asleep = false;
             return true;
         });
         // One wait per sleep: until the drive answers, other reads do not wait again.
         if (reading && !job.WaitFor(asleep ? std::chrono::milliseconds{0} : MaxWait)) {
-            if (!asleep) {
+            if (!skipped) {
                 since = std::chrono::steady_clock::now();
-                skipped = 0;
             }
             asleep = true;
             ++skipped;
             return false;
         }
-        if (asleep) {
+        if (skipped) {
             std::printf("DiskReader: the drive answered after %.1f ms more, %u draws skipped\n",
                         std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - since)
                             .count(),
                         skipped);
         }
-        asleep = false;
+        skipped = 0;
         jobs.erase(name);
         return true;
     }
@@ -56,7 +57,7 @@ public:
 
 private:
     std::unordered_map<std::string, AsyncJob<bool>> jobs;
-    bool asleep = false;
+    std::atomic<bool> asleep = false;
     std::chrono::steady_clock::time_point since{}; // test
     unsigned skipped = 0;                          // test
     AsyncCompiler reader{1, 256,
