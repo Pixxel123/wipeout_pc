@@ -14,13 +14,6 @@ int main() {
 #ifdef _WIN32
     _set_error_mode(_OUT_TO_STDERR);
 #endif
-    // Explicit loading-screen mode must not be bypassed by supported pipeline binaries.
-    assert(!UseOnDemandPipelines(true, true, false, false));
-    // Background mode keeps on-demand binaries and the existing warm-up fallbacks.
-    assert(UseOnDemandPipelines(true, true, false, true));
-    assert(!UseOnDemandPipelines(false, true, false, true));
-    assert(!UseOnDemandPipelines(true, false, false, true));
-    assert(!UseOnDemandPipelines(true, true, true, true));
     // A rebuild start runs the pipeline pass unless two passes in a row did not finish (count
     // absent: 0).
     static_assert(!SkipsPipelinePass(0));

@@ -1770,8 +1770,8 @@ EXTRA['pt'].update({
         'Nenhum endereço de internet foi encontrado. Só jogadores da sua rede podem entrar.',
     'Off: the game plays offline. On: PLAY connects it, and its ONLINE menu works.':
         'Desligado: o jogo roda offline. Ligado: JOGAR o conecta, e o menu ONLINE funciona.',
-    'On: start at once, using pipeline binaries on demand or loading shaders in the background. Off: wait on the loading screen for saved pipelines without disabling the binary cache. New areas can still need shader compilation.':
-        'Ligado: começa de imediato, usando binários de pipeline sob demanda ou carregando shaders em segundo plano. Desligado: espera na tela de carregamento pelos pipelines salvos, sem desativar o cache de binários. Áreas novas ainda podem precisar compilar shaders.',
+    'On: waits at most 10 seconds on the loading screen for saved shaders and loads the rest while you play. Off: waits for all of them. New areas can still need shader compilation.':
+        'Ligado: espera no máximo 10 segundos na tela de carregamento pelos shaders salvos e carrega o resto enquanto você joga. Desligado: espera por todos. Áreas novas ainda podem precisar compilar shaders.',
     'Online':
         'Online',
     'Online, this is your name too (see the Online page).':
@@ -1831,8 +1831,8 @@ EXTRA['es'].update({
         'No se encontró ninguna dirección de internet. Solo pueden unirse jugadores de tu red.',
     'Off: the game plays offline. On: PLAY connects it, and its ONLINE menu works.':
         'Desactivado: el juego funciona sin conexión. Activado: JUGAR lo conecta y su menú ONLINE funciona.',
-    'On: start at once, using pipeline binaries on demand or loading shaders in the background. Off: wait on the loading screen for saved pipelines without disabling the binary cache. New areas can still need shader compilation.':
-        'Activado: empieza de inmediato, usando binarios de pipeline bajo demanda o cargando shaders en segundo plano. Desactivado: espera en la pantalla de carga a los pipelines guardados, sin desactivar la caché de binarios. Las zonas nuevas aún pueden necesitar compilar shaders.',
+    'On: waits at most 10 seconds on the loading screen for saved shaders and loads the rest while you play. Off: waits for all of them. New areas can still need shader compilation.':
+        'Activado: espera como máximo 10 segundos en la pantalla de carga a los shaders guardados y carga el resto mientras juegas. Desactivado: espera a todos. Las zonas nuevas aún pueden necesitar compilar shaders.',
     'Online':
         'En línea',
     'Online, this is your name too (see the Online page).':

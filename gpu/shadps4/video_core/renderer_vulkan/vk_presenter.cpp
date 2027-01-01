@@ -339,9 +339,11 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         Gow3Overlay::SetLoading(true, done, total);
         PresentLoadingFrame();
     };
-    if (UseOnDemandPipelines(binary_cache, instance.GetPipelineBinaryGlobalKey().keySize != 0,
-                            capture_only, background_warmup)) {
-        rasterizer->GetPipelineCache().StartOnDemand(prepare_shaders);
+    if (binary_cache && instance.GetPipelineBinaryGlobalKey().keySize != 0 && !capture_only) {
+        // gow3: a drive that went to sleep stops the frame for 35-90 ms at the first use of a
+        // saved shader (Steam Deck), so they are loaded here: 2-3 s there. Setting off: all.
+        rasterizer->GetPipelineCache().StartOnDemand(
+            prepare_shaders, background_warmup ? std::chrono::seconds{10} : std::chrono::hours{1});
         Gow3Overlay::SetLoading(false, 0, 0);
         return;
     }

@@ -14,11 +14,6 @@
 
 namespace Vulkan {
 
-inline bool UseOnDemandPipelines(bool binary_cache, bool supported, bool capture_only,
-                                 bool background_warmup) {
-    return background_warmup && binary_cache && supported && !capture_only;
-}
-
 /// gow3 (GOW3_PRECOMPILE_BOOT): whether a rebuild start skips the pipeline pass, as
 /// GOW3_PRECOMPILE_BOOT_PIPELINES=0 does. `unfinished`: the passes in a row that started and
 /// did not end (ShaderProfile/pass_attempts, 0 when absent). One unfinished pass (a quit) builds

@@ -782,8 +782,8 @@ bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
         // The slot stays null until WarmUp moves the built pipeline in (the map may rehash).
         warmup_pool->Push([this, key = compute_key, info = sel.infos[0], module = sel.modules[0],
                            sdata]() mutable {
-            if (PreloadMemoryStop().Stopped() || LowOnCommit()) {
-                return false; // #149: out of memory, the rest compile when needed
+            if (WarmUpStopped()) {
+                return false;
             }
             auto pipeline = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap,
                                                               profile, *pipeline_cache, key, *info,
@@ -880,8 +880,8 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
         warmup_pool->Push([this, key = sel.graphics_key, infos = sel.infos,
                            runtime_infos = sel.runtime_infos, fetch = sel.fetch_shader,
                            modules = sel.modules, sdata]() mutable {
-            if (PreloadMemoryStop().Stopped() || LowOnCommit()) {
-                return false; // #149: out of memory, the rest compile when needed
+            if (WarmUpStopped()) {
+                return false;
             }
             auto pipeline = std::make_unique<GraphicsPipeline>(
                 instance, scheduler, desc_heap, profile, key, *pipeline_cache, infos,
@@ -912,6 +912,20 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
     size_t perm_idx{};
     if (!LoadShaderMeta(ar, program->info, sel.fetch_shader, spec, perm_idx)) {
         return false;
+    }
+
+    if (DiskShadersActive()) {
+        // All saved permutations of a program are read at once, so a new one never takes the
+        // index of one that is saved but not loaded.
+        const u64 hash = program->info.pgm_hash;
+        LoadDiskProgram(hash);
+        const auto found = program_cache.find(hash);
+        if (found == program_cache.end() || perm_idx >= found->second->modules.size()) {
+            return false;
+        }
+        sel.infos[stage] = &found->second->info;
+        sel.modules[stage] = found->second->modules[perm_idx].module;
+        return bool(sel.modules[stage]);
     }
 
     std::vector<u32> spv{};
@@ -1006,6 +1020,16 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
         return;
     }
     ForgetDiskShaders();
+    LoadSavedPipelines(progress);
+    Storage::DataBase::Instance().FinishPreload();
+}
+
+bool PipelineCache::WarmUpStopped() const {
+    return PreloadMemoryStop().Stopped() || LowOnCommit() ||
+           std::chrono::steady_clock::now() >= warmup_deadline;
+}
+
+void PipelineCache::LoadSavedPipelines(const std::function<void(u32, u32)>& progress) {
     PreloadMemoryStop().Reset();
 
     u32 num_pipelines{};
@@ -1055,7 +1079,7 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
                 ++num_pipelines;
             }
         },
-        [] { return PreloadMemoryStop().Stopped() || LowOnCommit(); }); // #149
+        [this] { return WarmUpStopped(); });
 
     if (pool) {
         pool->Wait(report);
@@ -1105,15 +1129,14 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     }
     LOG_INFO(Render, "Preloaded {} pipelines", num_pipelines);
     ReportPipelineBinaryCache();
-    if (num_total_pipelines > num_pipelines) {
+    if (num_total_pipelines > num_pipelines && !WarmUpStopped()) {
         LOG_WARNING(Render, "{} stale pipelines were found. Consider re-generating the cache",
                     num_total_pipelines - num_pipelines);
     }
-
-    Storage::DataBase::Instance().FinishPreload();
 }
 
-void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress) {
+void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress,
+                                  std::chrono::seconds max_wait) {
     const bool compatible = CheckCacheProfile();
     auto& db = Storage::DataBase::Instance();
     const bool disk_on = DiskShadersWanted();
@@ -1123,10 +1146,13 @@ void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress)
         ForgetDiskShaders();
     } else if (db.IsOpened() && db.ConcurrentReads()) {
         // gow3 (GOW3_PRECOMPILE_BOOT): a list that is not ready renews the store as without one.
-        BeginDiskShaders(compatible, true, progress);
+        if (!BeginDiskShaders(compatible, true, progress)) {
+            warmup_deadline = std::chrono::steady_clock::now() + max_wait;
+            LoadSavedPipelines(progress);
+        }
     }
     db.FinishPreload();
-    std::printf("Pipeline startup: on demand, no bulk warm-up (%zu saved programs)\n",
+    std::printf("Pipeline startup: %zu saved programs left to read on demand\n",
                 disk_permutations.size());
 }
 

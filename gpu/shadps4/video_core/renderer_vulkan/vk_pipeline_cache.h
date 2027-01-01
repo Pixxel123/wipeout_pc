@@ -165,9 +165,11 @@ public:
     /// gow3: the same load on low-priority threads while the game runs; the GPU thread takes
     /// the results a few at a time (PumpWarmUp). False when it cannot (zip archive store).
     bool StartBackgroundWarmUp();
-    /// `progress(done, total)`: only while a start-up rebuild runs (PreparePrecompileList,
+    /// Loads the saved pipelines for at most `max_wait`; a draw reads the ones left over.
+    /// `progress(done, total)` follows that, or a start-up rebuild (PreparePrecompileList,
     /// RunPrecompileList, BuildPrecompilePipelines).
-    void StartOnDemand(const std::function<void(u32 done, u32 total)>& progress);
+    void StartOnDemand(const std::function<void(u32 done, u32 total)>& progress,
+                       std::chrono::seconds max_wait);
     void Sync();
     void ReportCompilerStats();
 
@@ -286,9 +288,14 @@ private:
     std::unique_ptr<AsyncCompiler> compiler, capture_compiler;
     std::vector<vk::UniquePipelineCache> worker_pipeline_caches;
     bool worker_caches_seeded = false;
-    /// gow3: GOW3_PARALLEL_WARMUP: WarmUp builds the cached pipelines on these threads.
+    /// gow3: GOW3_PARALLEL_WARMUP: LoadSavedPipelines builds the pipelines on these threads.
     struct WarmupPool;
     WarmupPool* warmup_pool = nullptr;
+    void LoadSavedPipelines(const std::function<void(u32 done, u32 total)>& progress);
+    std::chrono::steady_clock::time_point warmup_deadline =
+        std::chrono::steady_clock::time_point::max();
+    /// The pipelines not loaded yet are left to the draws: no time or no memory (#149).
+    [[nodiscard]] bool WarmUpStopped() const;
     std::mutex warmup_results_mutex;
     std::vector<std::pair<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>>> warmup_graphics;
     std::vector<std::pair<ComputePipelineKey, std::unique_ptr<ComputePipeline>>> warmup_compute;

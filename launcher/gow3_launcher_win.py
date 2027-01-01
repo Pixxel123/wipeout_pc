@@ -2262,8 +2262,8 @@ class Launcher:
                    _('Reuse saved Vulkan pipelines. Disable to compare FPS with normal compilation. '
                      'Takes effect on the next launch; saved caches are preserved.'))
         self.check(f, 'background_warmup', 'app', _('Load shader cache in the background'),
-                   _('On: start at once, using pipeline binaries on demand or loading shaders in the background. '
-                     'Off: wait on the loading screen for saved pipelines without disabling the binary cache. '
+                   _('On: waits at most 10 seconds on the loading screen for saved shaders and loads the rest while '
+                     'you play. Off: waits for all of them. '
                      'New areas can still need shader compilation.'))
         self.check(f, 'async_shaders', 'ini', _('Compile new shaders in the background'),
                    _('Fewer stutters in new areas: the game keeps running while new shaders compile. An object '
