@@ -805,9 +805,6 @@ bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
         }
     }
 
-    sel.infos.fill(nullptr);
-    sel.modules.fill(nullptr);
-
     return !refused;
 }
 
@@ -848,6 +845,9 @@ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive&
 }
 
 bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
+    sel.infos.fill(nullptr);
+    sel.modules.fill(nullptr);
+    sel.fetch_shader.reset();
     sel.graphics_key.Deserialize(ar);
 
     GraphicsPipeline::SerializationSupport sdata{};
@@ -901,10 +901,6 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
             graphics_pipelines.erase(sel.graphics_key); // the driver refused it (#72)
         }
     }
-
-    sel.infos.fill(nullptr);
-    sel.modules.fill(nullptr);
-    sel.fetch_shader.reset();
 
     return true;
 }
