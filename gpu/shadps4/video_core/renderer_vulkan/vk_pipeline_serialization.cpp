@@ -1186,12 +1186,8 @@ bool PipelineCache::BeginDiskShaders(bool compatible, bool on_demand,
     std::vector<u8> marker, pass_attempts;
     if (compatible) {
         db.Load(Storage::BlobType::ShaderProfile, "disk_shaders", marker);
-        // A store from before the key has none, and the pass count is absent unless a pipeline
-        // pass started and did not end (RebuildDiskShaders): a Load would log the failed open.
-        const auto profile_blobs = db.ListBlobs(Storage::BlobType::ShaderProfile);
-        if (std::ranges::contains(profile_blobs, "pass_attempts")) {
-            db.Load(Storage::BlobType::ShaderProfile, "pass_attempts", pass_attempts);
-        }
+        // Absent unless a pipeline pass started and did not end (RebuildDiskShaders).
+        db.Load(Storage::BlobType::ShaderProfile, "pass_attempts", pass_attempts);
     }
     const bool marker_equal = marker == DiskShaderMarker();
     // An out-of-date store is rebuilt when the list is ready. When it is not, only another marker
