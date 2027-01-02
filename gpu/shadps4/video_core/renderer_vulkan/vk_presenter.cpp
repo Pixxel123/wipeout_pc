@@ -833,6 +833,8 @@ void Presenter::PresentLoadingFrame() {
         swapchain.Recreate(window.GetWidth(), window.GetHeight());
     }
     if (!swapchain.AcquireNextImage()) {
+        // Gives back the acquired image: with all of them kept the next acquire never returns.
+        swapchain.Recreate(window.GetWidth(), window.GetHeight());
         return;
     }
     const vk::Image image = swapchain.Image();
