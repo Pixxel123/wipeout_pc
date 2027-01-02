@@ -6,6 +6,7 @@
 
 #include <array>
 #include <chrono>
+#include <future>
 #include <optional>
 #include <string>
 
@@ -63,8 +64,9 @@ public:
     [[nodiscard]] float EngineLevel(bool after_lamps) const noexcept {
         return shown.EngineLevel(after_lamps);
     }
-    /// The page is on its LIGHTING tab: makes what the first lamp needs.
-    void Prepare();
+    /// Photo mode is open: makes the passes, on a thread of their own as some drivers take half a second.
+    /// `lamps`: the page is on its LIGHTING tab, so what the first lamp needs besides them too.
+    void Prepare(bool lamps);
     /// After a frame. Of its scene draws `surfaces` wrote their surface, `pending` could not yet.
     /// `blends`: the picture may be held at single frames, no photo is being taken.
     void OnFrame(u32 surfaces, u32 pending, bool blends);
@@ -118,6 +120,7 @@ private:
     Photo::Camera others_camera{};
     int moved_lamp = 0;   ///< the one that is moved, or was last
     int still_frames = 0; ///< since anything but that changed
+    std::future<void> passes; ///< being made; the last member, so that its thread ends first
 };
 
 } // namespace Vulkan

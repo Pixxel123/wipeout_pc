@@ -98,13 +98,17 @@ void PhotoLight::Report(std::string state) {
     }
 }
 
-void PhotoLight::Prepare() {
-    if (!pass.pipeline) {
-        CreatePipelines();
+void PhotoLight::Prepare(bool lamps) {
+    if (!passes.valid()) {
+        passes = std::async(std::launch::async, [this] {
+            CreatePipelines();
+            streak.Prepare();
+            bokeh.Prepare();
+        });
     }
-    shadow.Prepare();
-    streak.Prepare();
-    bokeh.Prepare();
+    if (lamps) {
+        shadow.Prepare();
+    }
 }
 
 void PhotoLight::Close() {
@@ -291,9 +295,8 @@ void PhotoLight::Apply(const Scene& scene, bool takes_photo) {
                      !(distance->usage_flags & vk::ImageUsageFlagBits::eStorage))) {
         distance = nullptr;
     }
-    if (!pass.pipeline) { // a lamp in the frame the tab opened
-        CreatePipelines();
-    }
+    Prepare(false); // a lamp in the frame photo mode opened
+    passes.wait();
     if (!others_image || others_size != std::array{width, height}) {
         CreateOthers(width, height);
     }

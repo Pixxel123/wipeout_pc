@@ -61,8 +61,8 @@ void PhotoMode::OnFrame(u32 surfaces, u32 pending) {
         }
     }
     PhotoPage::SetScene(scene.camera);
-    if (mode.Active() && PhotoPage::ShowsLights()) {
-        light.Prepare();
+    if (mode.Active()) {
+        light.Prepare(PhotoPage::ShowsLights());
     }
     TakePhoto();
     light.OnFrame(surfaces, pending, mode.Shown() && !shot.Active());
