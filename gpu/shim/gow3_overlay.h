@@ -28,8 +28,11 @@ bool HandleEvent(const SDL_Event& event);
 /// Turns SDL text input on while the menu edits a value (window thread, once per poll).
 void UpdateTextInput(SDL_Window* window);
 
-/// Start-up loading screen (pipeline cache warm-up): `total` 0 shows no count.
-void SetLoading(bool active, u32 done, u32 total);
+/// What the loading screen says: the pipeline cache warm-up, or the start-up rebuild from a
+/// precompile list (title and bar only).
+enum class LoadingKind : u8 { ShaderCache, PrepareShaders };
+/// Start-up loading screen: `total` 0 shows no count.
+void SetLoading(bool active, u32 done, u32 total, LoadingKind kind = LoadingKind::ShaderCache);
 /// Background cache warm-up: a small corner note while the game runs; `total` 0 hides it.
 void SetBackgroundLoading(u32 done, u32 total);
 

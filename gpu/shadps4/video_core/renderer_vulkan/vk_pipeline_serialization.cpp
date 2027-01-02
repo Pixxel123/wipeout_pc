@@ -36,6 +36,7 @@
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_lighting_test.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/renderer_vulkan/vk_precompile_list.h"
 #include "video_core/renderer_vulkan/vk_shader_build_stamp.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
@@ -84,6 +85,22 @@ std::vector<u8> DiskShaderMarker() {
                                     CurrentShaderBinaryVersion(),
                                     Serialization::ShaderMetaVersion);
     return {marker.begin(), marker.end()};
+}
+/// gow3 (GOW3_PRECOMPILE_BOOT): ShaderProfile/precompile_list holds this, saved with the marker:
+/// the identity of the list the store was last built or renewed against, the hash of the list
+/// file's bytes. A release that ships another list builds it once, also without a translator
+/// change. Empty without a list (the start-up rebuild off, no list, a file that cannot be read).
+std::vector<u8> PrecompileListIdentity() {
+    const std::string path = Precompile::BootListPath();
+    std::vector<u8> bytes;
+    if (path.empty() || !Precompile::ReadFileBytes(path.c_str(), Precompile::MaxListFileBytes(),
+                                                   bytes)) {
+        return {};
+    }
+    const u64 hash = XXH3_64bits(bytes.data(), bytes.size());
+    std::vector<u8> identity(sizeof(hash));
+    std::memcpy(identity.data(), &hash, sizeof(hash));
+    return identity;
 }
 /// gow3: this session may number permutations by first use: no on-demand reads at next start.
 void ForgetDiskShaders() {
@@ -1009,7 +1026,9 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     if (!CheckCacheProfile()) {
         return;
     }
-    ForgetDiskShaders();
+    if (!disk_shaders) { // set by PrecompileBootBeforeWarmUp: this session numbers as the store
+        ForgetDiskShaders();
+    }
     PreloadMemoryStop().Reset();
 
     u32 num_pipelines{};
@@ -1117,52 +1136,196 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     Storage::DataBase::Instance().FinishPreload();
 }
 
-void PipelineCache::StartOnDemand() {
+void PipelineCache::StartOnDemand(const std::function<void(u32, u32)>& progress) {
     const bool compatible = CheckCacheProfile();
     auto& db = Storage::DataBase::Instance();
-    // gow3: GOW3_DISK_SHADERS=0 (or the toggle bit) translates every shader again, as before.
-    const bool disk_on = EmulatorSettingsImpl::Flag("GOW3_DISK_SHADERS", true) &&
-                         !Gow3Toggle::Disabled(Gow3Toggle::DiskShaders);
+    const bool disk_on = DiskShadersWanted();
     if (db.IsOpened() && db.ConcurrentReads() && !disk_on) {
         // This session numbers permutations by first use again: the store is rebuilt at the
         // next start with disk shaders on.
         ForgetDiskShaders();
     } else if (db.IsOpened() && db.ConcurrentReads()) {
-        std::vector<u8> marker;
-        if (compatible) {
-            db.Load(Storage::BlobType::ShaderProfile, "disk_shaders", marker);
-        }
-        const auto expected = DiskShaderMarker();
-        if (marker != expected) {
-            // Sessions without the marker numbered permutations by first use and overwrote the
-            // files by name: a meta and its SPIR-V are separate writes, so an exit between them
-            // can pair one shader's meta with another's SPIR-V. Another translator may also have
-            // produced different SPIR-V. Only the numbered permutation files are dropped (once):
-            // pipeline keys and the profile stay. A kept key whose slot now holds another
-            // permutation only makes the warm-up build a pipeline no draw asks for, since draws
-            // look pipelines up by their own key; a key whose slot is gone is skipped.
-            size_t dropped = 0;
-            for (const auto type : {Storage::BlobType::ShaderMeta, Storage::BlobType::ShaderBinary}) {
-                for (const auto& name : db.ListBlobs(type)) {
-                    db.Remove(type, name);
-                    ++dropped;
-                }
-            }
-            db.Save(Storage::BlobType::ShaderProfile, "disk_shaders", DiskShaderMarker());
-            std::printf("Pipeline startup: %zu saved shader files dropped for on-demand reads (%s), "
-                        "pipeline keys kept\n",
-                        dropped,
-                        marker.empty()                            ? "no marker"
-                        : marker == std::vector<u8>{0}            ? "disk shaders were off"
-                                                                  : "another translator");
-        } else {
-            IndexDiskShaders();
-        }
-        disk_shaders = true;
+        // gow3 (GOW3_PRECOMPILE_BOOT): a list that is not ready renews the store as without one.
+        BeginDiskShaders(compatible, true, progress);
     }
     db.FinishPreload();
     std::printf("Pipeline startup: on demand, no bulk warm-up (%zu saved programs)\n",
                 disk_permutations.size());
+}
+
+void PipelineCache::RebuildDiskShaders(const char* why, const std::vector<u8>& driver_key,
+                                       const std::vector<u8>& list, u32 unfinished_passes,
+                                       const std::function<void(u32, u32)>& progress) {
+    auto& db = Storage::DataBase::Instance();
+    // Sessions without the marker numbered permutations by first use and overwrote the files by
+    // name: a meta and its SPIR-V are separate writes, so an exit between them can pair one
+    // shader's meta with another's SPIR-V. Another translator may also have produced different
+    // SPIR-V. Only the numbered permutation files are dropped (once): pipeline keys and the
+    // profile stay. A kept key whose slot now holds another permutation makes the warm-up build
+    // that key with the new permutation's module; a draw of the new permutation with the same
+    // state computes that key and gets this pipeline, built with the key's saved vertex input,
+    // which is harmless with vertex input dynamic state (vk_graphics_pipeline.cpp). A key
+    // whose slot is gone is skipped.
+    // A fresh store (no pipeline key, no marker file) lets the build write its shader files
+    // without the rename (Storage::DataBase::ScopedDirectShaderWrites). The files are listed, not
+    // the marker value used: it is loaded only from a store the profile check accepts. A folder
+    // that cannot be listed is not fresh.
+    bool keys_listed = false;
+    bool profile_listed = false;
+    const auto keys = db.ListBlobs(Storage::BlobType::PipelineKey, &keys_listed);
+    const auto profile_files = db.ListBlobs(Storage::BlobType::ShaderProfile, &profile_listed);
+    const bool fresh_store = keys_listed && profile_listed && keys.empty() &&
+                             !std::ranges::contains(profile_files, "disk_shaders");
+    size_t dropped = 0;
+    for (const auto type : {Storage::BlobType::ShaderMeta, Storage::BlobType::ShaderBinary}) {
+        for (const auto& name : db.ListBlobs(type)) {
+            db.Remove(type, name);
+            ++dropped;
+        }
+    }
+    std::printf("Pipeline startup: %zu saved shader files dropped for on-demand reads (%s), "
+                "pipeline keys kept\n",
+                dropped, why);
+    // gow3 (GOW3_PRECOMPILE_BOOT): the rebuild of the list the caller prepared
+    // (PreparePrecompileList), then its pipeline pass.
+    bool rebuilt = false;
+    {
+        const Storage::DataBase::ScopedDirectShaderWrites direct{fresh_store};
+        rebuilt = RunPrecompileList(progress);
+    }
+    if (rebuilt) {
+        // gow3: the count of pipeline passes in a row that did not end is raised before this
+        // one and removed with the marker below, so a crash in the pass does not repeat at every
+        // start. An orderly exit in the middle of the pass leaves it raised too (a quit cannot
+        // be told from a crash), so two quits in a row also skip it once and the rest is built
+        // by draws. Skipped: the run is released, so the pass does not run.
+        if (SkipsPipelinePass(unfinished_passes)) {
+            std::printf("Precompile boot: the pipeline pass did not finish twice in a row; this "
+                        "start skips it\n");
+            precompile_boot.reset();
+        } else {
+            db.Save(Storage::BlobType::ShaderProfile, "pass_attempts",
+                    std::vector<u8>{u8(unfinished_passes + 1)});
+        }
+        db.Flush();
+        IndexDiskShaders();
+        // The pass's selections read programs from the store (DiskShadersActive).
+        disk_shaders = true;
+        BuildPrecompilePipelines(progress);
+    }
+    // gow3: the build counts as done only once its pipeline pass has ended (or was skipped,
+    // SkipsPipelinePass): the driver's key (empty unless a prepared list is rebuilt on demand)
+    // and the list's identity (empty without a list), then the marker, are saved after it, so a
+    // start that ends in the rebuild or the pass drops the files and builds again next time.
+    // Also when there was no list or the rebuild could not run (its crash marker not written),
+    // else every start would drop the store again. A later start with another key or another
+    // list builds again (BeginDiskShaders).
+    if (!driver_key.empty()) {
+        db.Save(Storage::BlobType::ShaderProfile, "driver_key", std::vector<u8>{driver_key});
+    }
+    db.Save(Storage::BlobType::ShaderProfile, "precompile_list", std::vector<u8>{list});
+    // The pass ended (or was skipped): the crash-loop count goes.
+    db.Remove(Storage::BlobType::ShaderProfile, "pass_attempts");
+    db.Save(Storage::BlobType::ShaderProfile, "disk_shaders", DiskShaderMarker());
+}
+
+// gow3 (GOW3_PRECOMPILE_BOOT): without pipeline binaries the presenter takes a
+// warm-up, not StartOnDemand, so the rebuild and its pass run here first, as StartOnDemand runs
+// them, with the same marker. The session then numbers permutations as the store does, as on
+// demand: a draw reads a program the warm-up has not merged whole at its saved indices, and one
+// whose spec is missing from a program the warm-up merged in part reads the rest first
+// (LoadDiskProgram), so a new permutation never takes a saved slot and the warm-up finds its
+// stages at their saved indices (MergeWarmStage).
+bool PipelineCache::PrecompileBootBeforeWarmUp(const std::function<void(u32, u32)>& progress) {
+    auto& db = Storage::DataBase::Instance();
+    // As in StartOnDemand: GOW3_DISK_SHADERS=0 leaves the start as it was.
+    const bool disk_on = DiskShadersWanted();
+    if (!db.ConcurrentReads() || !disk_on) {
+        return false;
+    }
+    const bool compatible = CheckCacheProfile();
+    if (!db.IsOpened()) {
+        return false;
+    }
+    // A list that is not ready (the game files gave too little of the code, the list cannot be
+    // read) leaves the start as without a list: nothing dropped, the marker as it was,
+    // disk_shaders off, the warm-up.
+    return BeginDiskShaders(compatible, false, progress);
+}
+
+bool PipelineCache::BeginDiskShaders(bool compatible, bool on_demand,
+                                     const std::function<void(u32, u32)>& progress) {
+    auto& db = Storage::DataBase::Instance();
+    // The key the pipeline binaries are checked against (Decode). A warm-up start has none to lose.
+    const auto driver_key =
+        on_demand ? BinaryKey(instance.GetPipelineBinaryGlobalKey()) : PipelineBinaryCache::Key{};
+    const auto list = PrecompileListIdentity();
+    std::vector<u8> marker, recorded_key, recorded_list, pass_attempts;
+    if (compatible) {
+        db.Load(Storage::BlobType::ShaderProfile, "disk_shaders", marker);
+        // A store from before the key has none, and the pass count is absent unless a pipeline
+        // pass started and did not end (RebuildDiskShaders): a Load would log the failed open.
+        const auto profile_blobs = db.ListBlobs(Storage::BlobType::ShaderProfile);
+        if (!driver_key.empty() && std::ranges::contains(profile_blobs, "driver_key")) {
+            db.Load(Storage::BlobType::ShaderProfile, "driver_key", recorded_key);
+        }
+        if (!list.empty() && std::ranges::contains(profile_blobs, "precompile_list")) {
+            db.Load(Storage::BlobType::ShaderProfile, "precompile_list", recorded_list);
+        }
+        if (std::ranges::contains(profile_blobs, "pass_attempts")) {
+            db.Load(Storage::BlobType::ShaderProfile, "pass_attempts", pass_attempts);
+        }
+    }
+    const bool marker_equal = marker == DiskShaderMarker();
+    // No recorded key (a store from before the key) is no change.
+    const bool key_changed = !recorded_key.empty() && recorded_key != driver_key;
+    // Without a list there is no identity to compare: the start goes on as before the identity.
+    const bool list_equal = list.empty() || recorded_list == list;
+    // An out-of-date store is rebuilt when the list is ready. When it is not, only another marker
+    // drops the store, and only on demand: a warm-up start then changes nothing.
+    const bool outdated = !marker_equal || key_changed || !list_equal;
+    const bool list_ready = outdated && PreparePrecompileList(progress);
+    if (!marker_equal && !list_ready && !on_demand) {
+        return false;
+    }
+    const bool rebuild = !marker_equal || list_ready;
+    if (rebuild) {
+        const char* const why =
+            marker.empty()                 ? "no marker"
+            : marker == std::vector<u8>{0} ? "disk shaders were off"
+            : !marker_equal                ? "another translator"
+            : !list_equal                  ? "the precompile list changed"
+                                           : "the driver's pipeline binary key changed";
+        // The key is recorded only for a list rebuilt.
+        RebuildDiskShaders(why, list_ready ? driver_key : std::vector<u8>{}, list,
+                           pass_attempts.empty() ? 0u : u32{pass_attempts[0]}, progress);
+    } else {
+        IndexDiskShaders();
+        // gow3: a store with no recorded key (made before the key, renewed without a ready list
+        // or by the warm-up path) records the driver's now, so a later driver update is seen.
+        if (!driver_key.empty() && recorded_key.empty()) {
+            db.Save(Storage::BlobType::ShaderProfile, "driver_key", std::vector<u8>{driver_key});
+        }
+        // gow3: another list, or none recorded, comes here only when it is not ready (the game
+        // files gave too little of its code): its identity is recorded as a renew records it, so
+        // the game files are not read again at every start.
+        if (!list_equal) {
+            db.Save(Storage::BlobType::ShaderProfile, "precompile_list", std::vector<u8>{list});
+        }
+        // A count left with a marked store (a Remove that failed, a driver key back to the
+        // recorded one) must not count toward a later rebuild's skip.
+        if (!pass_attempts.empty()) {
+            db.Remove(Storage::BlobType::ShaderProfile, "pass_attempts");
+        }
+    }
+    disk_shaders = true;
+    return rebuild;
+}
+
+bool PipelineCache::DiskShadersWanted() const {
+    // gow3: GOW3_DISK_SHADERS=0 (or the toggle bit) translates every shader again, as before.
+    return EmulatorSettingsImpl::Flag("GOW3_DISK_SHADERS", true) &&
+           !Gow3Toggle::Disabled(Gow3Toggle::DiskShaders);
 }
 
 bool PipelineCache::DiskShadersActive() const {
@@ -1178,7 +1341,7 @@ void PipelineCache::IndexDiskShaders() {
         }
         const u64 hash = std::strtoull(name.substr(0, sep).c_str(), nullptr, 16);
         const auto idx = std::strtoul(name.c_str() + sep + 1, nullptr, 10);
-        if (hash && idx < 64) {
+        if (hash && idx < Precompile::MaxPermutations) {
             disk_permutations[hash].push_back(u32(idx));
         }
     }
@@ -1197,6 +1360,9 @@ void PipelineCache::IndexDiskShaders() {
 // separate writes, and a slot refilled with another shader must never pair an old meta with
 // the new SPIR-V. The deletes queue in the store's write order, meta first: SPIR-V is written
 // first, so an exit at any point leaves at most a SPIR-V without a meta, rejected next start.
+// A program a warm-up loaded in part (MergeWarmStage, LoadPipelineStage) is in program_cache
+// already: a draw that misses its spec reads the slots still empty here (GetProgram), before a
+// new permutation takes an index.
 bool PipelineCache::LoadDiskProgram(u64 hash) {
     const auto found = disk_permutations.find(hash);
     if (found == disk_permutations.end()) {
@@ -1204,10 +1370,15 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
     }
     const auto started = std::chrono::steady_clock::now();
     auto& db = Storage::DataBase::Instance();
+    const auto in_use = program_cache.find(hash);
+    Program* const merged = in_use != program_cache.end() ? in_use->second.get() : nullptr;
     auto program = std::make_unique<Program>();
     bool have_info = false;
     size_t inserted = 0;
     for (const u32 idx : found->second) {
+        if (merged && idx < merged->modules.size() && merged->modules[idx].module) {
+            continue; // a warm-up merged it from the same files
+        }
         const auto meta_name = fmt::format("{:#018x}", HashCombine(hash, u64{idx}));
         const auto spv_name = fmt::format("{:#018x}_{}", hash, idx);
         const auto reject = [&] {
@@ -1249,7 +1420,7 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
             program->info = std::move(info);
             have_info = true;
         }
-        spec.info = &program->info;
+        spec.info = merged ? &merged->info : &program->info;
         program->InsertPermut(module, std::move(spec), idx);
         disk_modules_unused.insert(module);
         ++inserted;
@@ -1257,9 +1428,21 @@ bool PipelineCache::LoadDiskProgram(u64 hash) {
     }
     if (inserted) {
         program->modules.resize(std::max<size_t>(program->modules.size(), found->second.back() + 1));
-        program->info_template = std::make_unique<Shader::Info>(program->info);
+        if (!merged) {
+            program->info_template = std::make_unique<Shader::Info>(program->info);
+        }
         std::unique_lock lock{programs_mutex};
-        program_cache.emplace(hash, std::move(program));
+        if (merged) {
+            merged->modules.resize(std::max(merged->modules.size(), program->modules.size()));
+            for (size_t idx = 0; idx < program->modules.size(); ++idx) {
+                auto& loaded = program->modules[idx];
+                if (loaded.module) {
+                    merged->InsertPermut(loaded.module, std::move(loaded.spec), idx);
+                }
+            }
+        } else {
+            program_cache.emplace(hash, std::move(program));
+        }
         ++disk_stats.programs;
         disk_stats.unused_peak = std::max<u64>(disk_stats.unused_peak, disk_modules_unused.size());
     }
@@ -1390,7 +1573,9 @@ bool PipelineCache::StartBackgroundWarmUp() {
     if (!CheckCacheProfile()) {
         return true; // nothing cached yet
     }
-    ForgetDiskShaders();
+    if (!disk_shaders) { // set by PrecompileBootBeforeWarmUp: this session numbers as the store
+        ForgetDiskShaders();
+    }
     background = new BackgroundWarmup;
     auto& warm = *background;
     warm.started = std::chrono::steady_clock::now();
@@ -1503,10 +1688,14 @@ bool PipelineCache::MergeWarmStage(WarmStage& stage) {
     }
     // The game already uses this shader: its permutations are the ones that count.
     Program& program = *it_pgm->second;
-    if (program.pending) {
-        return false; // the game is compiling a permutation that takes the next index
-    }
     const auto it = std::ranges::find(program.modules, stage.spec, &Program::Module::spec);
+    const bool at_saved_index =
+        it != program.modules.end() &&
+        size_t(std::distance(program.modules.begin(), it)) == stage.perm_idx;
+    if (WarmStageWaitsForTranslation(program.pending != nullptr, DiskShadersActive(),
+                                     at_saved_index)) {
+        return false; // the game is translating a permutation: nothing is inserted meanwhile
+    }
     if (it != program.modules.end()) {
         if (size_t(std::distance(program.modules.begin(), it)) != stage.perm_idx) {
             return false;
